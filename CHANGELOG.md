@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — pi 1.5.2 compatibility (devDeps)
+- devDeps `^1.5.0` 语义本就覆盖 1.5.x，lockfile 刷新至 1.5.2（pi-ai / pi-coding-agent / pi-tui + transitive pi-agent-core / pi-mcp 同步 1.5.2）。1.5.1/1.5.2 无必选 API、无扩展面 breaking，零代码适配；`registerMarkdownTransformer` 新增 `{messageTypes}` 过滤为可选增强（现有注册不传 = 行为不变，后续可选跟进把 CC 风格扩展到 summary/changelog 面）。typecheck + 427 项测试全绿。
+
 ### Fixed (resume tool rows regression — channel phase)
 - **修复进程内会话切换（/resume、/fork、import）后历史工具行回退 pi 原生渲染**（spec specs/design/2026-11-03-resume-toolrows-native-spec.md，双轮对抗评审）：根因是 pi 的 rebind `renderBeforeBind` 先渲染历史后绑扩展，而旧闸门 `!channelActive → 整体让路` 在该窗口误触发且组件永不重建；`channelActive` 布尔升级为四态相位（never-active/active/window/user-off，判别缝 = shutdown vs disable），仅 window 相位对 forced 免疫——prefs `toolRows=true` 用户切换后历史行保持 `⏺/⎿` CC 形态；user-off 与 never-active 无条件让路（保 `/claude-tui off` 语义与 RPC exportToHtml 原生导出，评审钉住的两个回归锚）。
 - **auto 态有声降级（DEC-S3）**：切换窗口 auto 让路时下一次 session_start 补打一条 info notice（per-process-once；`CC tool rows skipped during session switch — reopen the session to re-render (/claude-tools on to prevent)`）；决策矩阵按相位全枚举（256 行）+ 相位迁移/flag 生命周期直测。
