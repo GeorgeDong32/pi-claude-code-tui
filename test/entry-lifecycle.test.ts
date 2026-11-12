@@ -464,6 +464,37 @@ test("C11: /claude-tui off restores stock slots; on re-owns them; no core re-ins
 	}
 });
 
+test("C11c: bare /claude-tui opens the settings menu when a picker exists; menu picks route to session setters", async () => {
+	const h = setup();
+	try {
+		await h.pi.fire("session_start", h.ctx);
+		const tui = h.pi.commands.get("claude-tui");
+		assert.ok(tui);
+		// Queue two answers: pick "CC replica: on" (toggles OFF), then Esc.
+		const answers: Array<string | undefined> = ["CC replica: on", undefined];
+		const titles: string[] = [];
+		const ctxUi = (h.ctx as unknown as { ui: Record<string, unknown> }).ui;
+		ctxUi.select = async (title: string, options: string[]) => {
+			titles.push(title);
+			assert.ok(options.includes("Reroll spinner verb"), "root menu shows all settings rows");
+			return answers.shift();
+		};
+		await tui.handler("", h.ctx);
+		const g = globalThis as Record<string, unknown>;
+		assert.equal(g.__piCcTui, undefined, "menu pick toggled the replica off");
+		assert.equal(titles.length, 2, "menu re-rendered after the pick, then exited on Esc");
+		assert.ok(h.rec.notified.some((n) => n.msg.includes("disabled")), "toggle notify fired");
+
+		// Second run: reroll verb → notify, then Esc.
+		const answers2: Array<string | undefined> = ["Reroll spinner verb", undefined];
+		ctxUi.select = async () => answers2.shift();
+		await tui.handler("", h.ctx);
+		assert.ok(h.rec.notified.some((n) => n.msg.startsWith("✻ ")), "verb reroll notify fired");
+	} finally {
+		h.dispose();
+	}
+});
+
 test("C11b: core display.footer rows render in the cc-footer widget (dim, before hints)", async () => {
 	const h = setup();
 	try {

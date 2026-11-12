@@ -70,7 +70,7 @@ Run these inside Pi:
 
 | Command | What it does |
 | --- | --- |
-| `/claude-tui` | Toggle the header, editor, working indicator, and status UI. Tool rows have their own control; turning this off also restores stock tool rows. |
+| `/claude-tui` | Open the settings panel (replica / tool rows / footer / statusline / notices / spinner verb — current value shown per row, Esc to close). `/claude-tui on\|off\|toggle` switches the replica directly; off also restores stock tool rows. |
 | `/claude-tools auto` | Use automatic tool-row ownership detection; yield when another extension owns the built-in rows. **Default.** |
 | `/claude-tools on` | Force Claude Code-style call/result rendering, including tools with custom renderers, with the live-result exceptions below. |
 | `/claude-tools off` | Disable this package's tool-row overrides. |

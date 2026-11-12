@@ -37,7 +37,7 @@
  * 生命周期归 lib/replica-session.ts 的 ReplicaSession。
  *
  * Commands:
- *   /claude-tui  — 开/关整套复刻 UI（头 / 输入框 / 转圈 / 状态栏；off 时工具行一并回 stock）
+ *   /claude-tui  — 裸命令开设置面板（effort 式 select 循环；on|off|toggle 直切整套复刻 UI，off 时工具行一并回 stock）
  *   /claude-tools — CC 工具行：on / off / auto（auto 碰到别家自动让路）
  *   /claude-verb — 立即换一个随机动词
  *   /claude-footer — 开/关原生底栏（开：兼容其它扩展 footer；关：CC 极简风）
@@ -71,7 +71,14 @@ import { createSkillOrderPatch } from "./lib/cc-skill-order.ts";
 import { weightedVerbSample } from "./lib/spinner-verbs.ts";
 import { SubagentPresentationBridge } from "./lib/subagent-presentation.ts";
 import { drawCcAsyncFrame, drawCcFleetFrame } from "./lib/cc-subagent-rows.ts";
-import { defaultPrefsPath, loadPrefs, resolveNoticeMode, savePrefs } from "./lib/prefs.ts";
+import { defaultPrefsPath, loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs } from "./lib/prefs.ts";
+import {
+	noticeModeMenuItems,
+	rootMenuItems,
+	statuslineMenuItems,
+	toolRowsMenuItems,
+	type CcTuiMenuState,
+} from "./lib/settings-menu.ts";
 import {
 	buildNoticeSnapshot,
 	createNoticeExpansionTracker,
@@ -445,19 +452,113 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// --- Commands (state changes live in the session) ---
-	pi.registerCommand("claude-tui", {
-		description: "Toggle the Claude Code TUI replica (header / editor / spinner / status line)",
-		handler: async (_args, ctx) => {
-			const enabled = session.toggle(ctx);
-			// DEC-N7/N11: off removes the cc-footer (and the quiet chip with
-			// it) — unread notices must not vanish silently.
-			let unreadHint = "";
-			if (!enabled) {
-				const un = noticeCenter.unread();
-				const n = un.errors + un.warnings;
-				if (n > 0) unreadHint = ` — ${n} unread notices: /notice`;
+	const toggleReplica = (ctx: { ui: { notify(m: string, t: "info"): void } }) => {
+		const enabled = session.toggle(ctx);
+		// DEC-N7/N11: off removes the cc-footer (and the quiet chip with
+		// it) — unread notices must not vanish silently.
+		let unreadHint = "";
+		if (!enabled) {
+			const un = noticeCenter.unread();
+			const n = un.errors + un.warnings;
+			if (n > 0) unreadHint = ` — ${n} unread notices: /notice`;
+		}
+		ctx.ui.notify(`Claude Code TUI replica ${enabled ? "enabled" : "disabled"}${unreadHint}`, "info");
+	};
+
+	const snapshotMenuState = (): CcTuiMenuState => {
+		const prefs = loadPrefs(prefsPath);
+		const sl = resolveStatusLinePrefs(prefs.statusLine);
+		return {
+			replicaOn: session.isEnabled(),
+			toolRows: prefs.toolRows === true ? "on" : prefs.toolRows === false ? "off" : "auto",
+			nativeFooter: session.footerMode(),
+			statuslineOn: sl.enabled,
+			statuslineBadge: sl.badge,
+			statuslineCommand: sl.command,
+			noticeMode: noticeCenter.mode(),
+		};
+	};
+
+	// Effort-style config window: select loop until Esc; every arm routes
+	// through the existing session setters so persisted prefs stay consistent
+	// with the individual /claude-* commands.
+	const openSettingsMenu = async (ctx: {
+		ui: {
+			select(t: string, o: string[]): Promise<string | undefined>;
+			input(t: string, p?: string): Promise<string | undefined>;
+			notify(m: string, t: "info"): void;
+		};
+	}): Promise<void> => {
+		for (;;) {
+			const items = rootMenuItems(snapshotMenuState());
+			const choice = await ctx.ui.select("Claude Code TUI — settings (Esc to close)", items.map((i) => i.label));
+			if (choice === undefined) return;
+			const action = items.find((i) => i.label === choice)?.action;
+			if (action === "toggle-replica") {
+				toggleReplica(ctx);
+			} else if (action === "toggle-footer") {
+				const { native } = session.setFooterModeFromCommand("", ctx);
+				ctx.ui.notify(`Native footer ${native ? "on — CC status widget hidden" : "off — CC status widget shown"}`, "info");
+			} else if (action === "pick-tool-rows") {
+				const sub = toolRowsMenuItems(snapshotMenuState().toolRows);
+				const pick = await ctx.ui.select("Tool rows", sub.map((i) => i.label));
+				const arg = sub.find((i) => i.label === pick)?.arg;
+				if (arg) ctx.ui.notify(session.setToolRows(arg, ctx), "info");
+			} else if (action === "pick-statusline") {
+				const sub = statuslineMenuItems(snapshotMenuState());
+				const pick = await ctx.ui.select("Statusline", sub.map((i) => i.label));
+				const arg = sub.find((i) => i.label === pick)?.arg;
+				if (arg === "set-input") {
+					const cmd = await ctx.ui.input("Statusline command (receives CC-shaped JSON on stdin)", snapshotMenuState().statuslineCommand);
+					if (cmd?.trim()) ctx.ui.notify(session.setStatusline(`set ${cmd.trim()}`, ctx) ?? "", "info");
+				} else if (arg) {
+					ctx.ui.notify(session.setStatusline(arg, ctx) ?? "", "info");
+				}
+			} else if (action === "pick-notice-mode") {
+				const sub = noticeModeMenuItems(snapshotMenuState().noticeMode);
+				const pick = await ctx.ui.select("Notices mode", sub.map((i) => i.label));
+				const mode = sub.find((i) => i.label === pick)?.arg;
+				if (mode === "compact" || mode === "quiet" || mode === "off") {
+					savePrefs({ notices: { mode } }, prefsPath);
+					noticeCenter.setMode(mode);
+					ctx.ui.notify(`Notices mode: ${mode}`, "info");
+				}
+			} else if (action === "reroll-verb") {
+				ctx.ui.notify(`✻ ${session.rerollVerb()}…`, "info");
+			} else {
+				return; // unknown/cancel-safe
 			}
-			ctx.ui.notify(`Claude Code TUI replica ${enabled ? "enabled" : "disabled"}${unreadHint}`, "info");
+		}
+	};
+
+	pi.registerCommand("claude-tui", {
+		description: "CC TUI settings panel; 'on|off|toggle' switches the replica directly",
+		getArgumentCompletions: (prefix) => {
+			const value = prefix.trim();
+			return ["on", "off", "toggle"]
+				.filter((t) => t.startsWith(value))
+				.map((t) => ({ value: t, label: t }));
+		},
+		handler: async (args, ctx) => {
+			const a = args.trim().toLowerCase();
+			if (a === "on" || a === "off" || a === "toggle") {
+				if ((a === "on") !== session.isEnabled() || a === "toggle") toggleReplica(ctx);
+				else ctx.ui.notify(`Claude Code TUI replica already ${a}`, "info");
+				return;
+			}
+			if (a !== "") {
+				ctx.ui.notify("Usage: /claude-tui [on|off|toggle]", "info");
+				return;
+			}
+			// Bare command: effort-style settings window when a picker exists;
+			// keep the legacy bare-toggle as the non-interactive fallback. RPC
+			// ctx reports hasUI + select but waits on extension_ui_request with
+			// no timeout — gate on the real TUI mode.
+			if (!ctx.hasUI || ctx.mode !== "tui" || typeof ctx.ui.select !== "function") {
+				toggleReplica(ctx);
+				return;
+			}
+			await openSettingsMenu(ctx);
 		},
 	});
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — `/claude-tui` settings panel (effort-style)
+- 裸 `/claude-tui` 从"直接开关 replica"改为打开**设置面板**：`ctx.ui.select` 循环菜单，每行显示当前值——CC replica、Tool rows(on/off/auto)、Native footer、Statusline(含 badge 与 `set <command>` 输入框)、Notices mode、Reroll spinner verb，Esc 关闭。所有项复用既有 session setter，与 `/claude-tools`、`/claude-footer`、`/claude-statusline`、`/notice mode` 写入完全同构（无旁路逻辑）。显式开关走 `/claude-tui on|off|toggle`；无 `ui.select` 的环境（非 TUI/RPC）保持旧的裸命令 toggle 兜底。纯模块 `lib/settings-menu.ts` + `test/settings-menu.test.ts`、entry 菜单路径用例 C11c。
+
 ### Changed — pi 1.5.2 compatibility (devDeps)
 - devDeps `^1.5.0` 语义本就覆盖 1.5.x，lockfile 刷新至 1.5.2（pi-ai / pi-coding-agent / pi-tui + transitive pi-agent-core / pi-mcp 同步 1.5.2）。1.5.1/1.5.2 无必选 API、无扩展面 breaking，零代码适配；`registerMarkdownTransformer` 新增 `{messageTypes}` 过滤为可选增强（现有注册不传 = 行为不变，后续可选跟进把 CC 风格扩展到 summary/changelog 面）。typecheck + 427 项测试全绿。
 
