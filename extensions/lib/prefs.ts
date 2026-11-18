@@ -1,12 +1,3 @@
-/**
- * Read-modify-write preference store for ~/.pi/agent/claude-tui.json (plan SL2).
- *
- * The old saveToolRowsPref serialized `{ toolRows }` alone, wiping every other
- * key — fine with one tenant, fatal once statusLine moved in. All writers go
- * through savePrefs, which merges into the on-disk object and swaps files
- * atomically (tmp + rename), so /claude-tools and /claude-statusline cannot
- * clobber each other.
- */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -61,7 +52,6 @@ export function savePrefs(partial: ClaudeTuiPrefs, path = defaultPrefsPath()): v
 		writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
 		renameSync(tmp, path);
 	} catch {
-		// Never break the TUI over a preference write.
 	}
 }
 

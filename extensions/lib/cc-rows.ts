@@ -1,12 +1,5 @@
-/**
- * Claude Code-style tool rows (plan C3 extraction).
- *
- * Pure renderers extracted verbatim from claude-code-tui.ts so they can be
- * golden-tested without the extension factory (theme is duck-typed and
- * injected). Behavior must stay byte-identical — the golden tests in
- * test/cc-rows.golden.test.ts are the equivalence net for the A6 wrap-cache
- * and future render changes.
- */
+// Render output must stay byte-identical — test/cc-rows.golden.test.ts is
+// the equivalence net for render changes.
 
 import { keyText, renderDiff } from "@earendil-works/pi-coding-agent";
 import { summarizeArgs } from "./tool-summary.ts";
@@ -39,10 +32,6 @@ export interface CCTheme {
 	bold(s: string): string;
 }
 
-// Concise args summaries for the seven built-in tool names, shared by the
-// registerTool override path and the force-mode prototype patch so a
-// third-party override of a built-in name (e.g. SoL-Pi's fused edit/write)
-// gets the same `⏺ Tool(arg)` call row as the fork-owned built-ins.
 /** CC call-row clamp (BashTool/UI.tsx:26-27 semantics): never let a call
  * argument line exceed one visual line — 160 chars, ellipsis, whole tail cut. */
 export const CLAMP_CALL_ARGS_CHARS = 160;
@@ -50,16 +39,6 @@ export const clampCallSummary = (text: string): string =>
 	text.length > CLAMP_CALL_ARGS_CHARS ? `${text.slice(0, CLAMP_CALL_ARGS_CHARS - 1)}…` : text;
 
 export const builtinCallArgs: Record<string, (a: Record<string, unknown>) => string> = (() => {
-	// ── pi-claude-code-core tools: one-line summaries instead of the JSON
-	// fallback (which put whole goal drafts / recall queries on the row).
-	// The GENERIC schema-driven summary (lib/tool-summary.ts, spec P1-1 R2)
-	// covers every tool that exposes a recognizable top-level string param —
-	// only rules the generic cannot express stay in this table:
-	//   obs_recall        — id+offset needs two fields formatted together
-	//   memory_consolidate — counts an ARRAY param (ops), not a string
-	//   session_recall    — query + optional "since …" suffix composed
-	// Everything else core registers (goal family, review, questionnaire…)
-	// is summarized from its parameter schema at render time.
 	const shortText = (v: unknown, max = 60): string => {
 		const t = strArg(v).replace(/\s+/g, " ").trim();
 		return t.length > max ? `${t.slice(0, max - 1)}…` : t;
@@ -112,7 +91,7 @@ const DISPLAY_TOOL_NAMES: Record<string, string> = {
 
 export const displayToolName = (name: string): string => DISPLAY_TOOL_NAMES[name] ?? name;
 
-// ---- obs_recall display shaping (spec: display layer only) ----
+// obs_recall display shaping (spec: display layer only)
 //
 // The pack's result text is a model protocol: a paging header the provider
 // needs and a human doesn't. The original pack renderer rebuilt the visible
@@ -253,12 +232,9 @@ export const callArgsFor = (
 	return clampCallSummary(JSON.stringify(args ?? {}));
 };
 
-// CC-style summary for pi-subagents' `subagent` tool (the JSON.stringify
-// fallback put the whole workflowScript on the call row, escapes and all).
-// Mirrors CC's Agent tool call row = agent type + human description
-// (AgentTool/UI.tsx:411): `delegate · <task>` / `2×scout · <t1> · <t2> · +1`
-// / `workflow <file>` / `<action> <target>`. Mode words ("call", raw lane
-// keys) stay out of the headline.
+// CC AgentTool/UI.tsx:411 — headline = agent type + human description:
+// `delegate · <task>` / `2×scout · <t1> · <t2> · +1` / `workflow <file>` /
+// `<action> <target>`. Mode words ("call", raw lane keys) stay out.
 const shortLane = (key: string): string => key.split(".").pop() || key;
 
 const excerptLine = (text: string, max: number): string => {
@@ -305,8 +281,6 @@ export const subagentCallSummary = (args: Record<string, unknown>): string => {
 		const target = str(args.agent) || str(args.id) || str(args.runId);
 		return target ? `${str(args.action)} ${shortLane(target)}` : str(args.action);
 	}
-	// CC parity (AgentTool.tsx:83 + UI.tsx:411): the model-written short
-	// label IS the headline — no agent name, no task excerpt.
 	const description = str(args.label);
 	if (description) return excerptLine(description, 20);
 	const agent = str(args.agent);
@@ -336,9 +310,8 @@ export const subagentCallSummary = (args: Record<string, unknown>): string => {
 // keyText yields "" outside a host session, hence the fallback.
 export const thinkingToggleHint = (): string => keyText("app.thinking.toggle") || "ctrl+t";
 
-// ⏺ dot state (CC ToolUseLoader.tsx): while running the dot is DIM (no
-// color + dimColor) and blinks; resolved = success token (blue in the user's
-// theme); error = red.
+// CC ToolUseLoader.tsx: the running dot is dim and blinks; resolved dots
+// take the success/error theme tokens.
 export type CCDotStatus = "running" | "success" | "error";
 const DOT_COLOR: Record<CCDotStatus, string> = {
 	running: "dim",
@@ -351,13 +324,8 @@ export const dotStatus = (rctx?: { isError?: boolean; isPartial?: boolean }): CC
 	return "running";
 };
 
-// `⏺ Tool(args)` call row: single line with args ellipsized to fit (CC
-// style), so long commands can never wrap or misalign the dot. While the
-// tool is running the dot is dim and blinks (⏺ ↔ space, same column
-// width); terminal states keep a solid dot. Matches CC's ToolUseLoader +
-// useBlink (BLINK_INTERVAL_MS = 600, phase = floor(time/600) % 2, one
-// shared clock so rows blink in sync). The clock is read inside render()
-// so the blink rides the existing per-frame re-render ticks (no timer).
+// Blink clock: read inside render() so the blink rides the existing
+// per-frame re-render ticks (no timer).
 export const blinkGlyph = (status: CCDotStatus, now: number): string =>
 	status === "running" && Math.floor(now / 600) % 2 === 1 ? " " : "⏺";
 
@@ -468,16 +436,13 @@ export const mcpArgsSummary = (args: unknown): string => {
 	return pairs.length > 80 ? `${pairs.slice(0, 77)}…` : pairs;
 };
 
-// ── Component memo (plan A6) ──────────────────────────────────────────────
-// (Result reference memo removed — spec 8.4 evaluation, see
-// spec/notes/8.4-result-memo-evaluation.md: pi 1.0.x render() reuses the
-// component tree updateDisplay built and every updateDisplay constructs a
-// fresh result envelope, so a reference-keyed memo never hit on any real
-// path — plain frames, partials, invalidate, expand, resize. Rebuilding
-// here aligns with the host's own wholesale updateDisplay rebuild;
-// ccResult's width cache below still absorbs resize rewraps.)
+// pi's render() reuses the component tree updateDisplay built, and every
+// updateDisplay constructs a fresh result envelope — a reference-keyed memo
+// never hits (spec/notes/8.4-result-memo-evaluation.md). Rebuilding here
+// matches the host's own wholesale rebuild; ccResult's width cache below
+// absorbs resize rewraps.
 
-// ── Gutter-wrap layout (shared by the ccResult family and the skill row) ───
+// Gutter-wrap layout (shared by the ccResult family and the skill row)
 // One implementation of the CC expansion shape: wrap pre-painted logical
 // lines at (width - 5), lay them out with a single pre-painted ⎿ gutter on
 // the first physical row and a 5-space continuation indent on the rest.
@@ -518,11 +483,7 @@ export const ccResult = (
 	result: unknown,
 	options: { expanded?: boolean },
 	isError: boolean,
-) => {
-	// Wrap-once cache (plan A6): render() is called every frame and wrapping a
-	// large output costs one ANSI-aware wrap per logical line. All inputs the
-	// output depends on are factory arguments, so a (width) key is sufficient;
-	// a width change (terminal resize) recomputes.
+	) => {
 	const wrapCache = createWidthCache();
 	return {
 		invalidate() {
@@ -546,9 +507,6 @@ export const ccResult = (
 			if (options.expanded || physical.length <= MAX_RESULT_ROWS) {
 				return physical;
 			}
-			// Cap at MAX_RESULT_ROWS: keep the first rows as laid out (the slice
-			// preserves physical indices, so the lead row keeps the gutter) and
-			// close with the counted hint.
 			const shown = physical.slice(0, MAX_RESULT_ROWS - 1);
 			const rows = [...shown];
 			rows.push(`${cont}${theme.fg("dim", `... +${physical.length - shown.length} lines`)} ${expandHint}`);
@@ -558,12 +516,10 @@ export const ccResult = (
 		const output = textOfResult(result).replace(/\n+$/, "");
 		const lines = output ? output.split("\n") : [];
 
-		// Errors: red summary lines, like CC's `⎿  Error: ...`
 		if (isError) {
 			return emit((lines.length ? lines : ["Error"]).map((l) => theme.fg("error", l)));
 		}
 
-		// Edit: summary + colored diff
 		if (name === "edit") {
 			const diff = (result as { details?: { diff?: string } }).details?.diff;
 			const logical = [lines[0] || "Updated file"];
@@ -571,7 +527,6 @@ export const ccResult = (
 			return emit(logical);
 		}
 
-		// Read collapsed: one-line summary, like CC
 		if (name === "read" && !options.expanded) {
 			return [
 				`${gutter}${theme.fg("toolOutput", `Read ${lines.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
@@ -582,7 +537,6 @@ export const ccResult = (
 			return [`${gutter}${theme.fg("toolOutput", "(no content)")}`];
 		}
 
-		// Generic collapsed preview
 		return emit(lines.map(paint));
 	}
 };

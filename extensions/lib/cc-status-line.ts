@@ -1,15 +1,3 @@
-/**
- * cc-status row composition (extracted 2026-10-03 from the entry factory).
- *
- * Three pure pieces that used to live as closures inside setStatusWidget /
- * footerLineText — untestable through the factory, only manually
- * verifiable:
- * - buildStatusRightGroup: the `model·effort │ Ctx p% (used/win) │ cost`
- *   right group (SL4/D4: collapses entirely when the statusline owns it)
- * - statusRowLayout: the left/right join with narrow-width degradation
- * - permissionModeLabel: the footer's mode chip (DC1: icon/label
- *   single-sourced from core's MODE_META via the bus projection)
- */
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { formatCost, formatTokens } from "./format.ts";
 
@@ -42,7 +30,6 @@ export const buildStatusRightGroup = (i: StatusRightInput): string => {
 			`${i.dim("Ctx ")}${i.muted(`${pct}%`)}${i.dim(`(${formatTokens(i.used)}/${formatTokens(i.contextWindow)})`)}`,
 		);
 	} else if (pct !== null) {
-		// Percentage without a token basis from the selected source.
 		rightParts.push(`${i.dim("Ctx ")}${i.muted(`${pct}%`)}`);
 	}
 	if (i.cost > 0) {
@@ -110,8 +97,6 @@ export const permissionModeLabel = (
 	const label = m ? `${m.label.toLowerCase()} mode` : `${mode} mode`;
 	return `${paint(`${icon} ${label} on`)}${gray(" (shift+tab to cycle)")}`;
 };
-
-// ── P1-2 step 1 (spec U1): cost / ctx% must appear exactly once ────────────
 
 /** A full core money segment, e.g. `$0.012` / `$1.50` / `$0` (decimals incl. 0). */
 const MONEY_SEGMENT = /^\$\d+(?:\.\d+)?$/;

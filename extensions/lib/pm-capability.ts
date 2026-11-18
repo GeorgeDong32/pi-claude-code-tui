@@ -1,11 +1,9 @@
 /**
- * Consumer side of the permission-modes capability channel (plan B7).
- *
- * pm publishes a single typed, versioned object on
- * globalThis.__piPermissionModes; the legacy untyped keys
- * (__pmWorkingStats string with a literal prefix, and the env-var mode
- * channel) remain as fallbacks for one compatibility cycle. All reads go
- * through here so the priority chain has one owner and one test surface.
+ * Consumer side of the permission-modes capability channel: pm publishes a
+ * single typed, versioned object on globalThis.__piPermissionModes; the
+ * legacy untyped keys (__pmWorkingStats string with a literal prefix, and
+ * the env-var mode channel) remain as fallbacks for one compatibility
+ * cycle.
  */
 
 /** Duck-typed mirror of pm's PmCapability. */
@@ -84,8 +82,6 @@ export function readPmStatus(globalStore: Record<string, unknown> = globalThis a
 	const capability = globalStore[CAPABILITY_KEY] as PmCapabilityLike | undefined;
 	if (isVersioned(capability)) {
 		const legacy = globalStore[LEGACY_STATS_KEY];
-		// Conditional spread: absent meta keeps the historical two-field shape
-		// (deepEqual tests pin it).
 		return {
 			workingStats:
 				typeof capability.workingStats === "string" && capability.workingStats.length > 0
@@ -118,15 +114,11 @@ export function publishCcTuiCapability(globalStore: Record<string, unknown> = gl
 	globalStore.__ccTuiActive = true;
 }
 
-// ---- DC5b: notification tail-queue adapter ---------------------------------
-//
-// Subscription lifecycle lives in ONE place now — lib/core-bus.ts (spec
-// 2026-10-07 P0-2/B1). This module contributes the notification adapter:
-// diff the bounded tail queue by lastSeenId, starting from the handoff
-// cursor (B3: max id at presence declaration on the same bus; 0 after a
-// bus change). BOTH load orders (cctui-first and core-first) are handled by
-// the client's retry points — the old "cctui loads before core" comment was
-// half the truth.
+// DC5b: notification tail-queue adapter.
+// Diff the bounded tail queue by lastSeenId, starting from the handoff
+// cursor (max id at presence declaration on the same bus; 0 after a bus
+// change). Both load orders (cctui-first and core-first) are handled by
+// the core-bus client's retry points.
 
 import type { CoreBusAdapter, CoreBusHandoff, CoreSnapshotLike } from "./core-bus.ts";
 
@@ -149,7 +141,7 @@ export function createNotificationAdapter(display: (msg: string, level: string) 
 			if (typeof item.id !== "number" || !Number.isFinite(item.id)) continue;
 			if (typeof item.msg !== "string" || typeof item.level !== "string") continue;
 			if (item.id <= cursor) continue;
-			cursor = item.id; // advance BEFORE attempting display (single attempt)
+			cursor = item.id;
 			try {
 				display(item.msg, item.level);
 			} catch {

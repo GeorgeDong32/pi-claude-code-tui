@@ -1,11 +1,7 @@
 /**
- * cc-notices (spec 2026-10-13-cc-notices): compact pi's native
- * showError/showWarning notice blocks into one-liners and keep the full
- * text retrievable via the /notice CustomEntry snapshot.
- *
- * Deep module: the tap side only depends on `intercept` — everything else
- * (budget math, merging, modes, snapshot shaping) lives behind it. All
- * exported functions are pure/injected and never throw (AGENTS trap 1).
+ * cc-notices: compact pi's native showError/showWarning notice blocks into
+ * one-liners and keep the full text retrievable via the /notice CustomEntry
+ * snapshot. All exported functions are pure/injected and never throw.
  *
  * DEC map — N2 modes (compact default), N3 budget/compaction, N5
  * process-wide singleton on globalThis, N6 snapshot shape (16k truncation,
@@ -55,7 +51,6 @@ export interface NoticeCenterDeps {
 	capacity?: number;
 }
 
-// ── DEC-N3: compaction ───────────────────────────────────────────────────
 
 /** Routed pointer: when the raw message carries its own actionable command
  * (pi's MCP warning ends with `Run /mcp to fix.`), route the tail pointer
@@ -97,7 +92,6 @@ export function compactNotice(message: string, budget: number, pointer: string =
 	return `${truncateToWidth(collapsed, Math.max(1, b - visibleWidth(ptr)), "…")}${ptr}`;
 }
 
-// ── DEC-N5: center + process-wide singleton ──────────────────────────────
 
 const DEFAULT_CAPACITY = 50;
 
@@ -211,7 +205,6 @@ export function sharedNoticeCenter(): NoticeCenter {
 	return center;
 }
 
-// ── DEC-N6: entry snapshot + rows ────────────────────────────────────────
 
 export interface NoticeSnapshotItem {
 	level: NoticeLevel;
@@ -241,7 +234,6 @@ export function buildNoticeSnapshot(center: NoticeCenter, takenAt: number): Noti
 	return { v: 1, takenAt, notices };
 }
 
-// Byte-compatible with the cc-rows family heads (white + bold name).
 const WHITE = "\x1b[38;2;255;255;255m";
 const BOLD = "\x1b[1m";
 const BOLD_OFF = "\x1b[22m";
@@ -291,7 +283,7 @@ export function noticeEntryRows(
 		if (!expanded) {
 			const latest = firstNonEmptyLine(notices[notices.length - 1]!.message);
 			const hint = ` ${theme.fg("dim", "(ctrl+o to expand)")}`;
-			const fixed = visibleWidth(head) + visibleWidth(hint) + 3; // head + " · " + hint
+			const fixed = visibleWidth(head) + visibleWidth(hint) + 3;
 			const budget = Math.max(1, width - fixed);
 			const summary = theme.fg("dim", truncateToWidth(latest, budget, "…"));
 			return [truncateToWidth(`${head} · ${summary}${hint}`, width, "")];
@@ -310,7 +302,6 @@ export function noticeEntryRows(
 	}
 }
 
-// ── DEC-N7: quiet chip ───────────────────────────────────────────────────
 
 /** `""` when nothing is unread; error color beats warning color. */
 export function noticeChip(theme: CCTheme, unread: NoticeUnread): string {
@@ -322,7 +313,6 @@ export function noticeChip(theme: CCTheme, unread: NoticeUnread): string {
 	);
 }
 
-// ── DEC-N6/S6: local click-to-expand override tracker ──────────────────
 
 /** The global ctrl+o is the primary expansion channel; clicking (fullscreen
  * only) flips a LOCAL override keyed by the stable entry object. When the
@@ -351,7 +341,6 @@ export function createNoticeExpansionTracker(): NoticeExpansionTracker {
 	};
 }
 
-// ── Taps (DEC-N10/N11 wiring lives in the entry) ─────────────────────────
 
 export interface NoticeTapDeps {
 	center: () => NoticeCenter;
@@ -428,7 +417,6 @@ export function createNoticeTaps(
 	};
 }
 
-// ── DEC-N9: fatal-exit stderr dump ───────────────────────────────────────
 
 /** Strip SGR + APC sequences so the dump is plain text on any pipe. */
 const stripForDump = (s: string): string =>

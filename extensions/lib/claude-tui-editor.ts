@@ -1,12 +1,5 @@
-/**
- * Claude-style half-open rounded editor (Codex/CC input box).
- *
- * Adapted from the MIT-licensed pi-claude-code-tui package
- * (https://github.com/Phoobobo/pi-claude-code-tui): CustomEditor subclass that
- * paints rounded top/bottom borders only (CC PromptInput uses borderStyle
- * "round" with borderLeft/borderRight disabled) and restyles the fake cursor
- * into an accent-colored block.
- */
+// Adapted from the MIT-licensed pi-claude-code-tui package
+// (https://github.com/Phoobobo/pi-claude-code-tui).
 
 import { CustomEditor, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, truncateToWidth, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
@@ -142,10 +135,6 @@ export function applyRoundedEditorBorders(
 
 /**
  * Build a bar-cursor style from a theme foreground ANSI sequence.
- * Turns `38;…` (fg) into `48;…` (bg) and pairs it with a dark foreground.
- */
-/**
- * Build a bar-cursor style from a theme foreground ANSI sequence.
  * Turns `38;…` (fg) into `48;…` (bg) and pairs it with a dark foreground,
  * so the bar follows the theme accent instead of a hardcoded gold.
  */
@@ -226,8 +215,6 @@ export class CodexStyleEditor extends CustomEditor {
 
 	render(width: number): string[] {
 		this.ensureBlink();
-		// CC style: flat full-width rules (pi's native editor borders), an
-		// accent `❯` prompt and a blinking accent bar cursor (theme-driven).
 		const open = this.cursorOpen();
 		const prompt = `${editorAccentOpen}❯\x1b[39m`;
 		const lines = super.render(width).map((line) => restyleEditorCursor(line, open, this.blinkOn));
@@ -258,7 +245,6 @@ export class CodexStyleEditor extends CustomEditor {
 			if (isEditorBorderLine(stripAnsi(core[i]!))) continue;
 			if (!seenFirst) {
 				seenFirst = true;
-				// strip the editor's own 1-col padding so the prompt sits snug: `❯ ▏`
 				core[i] = truncateToWidth(`${prompt} ${strip1(core[i]!)}`, width, "");
 			} else {
 				core[i] = truncateToWidth(`  ${strip1(core[i]!)}`, width, "");

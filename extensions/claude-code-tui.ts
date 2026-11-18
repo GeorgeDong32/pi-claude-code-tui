@@ -1,48 +1,3 @@
-/**
- * Claude Code TUI 复刻扩展（v2 — 全页面复刻）
- * 参考 Claude Code 官方源码 UI（spinnerVerbs / Clawd / BuiltinStatusLine / PromptInput /
- * AssistantToolUseMessage），在 pi 上复刻其 TUI 观感：
- * - 启动头：Clawd 吉祥物 + "Claude Code vX" + 模型名（第三方模型名原样保留）+ cwd
- * - 输入框：CC 式半开圆角边框（只有上下边）+ accent 块状光标（移植自 MIT 的
- *   pi-claude-code-tui 包，见 lib/claude-tui-editor.ts）
- * - 工具行（pi ≥ 1.0.1）：官方渲染器通道 pi.registerToolRenderer —— 单一
- *   resolver 按槽位（call/result/shell）合并 CC 渲染器与 next() 的原渲染器，
- *   内置七件 + 无自带渲染器的第三方/MCP 工具渲染为 CC 风格 `⏺ Tool(args)`
- *   + `⎿  输出`（错误红色、edit 带彩色 diff、read 折叠摘要），renderShell
- *   "self" 去掉背景盒；自带渲染器的第三方工具 auto 让路，显式 on
- *   （/claude-tools on）时接管（subagent / obs_recall 的 result 豁免）。
- *   只换渲染器，execute 与参数从不触碰；旧机制（registerTool 重注册
- *   内置七件 + ToolExecutionComponent 原型补丁）已删，spec
- *   2026-10-03-pi-1.0-tool-renderer-migration
- * - pi 1.1.0 适配（outputPad）：ToolRenderContext 新增必填 durationMs /
- *   outputPad（上下文由 pi 传入，本包不镜像该类型，无需改动）；
- *   outputPad 不影响 self 壳 —— updateDisplay 的 setPaddingX 只打在
- *   instanceof Box 的默认壳 contentBox 上，self 壳是 plain Container，
- *   1.0.1/1.1.0 均零 padding、render(width) 原样透传全宽，官方类型注释
- *   明示 self 壳渲染器自行决定是否消费 outputPad。CC 工具行保持 CC
- *   原生第 0 列顶格，故不消费 outputPad，宽度数学与 golden 字节不变
- *   （详见 CHANGELOG Unreleased 的 1.1.0 条目）
- * - Thinking 折叠：折叠开关本身是 pi 原生设置（hideThinkingBlock / ctrl+t），
- *   本扩展只把折叠标签换成 CC 风格 `✻ Thinking… (ctrl+t to expand)`，
- *   并在用户未做过选择时一次性提示快捷键
- * - Spinner：✻ 花型动画 + Claude 橙 + CC 同款 187 词表（Clauding→Piing 彩蛋）——
- *   每 run 加权抽一个定终身（骨干词高频、彩蛋稀有，CC 本尊是等概率抽样不轮换），
- *   词面有 claudeShimmer 流光扫过 + (esc to interrupt · Ns)
- * - 收尾：✻ Worked for 12s（CC 过去式动词）
- * - 状态栏：模型 │ Context 23% (50k/200k) │ $0.042（/claude-footer 切换；
- *   开原生底栏时自动隐藏，避免与 pi-mcp-adapter / pi-lens 的 footer 重复）
- *
- * 入口结构（spec P2-1）：本文件只保留加载期注册（渲染器 resolver、packed
- * entry renderer、markdown transformer、命令）与事件路由；全部可变状态与
- * 生命周期归 lib/replica-session.ts 的 ReplicaSession。
- *
- * Commands:
- *   /claude-tui  — 裸命令开设置面板（effort 式 select 循环；on|off|toggle 直切整套复刻 UI，off 时工具行一并回 stock）
- *   /claude-tools — CC 工具行：on / off / auto（auto 碰到别家自动让路）
- *   /claude-verb — 立即换一个随机动词
- *   /claude-footer — 开/关原生底栏（开：兼容其它扩展 footer；关：CC 极简风）
- */
-
 import { InteractiveMode, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MouseRegion } from "@earendil-works/pi-tui";
@@ -104,7 +59,7 @@ const gray = (s: string) => `\x1b[38;2;153;153;153m${s}\x1b[39m`;
 export default function (pi: ExtensionAPI) {
 	const prefsPath = defaultPrefsPath();
 
-	// --- cc-notices (spec 2026-10-13): process-wide center + DEC-N11 guard ---
+	// cc-notices (spec 2026-10-13): process-wide center + DEC-N11 guard
 	// Mode loads once; afterwards only /notice mode … changes it. The
 	// fatal-exit dump is registered once per process (DEC-N9).
 	const noticeCenter = sharedNoticeCenter();
@@ -127,7 +82,7 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	// --- Thinking-block preference probe (tip gate; session owns the tip) ---
+	// Thinking-block preference probe (tip gate; session owns the tip)
 	const settingsPath = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 	const thinkingPrefExplicit = (): boolean => {
 		try {
@@ -160,11 +115,9 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// Compact CC-style user bars: UserMessageComponent wraps content in a Box
-	// with hardcoded paddingY=1 (a blank row above and below the bar). Patch
-	// rebuild to zero it — wrapper-style (the native rebuild runs FIRST, or
-	// user messages vanish). Centralized lifecycle via the session's patches
-	// dep (spec 8.3).
+	// Compact CC-style user bars: pi's rebuild() adds a Markdown child built
+	// with paddingY=1 (a blank row above and below the bar). Wrapper-style
+	// patch zeroes the child's paddingY after the native rebuild runs.
 	const userBarAdapter = new PrototypeMethodAdapter({
 		proto: UserMessageComponent.prototype,
 		method: "rebuild",
@@ -196,7 +149,7 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	// --- P2-1: the session owns every mutable state + lifecycle. ---
+	// P2-1: the session owns every mutable state + lifecycle.
 	const uiOf = (ctx: unknown): UiSlots => {
 		const c = ctx as ExtensionContext & {
 			sessionManager?: { getSessionId?: () => string; getBranch?: () => unknown[] };
@@ -275,7 +228,7 @@ export default function (pi: ExtensionAPI) {
 	repaint = () => session.requestRender();
 	session.coreFooterLines = () => coreFooterChannel.lines();
 
-	// --- CC tool rows via the official renderer channel (pi >= 1.0.1) ---
+	// CC tool rows via the official renderer channel (pi >= 1.0.1)
 	// One resolver replaces the two pre-1.0 mechanisms. pi consults it per
 	// ToolExecutionComponent construction, passing next() = what the remaining
 	// resolvers, the registered tool, then pi's builtin renderer table would
@@ -433,7 +386,7 @@ export default function (pi: ExtensionAPI) {
 			return { handled: true };
 		});
 	});
-	// --- Event routing (handlers stay thin; the session owns behavior) ---
+	// Event routing (handlers stay thin; the session owns behavior)
 	pi.on("session_start", async (_event, ctx) => {
 		session.onSessionStart(ctx);
 		if (session.isEnabled()) refreshToolSchemas(); // P1-1 R2 — TUI sessions only
@@ -451,7 +404,7 @@ export default function (pi: ExtensionAPI) {
 		if (session.isEnabled()) refreshToolSchemas();
 	});
 
-	// --- Commands (state changes live in the session) ---
+	// Commands (state changes live in the session)
 	const toggleReplica = (ctx: { ui: { notify(m: string, t: "info"): void } }) => {
 		const enabled = session.toggle(ctx);
 		// DEC-N7/N11: off removes the cc-footer (and the quiet chip with
@@ -633,9 +586,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// History user messages: CC-style slim bar. Assistant/user markdown
-	// styling lives in lib/cc-markdown.ts (pure, table-tested); the
-	// transformer itself only routes by message type.
+	// Assistant/user markdown styling lives in lib/cc-markdown.ts; this
+	// transformer only routes by message type.
 	pi.registerMarkdownTransformer((markdown, { messageType, availableWidth }) => {
 		if (messageType === "assistant") return assistantWhiteText(markdown);
 		if (messageType !== "user") return markdown;

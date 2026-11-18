@@ -290,7 +290,6 @@ export function drawCcFleetFrame(frame: SubagentPresentationFleetFrame): Subagen
 	return { lines, layout };
 }
 
-// ---- CC async surface drawing (spec §4.4) ----
 
 function ccAsyncGlyph(state: string, theme: SubagentPresentationTheme): string {
 	if (state === "running") return theme.fg("accent", "●");
@@ -349,8 +348,6 @@ export function drawCcAsyncFrame(frame: SubagentPresentationAsyncFrame): Subagen
 			push(section.rowKey, `${ccAsyncGlyph(head.state, theme)} ${head.name}${head.stats ? ` ${theme.fg("dim", `· ${stripAnsiTail(head.stats)}`)}` : ""}`);
 			if (head.summaryLine !== undefined) push(`${section.rowKey}:summary`, `${ccAsyncGlyph(head.state, theme)} ${theme.fg("muted", head.activity ?? head.state)}`);
 		} else {
-			// Multi-item layout: CC tree connectors over the owner-composed
-			// head material (structure CC, material fidelity).
 			push(section.rowKey, `${theme.fg("dim", branch)} ${head.itemHeadLine ?? ""}`);
 		}
 		for (const row of section.rows) {

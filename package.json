@@ -39,7 +39,8 @@
  },
  "scripts": {
   "test": "node --test test/*.test.ts",
-  "typecheck": "tsc --noEmit"
+  "typecheck": "tsc --noEmit",
+  "check": "node scripts/check.mjs"
  },
  "peerDependencies": {
   "@earendil-works/pi-coding-agent": ">=1.0.1"

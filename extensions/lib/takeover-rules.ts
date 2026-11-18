@@ -1,31 +1,23 @@
 /**
- * Takeover decision matrix (single home, extracted 2026-10-03; migrated to
- * the pi.registerToolRenderer resolver channel 2026-10 — spec
- * 2026-10-03-pi-1.0-tool-renderer-migration).
+ * Takeover decision matrix: which tool rows does this package's CC
+ * rendering own?
  *
- * Which tool rows does this package's CC rendering own? The answer used to
- * live as three slightly different inline condition chains inside the
- * prototype patch (getCallRenderer / getResultRenderer / getRenderShell) —
- * the exact spot two review fixes (edf4fce, eb4dc7c) had to hunt through.
- * The matrix is one pure function, table-tested exhaustively below.
- *
- * Slot semantics (post-migration):
+ * Slot semantics:
  * - "call"   → who renders the ⏺ Tool(args) call row
  * - "result" → who renders the ⎿ result block (may differ from call:
  *              FORCE_RESULT_EXEMPT keeps live information-dense renderers)
  * The shell slot left the matrix: planResolverTakeover derives it (DEC-05).
  *
- * Rules (0.99-adapt DEC-03/MCP-02, TR D1; 1.0 migration DEC-04/05):
+ * Rules:
  * - The user switches (enabled / toolRowsEnabled) always gate everything.
  * - Official MCP tools: taken over on purpose — the CC row is the
  *   user-asked shape; the builtin check and auto-yield below only guard
  *   non-MCP tools.
- * - Builtin seven: ours whenever rows are on. Pre-migration this happened
- *   via registerToolOverrides (registerTool re-registration); on the
- *   resolver channel the same effect needs isBuiltin → "cc" here.
- *   BUILTIN_SEVEN membership is load-bearing: pi's builtin renderer table
- *   also has "powershell", which must stay OUT (it renders stock under the
- *   resolver path — putting it in would flip it to CC rows).
+ * - Builtin seven: ours whenever rows are on (isBuiltin → "cc" on the
+ *   resolver channel). BUILTIN_SEVEN membership is load-bearing: pi's
+ *   builtin renderer table also has "powershell", which must stay OUT (it
+ *   renders stock under the resolver path — putting it in would flip it to
+ *   CC rows).
  * - Third-party with its own renderer: auto-yield (another TUI extension
  *   may own the visuals); force mode (/claude-tools on) takes over —
  *   except the result slot of exempt tools (subagent live workflow card),
@@ -64,11 +56,6 @@ export type TakeoverDecision = "orig" | "cc";
  * renders a live workflow card (per-agent progress, tokens, checklists)
  * inline. Call rows stay ours in force mode; only the result block is
  * exempt.
- *
- * obs_recall was exempted for its dense paged view, then unified into the
- * CC ⎿ slot on user direction (2026-10-06): the recall detail renders like
- * every other result — gutter + collapse/expand — instead of the raw pager
- * header.
  */
 export const FORCE_RESULT_EXEMPT = new Set(["subagent"]);
 

@@ -1,18 +1,5 @@
-/**
- * Shimmer sweep for the spinner verb (2026-10-02).
- *
- * CC keeps one verb per run but never lets it sit still: a narrow light
- * band sweeps across the word (Spinner.tsx `computeShimmerSegments` —
- * before/shimmer/after split, `shimmerColor` band, index advanced by
- * SHIMMER_INTERVAL_MS and wrapping at word width). This module ports that
- * as pure functions: the render site paints `before`/`after` with the
- * spinner accent and the `shimmer` band with the theme's brighter
- * `borderAccent` (claudeShimmer), both read lazily per frame.
- *
- * The band rides the existing 200ms spinner tick (no new timer — repo
- * rule: timers are unref'd and sparse), so it advances one column per
- * 200ms with a short lead-in/lead-out margin before wrapping.
- */
+// CC Spinner.tsx `computeShimmerSegments`: before/shimmer/after split with a
+// narrow band sweeping the verb; the native interval is 120ms.
 
 /** Light band width in columns (CC: shimmerStart = index-1 .. index+1). */
 export const SHIMMER_BAND = 2;
@@ -21,9 +8,7 @@ export const SHIMMER_LEAD_IN = 2;
 /** Trail columns after the last column (band fades out offscreen). */
 export const SHIMMER_TRAIL_OUT = 4;
 /** Shared spinner tick (ms): drives BOTH the blossom frame advance and the
- * shimmer band step. Single source so they can never drift apart.
- * 200ms is the settled cadence (CC native is 120ms — busier); a 300ms
- * trial read as sluggish next to the shimmer sweep and was rolled back. */
+ * shimmer band step — single source so they can never drift apart. */
 export const SPINNER_TICK_MS = 200;
 
 export interface ShimmerSegments {

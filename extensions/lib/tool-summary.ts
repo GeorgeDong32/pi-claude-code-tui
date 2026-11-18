@@ -1,24 +1,3 @@
-/**
- * Schema-driven generic call-arg summaries (spec 2026-10-07 P1-1, R2).
- *
- * The name-based table in cc-rows.ts drifts whenever core registers a new
- * tool — unknown names fell to a whole-JSON row. This module derives a
- * one-line summary from the tool's own parameter schema (cached from
- * `pi.getAllTools()` by the entry at enable / session_start /
- * mcp_servers_change; renderers only READ the cache):
- *
- * - Preferred field names (objective, query, question, …) win when the
- *   schema declares them at top level AND the runtime value is a non-empty
- *   string.
- * - Otherwise the first REQUIRED parameter whose schema type is `string`
- *   and whose runtime value is a non-empty string.
- * - Nothing usable → "" (the caller falls back to a bounded JSON dump);
- *   union/$ref/recursive schemas are deliberately not expanded this round.
- *
- * Pure and never-throwing by construction: every input is validated before
- * use, and the caller clamps the result to the CC one-line budget.
- */
-
 export interface ToolParamSchema {
 	type?: string;
 	properties?: Record<string, unknown>;

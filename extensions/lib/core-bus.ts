@@ -1,12 +1,8 @@
 /**
- * Core-bus client (spec 2026-10-07 P0-2, decisions B1–B6).
- *
- * ONE subscription owner for every core bus channel this package consumes
- * (notifications tail queue, observation-pack sites, display.footer). The
- * consumer modules (pm-capability.ts, obs-savings.ts) used to each hand-roll
- * the same attach/retry/dedupe structure — the same load-order/reload bug
- * had to be fixed twice, and a third channel (footer) would have copied it
- * again. They now provide thin adapters over this client.
+ * Core-bus client: ONE subscription owner for every core bus channel this
+ * package consumes (notifications tail queue, observation-pack sites,
+ * display.footer). The consumer modules provide thin adapters over this
+ * client.
  *
  * Load order — BOTH directions occur (core-first and cctui-first in real
  * settings.json); this client handles either:
@@ -40,7 +36,6 @@
  * overwritten in the window before attach cannot be recovered.
  */
 
-// ---- snapshot surface (duck-typed mirror of core's CoreSnapshot) ---------
 
 export interface CoreSnapshotLike {
 	version?: number;
@@ -113,7 +108,6 @@ export const obsSitesOf = (snapshot: CoreSnapshotLike | undefined): ObsSiteLike[
 	return parsed;
 };
 
-// ---- structured usage channel (core P2-4, XPKG-08; spec P1-2 step 2) -----
 
 /** Duck-typed mirror of CoreSnapshot.modes.usage (cumulative numbers). */
 export interface CoreUsageLike {
@@ -158,7 +152,6 @@ export function readCoreUsage(store: Record<string, unknown> = globalThis as nev
 	return result;
 }
 
-// ---- adapter seam ----------------------------------------------------------
 
 export interface CoreBusHandoff {
 	/** Identity of the bus the client attached to. */
@@ -263,7 +256,7 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 				if (gen !== generation || !active) return;
 				const live = snapshotOf(store);
 				if (!live || busIdentityOf(live) !== attachedBusId) {
-					client.retry(); // the bus under us changed — re-resolve
+					client.retry();
 					return;
 				}
 				for (const adapter of adapters) safe(() => adapter.onSnapshot?.(live));
@@ -309,7 +302,6 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 	return client;
 }
 
-// ---- display.footer channel (B6) -------------------------------------------
 
 export interface CoreFooterChannel {
 	adapter: CoreBusAdapter;

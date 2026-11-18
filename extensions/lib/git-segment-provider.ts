@@ -1,7 +1,7 @@
 /**
  * SP2 (docs/STATUSLINE-PERF-PLAN.md §3.2): git segment for the in-process
- * statusline, modeled on Claude Code's gitFilesystem.ts (user-directed
- * design reference) but cut down to what a status line needs.
+ * statusline, modeled on Claude Code's gitFilesystem.ts but cut down to
+ * what a status line needs.
  *
  * Two layers, per the plan's D2 split:
  * - branch: ZERO fork. The branch NAME is the only thing display needs, and
@@ -247,9 +247,8 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 			entry.watchedRefPath = null;
 		}
 		if (!branch || branch === DETACHED_BRANCH_DISPLAY) {
-			// detached (or foreign symref mapped to the detached display,
-			// review n1 second half): no meaningful branch ref to watch —
-			// skip instead of arming a watcher on a garbage path
+			// detached: no meaningful branch ref to watch — skip instead of
+			// arming a watcher on a garbage path
 			return;
 		}
 		// "No commits yet on X" carries the real name after the prefix; the
@@ -321,8 +320,6 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 
 	return {
 		segment(cwd: string): StatuslineGitSegment | null {
-			// defense in depth (review follow-up): a stray post-dispose call
-			// must not bootstrap() a fresh entry and remount watchers
 			if (providerDisposed) return null;
 			const entry = bootstrap(cwd);
 			if (!entry || entry.branch === null) return null;

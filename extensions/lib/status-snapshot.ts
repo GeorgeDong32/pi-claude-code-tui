@@ -1,16 +1,8 @@
-/**
- * Usage snapshot for the cc-status row (plan A7).
- *
- * pi appends branch entries at message boundaries, so scanning the whole
- * branch on every render frame was pure waste — the widget re-summed the
- * session per keystroke and per spinner tick. The tracker recomputes once
- * per observed change and serves the cached numbers to every frame.
- * Semantics preserved exactly: `used` = the LAST assistant message's
- * cumulative usage; `cost` = the sum across assistant messages.
- *
- * Plan SL3 extends the same single scan with the splits the statusline JSON
- * needs: last/total input+output per the CC current_usage/total_* contract.
- */
+// pi appends branch entries at message boundaries, so the tracker recomputes
+// once per observed change and serves the cached numbers to every frame:
+// `used` = the LAST assistant message's cumulative usage; `cost` = the sum
+// across assistant messages. The same scan feeds the statusline JSON splits
+// (last/total input+output per the CC current_usage/total_* contract).
 
 export interface UsageSnapshot {
 	used: number;

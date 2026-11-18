@@ -22,17 +22,6 @@
  *
  * (the no-args bubble is synthesized — pi renders no user bubble there.)
  *
- * DEC-N4 EXEMPTION (documented in pi-proto-adapter.ts too): this body MUST
- * work after the original (it reorders what the original appended), so it
- * cannot follow "original call last". The invariant is preserved by
- * (a) swallowing the original's own failure instead of propagating it and
- * (b) making every post-original step total (reorderAppendedSkillBlock
- * swallows internally). The adapter's outer catch is therefore unreachable
- * once the original ran — its degrade replay can never duplicate a
- * successful append. No rollback on native failure: partial native lines
- * stay (native behavior), and a throwing rollback would itself be the one
- * path to a replay double-append.
- *
  * Display layer only: the transcript entry keeps pi's expanded skill-block
  * text; the model never sees a difference. Multi-skill expansion semantics
  * (leading /skill: only) are pi core and stay untouched.

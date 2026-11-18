@@ -1,12 +1,3 @@
-/**
- * CC-style compaction row (2026-09-24).
- *
- * pi's native CompactionSummaryMessageComponent renders a [compaction] box
- * on customMessageBg with "Compacted from N tokens". Prototype-patch it
- * into the same visual family as the CC tool rows: one
- * "⏺ Context compacted from N tokens" line, with the summary expanding
- * under the standard ⎿ gutter via ctrl+o.
- */
 import { CompactionSummaryMessageComponent } from "@earendil-works/pi-coding-agent";
 import { keyText } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
@@ -40,14 +31,10 @@ const compactionRowAdapter = new PrototypeMethodAdapter({
 		&& typeof (host as { message?: { tokensBefore?: unknown } })?.message?.tokensBefore === "number",
 	body: (host, fg) => {
 		const self = host as unknown as CompactionProto;
-		// Strip the Box chrome: no customMessageBg, no 1x1 padding — the row
-		// must sit flush in the transcript like the CC tool rows.
 		self.setBgFn(undefined);
 		self.paddingX = 0;
 		self.paddingY = 0;
 		self.clear();
-		// One quiet grey family for the whole row — the token count must not
-		// pop white against the dim compaction line.
 		const tokens = self.message.tokensBefore.toLocaleString("en-US");
 		const expandHint = keyText("app.tools.expand") || "ctrl+o";
 		if (!self.expanded) {

@@ -91,8 +91,6 @@ export function ccTerminalRows(
 	return gutterWrapRows([theme.fg(color, text)], width, theme.fg("dim", GUTTER));
 }
 
-// ── The patch ────────────────────────────────────────────────────────────
-
 interface AssistantProtoLike {
 	contentContainer?: {
 		children?: Array<{ text?: unknown } | undefined>;

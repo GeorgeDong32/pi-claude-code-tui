@@ -1,10 +1,3 @@
-/**
- * Settings-menu model for the bare `/claude-tui` picker (effort-style config
- * window). Pure: takes a snapshot of current session/prefs state and returns
- * the option labels shown via `ctx.ui.select`, plus the action key each label
- * maps back to. All side effects stay in the entry layer — this file only
- * decides WHAT the menu shows.
- */
 import type { NoticeMode } from "./cc-notices.ts";
 
 export interface CcTuiMenuState {

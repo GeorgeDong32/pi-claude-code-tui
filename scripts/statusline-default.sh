@@ -33,7 +33,7 @@ IFS=$'\t' read -r model coststr pct used win <<< "$(printf '%s' "$input" | jq -r
 	  (.context_window.context_window_size // 0 | tok)
 	] | @tsv')"
 
-# --- git: ONE call carries branch + dirty count (perf gate, plan SL5) ---
+# git: ONE call carries branch + dirty count (perf gate, plan SL5)
 gitbranch=""
 gitdirty=0
 gitout=$(git --no-optional-locks status -b --porcelain 2>/dev/null)
@@ -46,7 +46,6 @@ if [ -n "$gitout" ]; then
 	done <<< "$gitout"
 fi
 
-# --- width ---
 if [ -n "${OVERRIDE_TERM_WIDTH:-}" ]; then
 	TERM_WIDTH=$OVERRIDE_TERM_WIDTH
 else
@@ -54,7 +53,7 @@ else
 fi
 case $TERM_WIDTH in (*[!0-9]* | "") TERM_WIDTH=100 ;; esac
 
-# --- palette (CC dark-daltonized approximations) ---
+# palette (CC dark-daltonized approximations)
 RESET=$'\033[39m'
 C_DIR=$'\033[38;2;229;229;229m'
 C_GIT=$'\033[38;2;154;205;255m'

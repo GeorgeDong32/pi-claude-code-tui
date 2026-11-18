@@ -166,7 +166,6 @@ export interface SubagentPresentationFleetSummary {
 	panes: { total: number; attention: number };
 }
 
-// ---- Async surface mirror (spec §4.4) ----
 
 export interface SubagentPresentationAsyncCounts {
 	running: number;
@@ -355,7 +354,6 @@ export async function probeSubagentPresentation(options: {
 	});
 }
 
-// ---- Bridge (P3): registration lifecycle for the CC adapters ----
 
 export type SubagentPresentationBridgeStatus =
 	| "off"

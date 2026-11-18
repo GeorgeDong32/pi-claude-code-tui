@@ -11,9 +11,6 @@ import { spawn } from "node:child_process";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
-// ---------------------------------------------------------------------------
-// JSON synthesis (pure)
-// ---------------------------------------------------------------------------
 
 export interface StatuslineModelInfo {
 	displayName: string;
@@ -74,9 +71,6 @@ export function buildStatuslineJson(
 	});
 }
 
-// ---------------------------------------------------------------------------
-// Badge math (pure) — plan D4
-// ---------------------------------------------------------------------------
 
 /**
  * Right-align `badge` on `line` (the first statusline line). Returns null
@@ -93,9 +87,6 @@ export function appendBadge(line: string, badge: string, width: number): string 
 	return `${line}${pad}${badge}`;
 }
 
-// ---------------------------------------------------------------------------
-// Footer composition (pure) — plan SL4/D2
-// ---------------------------------------------------------------------------
 
 export interface FooterComposeInput {
 	/** Statusline feature enabled (script/error rows participate at all). */
@@ -143,9 +134,6 @@ export function composeFooterLines(input: FooterComposeInput): string[] {
 	return out.length > 0 ? out : [""];
 }
 
-// ---------------------------------------------------------------------------
-// Runner — debounced one-shot spawn, off the render path
-// ---------------------------------------------------------------------------
 
 /** Minimal child-process surface the runner touches (injectable for tests). */
 export interface ChildLike {

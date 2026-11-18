@@ -1,13 +1,8 @@
 /**
- * ReplicaSession (spec 2026-10-07 P2-1): the hidden lifecycle controller of
- * the CC replica, extracted from the entry factory.
- *
- * The entry used to hold ~19 mutable closure variables shared by enable /
- * disable, 9 event handlers, 5 commands and 3 widget render closures — the
- * exact spot every 2026-10-07 lifecycle bug lived in, with zero automated
- * coverage. This class OWNS that state and the setup/teardown order; the
- * entry keeps only load-time registrations (renderer resolver, entry
- * renderer, markdown transformer, commands) and event ROUTING.
+ * ReplicaSession: the hidden lifecycle controller of the CC replica. This
+ * class OWNS the session state and the setup/teardown order; the entry
+ * keeps only load-time registrations (renderer resolver, entry renderer,
+ * markdown transformer, commands) and event ROUTING.
  *
  * Internal rules (spec §4.2):
  * - enable: non-TUI returns immediately (P0-1 N1). Order: presence (core-bus
@@ -62,7 +57,6 @@ import type { CoreBusClient, CoreUsageLike } from "./core-bus.ts";
 import { loadPrefs, resolveStatusLinePrefs, savePrefs, type StatusLinePrefs } from "./prefs.ts";
 import { SPINNER_TICK_MS, glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
 
-// ── injected surfaces ───────────────────────────────────────────────────────
 
 /** Narrow duck type of ctx.ui — never a savable full ctx (spec §4.1). */
 export interface UiSlots {
@@ -158,8 +152,6 @@ const gray = (s: string) => `${CLAUDE_DIM}${s}${RESET}`;
 const yellow = (s: string) => `${CLAUDE_WARNING}${s}${RESET}`;
 const teal = (s: string) => `${CLAUDE_PLAN}${s}${RESET}`;
 
-// Mode paint for the permission-modes footer chip (module-level: the footer
-// closure rebuilt this table on every frame — plan A7).
 const PM_MODE_PAINT: Record<string, (s: string) => string> = {
 	ask: gray,
 	plan: teal,
@@ -167,7 +159,6 @@ const PM_MODE_PAINT: Record<string, (s: string) => string> = {
 	bypass: (s) => `\x1b[38;2;255;102;102m${s}${RESET}`,
 };
 
-// --- Spinner frames (CC Spinner utils getDefaultCharacters) ---
 const BLOSSOM = ["·", "✢", "✱", "✶", "✻", "✽"];
 const SPINNER_FRAMES = [...BLOSSOM, ...[...BLOSSOM].reverse()];
 
@@ -179,7 +170,6 @@ const TURN_COMPLETION_VERBS = [
 const randomOf = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
 
 export class ReplicaSession {
-	// ── the mutable state fields (write rights live HERE; the entry keeps none) ──
 	private sessionState: SessionState = "inactive";
 	private enabled = false;
 	private channelPhase: ChannelPhase = readPhaseSnapshot() ?? "never-active";
@@ -250,7 +240,6 @@ export class ReplicaSession {
 		});
 	}
 
-	// ── read-only projections (resolver / commands / tests) ───────────────
 
 	toolRowsDecisionInput(): { phase: ChannelPhase; toolRowsEnabled: boolean; forced: boolean } {
 		return { phase: this.channelPhase, toolRowsEnabled: this.toolRowsEnabled, forced: this.toolRowsPref === true };
@@ -286,7 +275,6 @@ export class ReplicaSession {
 		}
 	}
 
-	// ── lifecycle ──────────────────────────────────────────────────────────
 
 	enable(ctx: unknown): void {
 		const ui = this.deps.uiOf(ctx);
@@ -454,7 +442,6 @@ export class ReplicaSession {
 		}
 	}
 
-	// ── event adapters (the entry routes host events here) ────────────────
 
 	onSessionStart(ctx: unknown): void {
 		const ui = this.deps.uiOf(ctx);
@@ -543,9 +530,7 @@ export class ReplicaSession {
 
 	onCompactionEnd(ctx: unknown): void {
 		// Compaction state must clear even when the end event lands while
-		// disabled/shutdown (review P2-1 finding 1: the enabled gate left
-		// "Compacting context…" stuck across an off→on cycle — run-state
-		// gates nothing here in the old entry either).
+		// disabled/shutdown.
 		this.runState.stopCompaction();
 		if (!this.enabled) return;
 		this.onUsagePoint("session_compact", ctx);
@@ -567,7 +552,6 @@ export class ReplicaSession {
 	/** Core footer rows (P0-2/B6) — wired by the entry to the footer channel. */
 	coreFooterLines: () => readonly string[] = () => [];
 
-	// ── commands ───────────────────────────────────────────────────────────
 
 	/** /claude-tui toggle; returns the new enabled state. */
 	toggle(ctx: unknown): boolean {
@@ -639,7 +623,6 @@ export class ReplicaSession {
 		return `Statusline ${this.statusLinePrefs.enabled ? "on" : "off"}${badgeMatch ? ` — badge ${this.statusLinePrefs.badge ? "on" : "off"}` : ""}${setMatch ? ` — command: ${this.statusLinePrefs.command}` : ""}`;
 	}
 
-	// ── UI application (order pinned by spec §4.2) ─────────────────────────
 
 	private applyHeader(ui: UiSlots): void {
 		if (ui.mode !== "tui") return;
@@ -731,7 +714,6 @@ export class ReplicaSession {
 		}
 	}
 
-	// ── cc-status widget render (byte-identical move from the entry) ──────
 
 	private setStatusWidget(ui: UiSlots): void {
 		ui.setWidget("cc-status", (tui: unknown, theme: unknown) => ({
@@ -792,8 +774,6 @@ export class ReplicaSession {
 			const pmStatsRaw = this.deps.readPmStatus().workingStats;
 			pmStats = scriptHasOutput || rightShowsNumbers ? stripDuplicateStats(pmStatsRaw) : pmStatsRaw;
 		}
-		// Shimmer sweep (CC Spinner.tsx): the per-run verb is static; a narrow
-		// claudeShimmer band rides the 200ms tick across the word.
 		const now = this.deps.now?.() ?? Date.now();
 		const rv = this.runState.view();
 		const verbText = `${rv.verb}…`;
@@ -831,7 +811,6 @@ export class ReplicaSession {
 		return statusRowLayout(left, right, width);
 	}
 
-	// ── cc-footer widget render (byte-identical move from the entry) ──────
 
 	private setFooterLine(ui: UiSlots, includeHints: boolean): void {
 		ui.setWidget(
@@ -920,17 +899,12 @@ export class ReplicaSession {
 			(mode) => PM_MODE_PAINT[mode] ?? gray,
 			gray,
 		);
-		// CC footer pill parity (pillLabel local_bash): `1 shell` / `N shells`
-		// after the mode label when bg-shell tasks run; nothing at zero. The
-		// pill carries the accent color (CC's SummaryPill is a highlighted
-		// chip, not dim text).
 		const bgCount = this.deps.readBgShells();
 		const bgPill =
 			bgCount > 0
 				? ` ${theme.fg("accent", `· ${bgCount === 1 ? "1 shell" : `${bgCount} shells`}`)}`
 				: "";
 		if (chip === "") {
-			// CC behavior: while the input holds text, only the mode label shows.
 			if (this.editorHasText()) return truncateToWidth(label, width, "");
 			const hints = theme.fg("dim", "· ! for bash mode · ctrl+p model · ctrl+o tools");
 			return truncateToWidth(`${label}${bgPill} ${hints}`, width);
@@ -952,7 +926,6 @@ export class ReplicaSession {
 		}
 	}
 
-	// ── statusline runner ──────────────────────────────────────────────────
 
 	private statuslineCommand(): string {
 		if (this.statusLinePrefs.command) return this.statusLinePrefs.command;
@@ -1022,7 +995,6 @@ export class ReplicaSession {
 		);
 	}
 
-	// ── helpers ────────────────────────────────────────────────────────────
 
 	/** The ONE display-usage selection (P1-2 step 2 / U2) — right group and
 	 * statusline JSON read the same numbers. */

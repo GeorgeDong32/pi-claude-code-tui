@@ -1,27 +1,3 @@
-/**
- * Run/compaction state machine for the cc-status spinner line
- * (extracted 2026-10-03 from the entry factory).
- *
- * Seven mutable variables (verb / runStart / tickTimer / running /
- * compacting / spinnerIdx / lastWorkedLine) and four closure functions used
- * to hold an implicit state machine whose transition rules lived only in
- * comments — the tick timer had two owners (run tick and compaction tick
- * share one handle), and any unusual event sequence (agent_start mid-
- * compaction, disable mid-run) had to be hand-traced.
- *
- * All transitions are now explicit and table-tested with an injected
- * clock/timer. Invariants owned here:
- * - tickTimer has ONE owner (this module); compaction reuses the run tick.
- * - startRun clears any prior tick (including a compaction's) and rebuilds.
- * - stopCompaction stops the tick only when no run is active.
- * - endRun always stops the tick and clears `running`; the completion line
- *   is emitted only when the host is still enabled AND the run lasted ≥1s.
- * - The verb is sampled ONCE per run (CC Spinner.tsx parity) and never
- *   rotates; liveliness is the shimmer band riding the same tick.
- * - A throwing onTick (stale ctx) stops the tick quietly — never throws
- *   through render stacks (AGENTS.md trap 1).
- */
-
 export interface TimerLike {
 	// opaque handle — the entry injects setInterval/clearInterval
 }

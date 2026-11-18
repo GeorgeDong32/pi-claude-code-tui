@@ -1,22 +1,6 @@
-/**
- * SP2 (docs/STATUSLINE-PERF-PLAN.md §2/§3.3): zero-fork StatuslineSource for
- * the DEFAULT statusline command. Where the spawn path serializes the
- * CC-shaped JSON, forks `bash -c <script>` (bash + jq + git chain) and reads
- * its stdout back, this path feeds the same JSON straight to the pure
- * renderer (statusline-renderer.ts, SP1 parity-pinned byte-for-byte against
- * the script) and asks the git-segment-provider for the one datum the
- * parent does not own.
- *
- * Refresh flow mirrors the runner's lifecycle shape: request() renders a
- * frame immediately from the cached git segment, pokes the provider (TTL'd
- * dirty spawn / watcher-driven branch re-read), and a landed segment fires
- * onUpdate → the session re-renders a frame later — the same "settles
- * async" contract the footer already handles for slow child scripts.
- *
- * hasPersistentError() is always false: there is no child to fail; a parse
- * hiccup keeps the last good lines (fail-open, like the runner keeping its
- * last output through a failing run).
- */
+// SP2 (docs/STATUSLINE-PERF-PLAN.md): zero-fork source for the DEFAULT
+// statusline command — same JSON straight into the pure renderer, no fork.
+// hasPersistentError() is always false (fail-open: keep the last good lines).
 
 import { renderDefaultStatusline } from "./statusline-renderer.ts";
 import { createGitSegmentProvider, type GitSegmentProvider } from "./git-segment-provider.ts";
@@ -48,9 +32,6 @@ export class InProcessStatusline implements StatuslineSource {
 			options.gitProvider ??
 			createGitSegmentProvider({
 				onSegmentChange: () => {
-					// Review M1: a dirty spawn landing after dispose() must not
-					// rerender (which would touch the provider and, through a
-					// real provider's segment(), remount watchers on a dead source)
 					if (this.disposed) return;
 					this.rerender();
 					this.onUpdate?.();

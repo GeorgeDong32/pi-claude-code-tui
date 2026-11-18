@@ -1,22 +1,6 @@
-/**
- * Spinner verb pool + weighted sampling (2026-10-02).
- *
- * CC parity: the 187-verb list is byte-aligned with Claude Code's
- * src/constants/spinnerVerbs.ts (verified by diff — same words, same
- * order). CC samples uniformly with lodash `sample()`; the verb is picked
- * ONCE per run (Spinner.tsx `useState(() => sample(...))`) and never
- * rotates mid-run. The one deliberate substitution: CC's brand easter egg
- * "Clauding" becomes "Piing" (pi + -ing, same word-formation).
- *
- * pi-side enhancement (user-tuned): sampling is weighted, not uniform —
- *   staple verbs  w=3    (~1.5% each, every ~68 runs) — the most
- *                       CC-flavored classics, so daily use feels curated
- *   regular verbs w=1    (~0.5% each)
- *   easter eggs   w=0.25 (~0.12%, every ~800 runs) — rare on purpose
- * Pure module: RNG is injectable for deterministic tests.
- */
-
-// --- 187 playful verbs (CC src/constants/spinnerVerbs.ts, Clauding→Piing) ---
+// The 187-verb list is byte-aligned with CC src/constants/spinnerVerbs.ts
+// (verified by diff; "Clauding" → "Piing"). CC picks once per run via
+// lodash sample() and never rotates mid-run.
 export const SPINNER_VERBS = [
 	"Accomplishing", "Actioning", "Actualizing", "Architecting", "Baking", "Beaming",
 	"Beboppin'", "Befuddling", "Billowing", "Blanching", "Bloviating", "Boogieing",
@@ -55,8 +39,7 @@ export const SPINNER_VERBS = [
 	"Whisking", "Wibbling", "Working", "Wrangling", "Zesting", "Zigzagging",
 ];
 
-/** High-frequency classics (w=3) — the most CC-flavored verbs, so daily
- * sampling feels curated instead of uniformly noisy. */
+/** High-frequency classics (w=3). */
 export const SPINNER_STAPLES: ReadonlySet<string> = new Set([
 	"Baking", "Brewing", "Cooking", "Crafting",
 	"Pondering", "Percolating", "Marinating", "Vibing",
@@ -84,6 +67,5 @@ export function weightedVerbSample(rng: () => number = Math.random): string {
 		roll -= verbWeight(v);
 		if (roll < 0) return v;
 	}
-	// rng() === 1.0 edge: fall through to the last verb.
 	return SPINNER_VERBS[SPINNER_VERBS.length - 1]!;
 }

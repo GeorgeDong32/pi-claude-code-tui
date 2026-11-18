@@ -1,9 +1,3 @@
-/**
- * Pure value formatters shared across the CC look: durations, token
- * counts, cost, model/effort labels, the turn-completion line. Layout math
- * lives with its only consumer (pi-startup-header.ts); spinner verbs live
- * in spinner-verbs.ts.
- */
 export function formatCwd(cwd: string, home = process.env.HOME): string {
 	return home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
 }
@@ -40,7 +34,6 @@ export function buildCompletionLine(verb: string, elapsedMs: number, endTs: numb
 	return `✻ ${verb} for ${formatDuration(elapsedMs)} · ${hh}:${mm}`;
 }
 
-/** Prefer `provider/id` when available (matches other pi extension examples). */
 export function formatModelLabel(model: { provider?: string; id?: string } | null | undefined): string {
 	if (!model?.id) return "Default model";
 	return model.provider ? `${model.provider}/${model.id}` : model.id;
@@ -57,12 +50,12 @@ export function effortBadgeSymbol(level: string): string {
 	switch (level) {
 		case "minimal":
 		case "low":
-			return "\u25cb"; // ○
+			return "○";
 		case "medium":
-			return "\u25d0"; // ◐
+			return "◐";
 		case "max":
-			return "\u25c9"; // ◉
+			return "◉";
 		default:
-			return "\u25cf"; // ● (high, xhigh, unknown)
+			return "●";
 	}
 }

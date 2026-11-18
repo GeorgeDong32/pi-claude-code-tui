@@ -77,8 +77,6 @@ export class PrototypeMethodAdapter {
 		try {
 			const incumbent = proto[this.options.marker];
 			if (typeof incumbent === "function") {
-				// A previous instance (or an earlier apply) owns the rewrite:
-				// refresh ITS getter — the marker must never freeze a closure.
 				(incumbent as (getFg: () => ThemeFg | null) => void)(getFg);
 				return;
 			}

@@ -128,9 +128,6 @@ function logoCellColor(frame: LogoFrame, y: number, x: number): LogoColor {
 
 function piLogoFrame(frameIndex: number, paintBrand: (text: string) => string): string[] {
 	const frame = LOGO_FRAMES[frameIndex % LOGO_FRAMES.length]!;
-	// Crop the installer's 9-row canvas vertically for a compact header, then
-	// tight-crop empty columns so the mark centers cleanly in the logo half
-	// (same idea as Claude Code's centered mascot).
 	const grid: LogoColor[][] = [];
 	for (let y = 1; y <= 7; y++) {
 		const row: LogoColor[] = [];
@@ -191,7 +188,7 @@ function twoColumn(
 	rightWidth: number,
 	paint: (text: string) => string,
 ): string {
-	// Tips sidebar truncates with an ellipsis (Claude Code style); logo half does not.
+	// Tips sidebar truncates with an ellipsis; logo half does not.
 	return `${padRight(left, leftWidth)} ${paint("│")} ${padRight(right, rightWidth, "…")}`;
 }
 
@@ -308,15 +305,6 @@ export class PiStartupHeader implements Component {
 	}
 }
 
-
-// Header lifecycle note: since P2-1 the ReplicaSession owns the header
-// instance (it installs the setHeader factory and disposes on release).
-// There is deliberately NO module-level activeHeader/apply/dispose pair
-// here — a second ownership system for one resource was the trap the
-// 2026-10-07 review flagged. Construct PiStartupHeader directly (tests) or
-// through ReplicaSession.applyHeader (production).
-
-// ── Header layout & tips (homed here 2026-10-03 — this module is their only consumer) ──
 
 /**
  * Logo half is the hero (Claude Code style): it takes most of the width and
@@ -445,7 +433,6 @@ export function headerColumnWidths(
 		return { leftWidth: innerWidth, rightWidth: 0, useTips: false };
 	}
 
-	// Narrow tips sidebar; logo half absorbs the remaining width.
 	let rightWidth = Math.min(maxTipsWidth, Math.max(minTipsWidth, Math.round(innerWidth * 0.28)));
 	let leftWidth = innerWidth - gap - rightWidth;
 
@@ -454,7 +441,6 @@ export function headerColumnWidths(
 		rightWidth = innerWidth - gap - leftWidth;
 	}
 
-	// Keep logo half strictly wider than tips (Claude Code feel).
 	if (leftWidth <= rightWidth) {
 		leftWidth = Math.ceil((innerWidth - gap) * 0.65);
 		rightWidth = innerWidth - gap - leftWidth;
