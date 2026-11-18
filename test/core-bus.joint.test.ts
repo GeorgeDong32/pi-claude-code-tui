@@ -20,7 +20,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -60,9 +60,11 @@ interface JitiLike {
 type CreateJiti = (id: string, opts?: unknown) => JitiLike;
 let createJiti: CreateJiti | null = null;
 try {
-	const jitiPath = require.resolve("jiti", {
-		paths: [path.resolve("node_modules/@earendil-works/pi-coding-agent")],
-	});
+	// pnpm lays pi-coding-agent down as a symlink; resolving from the literal
+	// path walks past the isolated .pnpm node_modules that holds jiti, so
+	// resolve from the real path of the package's dependency closure.
+	const agentReal = realpathSync(path.resolve("node_modules/@earendil-works/pi-coding-agent"));
+	const jitiPath = require.resolve("jiti", { paths: [agentReal] });
 	const jitiModule = require(jitiPath) as { createJiti?: CreateJiti };
 	createJiti = jitiModule.createJiti ?? null;
 } catch {
