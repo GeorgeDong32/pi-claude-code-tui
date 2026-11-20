@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — pi 1.6.0 compatibility (devDeps)
+- devDeps `^1.5.2` → `^1.6.0`（pi-ai / pi-coding-agent / pi-tui，transitive 同步）。适配 1.6.0 唯一 breaking：组件 `render()` 返回 `readonly string[]` 且 `Container` 缓存同一数组——**src/ 扩展层零改动**（现有组件均为自建数组返回或 `.map()` 复制，`claude-tui-editor` 的 `super.render().map(...)` 天然安全），仅 5 处测试 helper 的参数/断言类型放宽为 `readonly string[]`。typecheck + 433 项测试全绿。
+
 ### Changed — `/claude-tui` settings panel (effort-style)
 - 裸 `/claude-tui` 从"直接开关 replica"改为打开**设置面板**：`ctx.ui.select` 循环菜单，每行显示当前值——CC replica、Tool rows(on/off/auto)、Native footer、Statusline(含 badge 与 `set <command>` 输入框)、Notices mode、Reroll spinner verb，Esc 关闭。所有项复用既有 session setter，与 `/claude-tools`、`/claude-footer`、`/claude-statusline`、`/notice mode` 写入完全同构（无旁路逻辑）。显式开关走 `/claude-tui on|off|toggle`；无 `ui.select` 的环境（非 TUI/RPC）保持旧的裸命令 toggle 兜底。纯模块 `lib/settings-menu.ts` + `test/settings-menu.test.ts`、entry 菜单路径用例 C11c。
 

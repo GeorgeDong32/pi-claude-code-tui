@@ -321,7 +321,7 @@ test("matrix: model switch — status row and header use the new model", () => {
 		// Header factory passes the entry-maintained label getter.
 		assert.ok(h.rec.headerFactory, "header installed");
 		const header = h.rec.headerFactory({ requestRender: () => {} }, theme) as {
-			render(width: number): string[];
+			render(width: number): readonly string[];
 		};
 		// formatModelLabel prefers provider/id → zai/glm-5.5.
 		assert.ok(header.render(120).some((r) => r.includes("zai/glm-5.5")), "header shows the new model");

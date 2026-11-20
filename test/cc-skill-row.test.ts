@@ -32,7 +32,7 @@ const makeComponent = () => new SkillInvocationMessageComponent(block, {} as nev
 
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
 
-function renderPlain(component: { render(width: number): string[] }): string[] {
+function renderPlain(component: { render(width: number): readonly string[] }): string[] {
 	return component.render(100).map(strip);
 }
 

@@ -25,7 +25,7 @@ const message = {
 
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
 
-function renderPlain(component: { render(width: number): string[] }): string[] {
+function renderPlain(component: { render(width: number): readonly string[] }): string[] {
 	return component.render(100).map(strip);
 }
 
@@ -61,7 +61,7 @@ test("fg fallback keeps the line readable when no theme is cached", () => {
 test("silenceNativeCompactionIndicator finds and mutes the live instance", () => {
 	const indicator = {
 		constructor: { name: "CompactionStatusIndicator" },
-		render(width: number): string[] {
+		render(width: number): readonly string[] {
 			return [`Compacting context... (${width})`];
 		},
 	};

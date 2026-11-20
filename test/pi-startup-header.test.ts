@@ -103,7 +103,7 @@ const fakeTheme = {
 	bold: (s: string) => s,
 };
 
-const headerViaFactory = (getters: { modelLabel(): string; cwd(): string }): Component & { render(width: number): string[] } =>
+const headerViaFactory = (getters: { modelLabel(): string; cwd(): string }): Component & { render(width: number): readonly string[] } =>
 	new PiStartupHeader({ getCommands: () => [] } as never, { requestRender: () => {} } as never, fakeTheme, getters) as never;
 
 test("E4: the component takes NO ctx at all — construction without any context object", () => {
