@@ -2,6 +2,10 @@
 // the equivalence net for render changes.
 
 import { keyText, renderDiff } from "@earendil-works/pi-coding-agent";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { formatCcFileSize } from "./format.ts";
 import { summarizeArgs } from "./tool-summary.ts";
 
 /** Expand keybinding with a hard fallback (plan B4): keyText yields "" for
@@ -25,6 +29,64 @@ export const textOfResult = (result: unknown): string => {
 		.filter((c) => c && c.type === "text" && typeof c.text === "string")
 		.map((c) => c.text as string)
 		.join("\n");
+};
+
+/**
+ * The image block of a pi `read` result, when the file was an image. pi
+ * sniffs magic bytes (not the extension) and attaches the block beside a
+ * one-line text note (`Read image file [image/png]`), so the text alone says
+ * nothing — the block is the structural signal the read row keys on.
+ */
+export const imageBlockOf = (result: unknown): { type: "image" } | undefined => {
+	const content = (result as { content?: unknown } | null | undefined)?.content;
+	if (!Array.isArray(content)) return undefined;
+	return content.find((c) => c != null && typeof c === "object" && (c as { type?: unknown }).type === "image") as
+		| { type: "image" }
+		| undefined;
+};
+
+/**
+ * The slice of pi's ToolRenderContext (not exported from the package root)
+ * that the read-image size needs. `state` is the tool row's shared renderer
+ * state: the one-stat memo lives there, so the repeated updateDisplay calls
+ * of a row (args deltas, result arrival, expand toggle) never hit the disk
+ * again. Missing `state` (older pi) → no size, no stat.
+ */
+export interface ToolRenderContextLike {
+	readonly args?: unknown;
+	readonly cwd?: string;
+	readonly state?: Record<string, unknown>;
+}
+
+const IMAGE_BYTES_KEY = "ccReadImageBytes";
+
+/**
+ * On-disk size of the image `read` just loaded — CC's `output.file.originalSize`
+ * has no pi counterpart in `details` (the image block carries the resized
+ * base64). One statSync per tool row, memoized in the row's renderer state.
+ * A failed stat (file gone, or a unicode-variant path pi resolved but this
+ * plain resolve cannot) memoizes as null and renders without a size.
+ */
+export const readImageBytes = (ctx: ToolRenderContextLike | undefined): number | undefined => {
+	const state = ctx?.state;
+	if (!state) return undefined;
+	if (IMAGE_BYTES_KEY in state) {
+		const cached = state[IMAGE_BYTES_KEY];
+		return typeof cached === "number" ? cached : undefined;
+	}
+	const raw = (ctx.args as { path?: unknown } | null | undefined)?.path;
+	let bytes: number | null = null;
+	if (typeof raw === "string" && raw !== "") {
+		// Same resolution as the read call: ~ against home, else relative to cwd.
+		const expanded = raw === "~" || raw.startsWith("~/") ? `${homedir()}${raw.slice(1)}` : raw;
+		try {
+			bytes = statSync(resolve(ctx.cwd ?? process.cwd(), expanded)).size;
+		} catch {
+			bytes = null;
+		}
+	}
+	state[IMAGE_BYTES_KEY] = bytes;
+	return bytes ?? undefined;
 };
 
 export interface CCTheme {
@@ -483,6 +545,7 @@ export const ccResult = (
 	result: unknown,
 	options: { expanded?: boolean },
 	isError: boolean,
+	imageBytes?: () => number | undefined,
 	) => {
 	const wrapCache = createWidthCache();
 	return {
@@ -528,6 +591,13 @@ export const ccResult = (
 		}
 
 		if (name === "read" && !options.expanded) {
+			// CC FileReadTool/UI.tsx:80-88 — an image read is one `Read image (2.3MB)`
+			// row with no expand hint; the size is the on-disk file (readImageBytes).
+			if (imageBlockOf(result)) {
+				const bytes = imageBytes?.();
+				const label = bytes === undefined ? "Read image" : `Read image (${formatCcFileSize(bytes)})`;
+				return [`${gutter}${theme.fg("toolOutput", label)}`];
+			}
 			return [
 				`${gutter}${theme.fg("toolOutput", `Read ${lines.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
 			];

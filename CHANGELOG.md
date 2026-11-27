@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (rows — image read result, CC parity)
+- **图片 `read` 结果行 CC 化**：读图片不再显示 `⎿  Read 1 lines (ctrl+o to expand)`，改为 CC FileReadTool 的 `⎿  Read image (275.4KB)`（无 expand 提示；调用行 `⏺ Read(path)` 不变；展开仍显示 pi 原文 `Read image file [image/png]` 含尺寸 hint）。识别走结果 content 的 `type:"image"` 块（pi 按 magic bytes 嗅探不看后缀；`[Image omitted: …]` 失败态无块、保持原文本行）。大小：pi `details` 无 originalSize、image 块是 resize 后 base64，故对 `args.path` 做 `statSync` 并 memo 在 pi `ToolRenderContext.state`（每行共享、一次/图；失败 memo `null` 不重试 → 退化为 `Read image`）；格式为 CC `formatFileSize` 移植 `formatCcFileSize`（`512 bytes`/`12KB`/`2.3MB`）。`resultFactory` 第 4 参类型从 `{isError}` 放开为 `ToolRenderContextLike`（args/cwd/state 运行时本就在）。测试 +5。
+
 ### Changed — pi 1.6.0 compatibility (devDeps)
 - devDeps `^1.5.2` → `^1.6.0`（pi-ai / pi-coding-agent / pi-tui，transitive 同步）。适配 1.6.0 唯一 breaking：组件 `render()` 返回 `readonly string[]` 且 `Container` 缓存同一数组——**src/ 扩展层零改动**（现有组件均为自建数组返回或 `.map()` 复制，`claude-tui-editor` 的 `super.render().map(...)` 天然安全），仅 5 处测试 helper 的参数/断言类型放宽为 `readonly string[]`。typecheck + 433 项测试全绿。
 

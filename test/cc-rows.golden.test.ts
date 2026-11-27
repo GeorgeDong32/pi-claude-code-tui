@@ -9,6 +9,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
 	ccCall,
@@ -21,6 +24,7 @@ import {
 	callArgsFor,
 	collapseCommand,
 	dotStatus,
+	readImageBytes,
 	strArg,
 	subagentCallSummary,
 	textOfResult,
@@ -131,6 +135,65 @@ test("ccResult read collapses to a one-line summary", () => {
 		ccResult(identity, "read", result("l1\nl2\nl3\nl4\nl5"), {}, false).render(80),
 		["  ⎿  Read 5 lines (ctrl+o to expand)"],
 	);
+});
+
+/** pi's read result for an image: a one-line text note beside the image block. */
+const imageResult = (): unknown => ({
+	content: [
+		{ type: "text", text: "Read image file [image/png]" },
+		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+	],
+});
+
+test("ccResult read of an image is CC's `Read image (size)` row — no expand hint", () => {
+	assert.deepEqual(ccResult(identity, "read", imageResult(), {}, false, () => 2_400_000).render(80), [
+		"  ⎿  Read image (2.3MB)",
+	]);
+	// Size unknown (stat failed / no renderer state): the label survives alone.
+	assert.deepEqual(ccResult(identity, "read", imageResult(), {}, false).render(80), ["  ⎿  Read image"]);
+	assert.deepEqual(ccResult(identity, "read", imageResult(), {}, false, () => undefined).render(80), ["  ⎿  Read image"]);
+	// The label takes the toolOutput token (the rendered rows above already
+	// prove no hint is emitted on this branch).
+	const rec = recordingTheme();
+	ccResult(rec.theme, "read", imageResult(), {}, false, () => 2_400_000).render(80);
+	assert.deepEqual(rec.calls.filter(([color]) => color === "toolOutput"), [["toolOutput", "Read image (2.3MB)"]]);
+	// Expanded keeps pi's note (the dimension hints are useful there).
+	assert.deepEqual(ccResult(identity, "read", imageResult(), { expanded: true }, false, () => 2_400_000).render(80), [
+		"  ⎿  Read image file [image/png]",
+	]);
+	// pi's "[Image omitted: …]" failure carries no block → the text row stays.
+	assert.deepEqual(
+		ccResult(identity, "read", result("Read image file [image/png]\n[Image omitted: could not be resized below the inline image size limit.]"), {}, false, () => 1).render(80),
+		["  ⎿  Read 2 lines (ctrl+o to expand)"],
+	);
+});
+
+test("readImageBytes: one stat per tool row, memoized in renderer state", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cc-rows-"));
+	try {
+		writeFileSync(join(dir, "a.png"), Buffer.alloc(2_400_000));
+		const state: Record<string, unknown> = {};
+		const ctx = { args: { path: "a.png" }, cwd: dir, state };
+		assert.equal(readImageBytes(ctx), 2_400_000);
+		assert.equal(state.ccReadImageBytes, 2_400_000);
+		// The memo outlives the file: a deleted image keeps its size, no re-stat.
+		rmSync(join(dir, "a.png"));
+		assert.equal(readImageBytes(ctx), 2_400_000);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("readImageBytes: a failed stat memoizes as null; no state / no path → undefined", () => {
+	const state: Record<string, unknown> = {};
+	const ctx = { args: { path: "gone.png" }, cwd: tmpdir(), state };
+	assert.equal(readImageBytes(ctx), undefined);
+	assert.equal(state.ccReadImageBytes, null);
+	assert.equal(readImageBytes(ctx), undefined); // cached miss, never retried
+	assert.equal(readImageBytes({ args: { path: "a.png" }, cwd: tmpdir() }), undefined);
+	assert.equal(readImageBytes(undefined), undefined);
+	assert.equal(readImageBytes({ args: { offset: 1 }, cwd: tmpdir(), state: {} }), undefined);
+	assert.deepEqual(state, { ccReadImageBytes: null });
 });
 
 test("ccResult empty output renders (no content)", () => {

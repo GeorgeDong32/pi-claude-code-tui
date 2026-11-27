@@ -15,6 +15,8 @@ import {
 	displayToolName,
 	obsRecallDisplayView,
 	packedEventRows,
+	readImageBytes,
+	type ToolRenderContextLike,
 } from "./lib/cc-rows.ts";
 import { bgTaskRows } from "./lib/bg-task-row.ts";
 import { isBuiltinToolName, planResolverTakeover } from "./lib/takeover-rules.ts";
@@ -299,9 +301,16 @@ export default function (pi: ExtensionAPI) {
 			};
 			// Result factory: direct CC renderer (spec 8.4). obs_recall results
 			// are shaped first (details-first, P1-1 R3); renderResult has NO
-			// args parameter, so proxy MCP result titles fall back to the bare
-			// tool name — never a module-level "last args" guess.
-			const resultFactory = (result: unknown, options: { expanded?: boolean }, theme: unknown, rctx: { isError?: boolean }) => {
+			// args parameter of its own, so proxy MCP result titles fall back to
+			// the bare tool name — never a module-level "last args" guess. The
+			// 4th argument is pi's full ToolRenderContext (args/cwd/state ride on
+			// it for the read-image size).
+			const resultFactory = (
+				result: unknown,
+				options: { expanded?: boolean },
+				theme: unknown,
+				rctx: ToolRenderContextLike & { isError?: boolean },
+			) => {
 				let displayResult: unknown = result;
 				if (toolName === "obs_recall") {
 					const view = obsRecallDisplayView(result);
@@ -313,7 +322,14 @@ export default function (pi: ExtensionAPI) {
 						displayResult = { ...(result as object), content: [{ type: "text", text: view.text }, ...kept] };
 					}
 				}
-				return ccResult(theme as CCTheme, mcpDisplayName(toolName) ?? displayToolName(toolName), displayResult, options, Boolean(rctx?.isError));
+				return ccResult(
+					theme as CCTheme,
+					mcpDisplayName(toolName) ?? displayToolName(toolName),
+					displayResult,
+					options,
+					Boolean(rctx?.isError),
+					() => readImageBytes(rctx),
+				);
 			};
 			return {
 				renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,

@@ -16,6 +16,21 @@ export function formatTokens(n: number): string {
 	return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/**
+ * CC utils/format.ts formatFileSize, for the `Read image (2.3MB)` row:
+ * `512 bytes` / `12KB` / `2.3MB` / `1GB` — no space before the unit, `.0`
+ * dropped. pi's own formatSize (`512B` / `1.0KB`) is a different shape.
+ */
+export function formatCcFileSize(bytes: number): string {
+	const kb = bytes / 1024;
+	if (kb < 1) return `${bytes} bytes`;
+	const fixed = (v: number, unit: string): string => `${v.toFixed(1).replace(/\.0$/, "")}${unit}`;
+	if (kb < 1024) return fixed(kb, "KB");
+	const mb = kb / 1024;
+	if (mb < 1024) return fixed(mb, "MB");
+	return fixed(mb / 1024, "GB");
+}
+
 /** Format cost like CC: full precision under a cent, cents above (plan SL1/D0). */
 export function formatCost(cost: number): string {
 	return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toFixed(4)}`;

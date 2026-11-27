@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildCompletionLine, effortBadgeSymbol, formatCost, formatDuration, formatTokens } from "../extensions/lib/format.ts";
+import { buildCompletionLine, effortBadgeSymbol, formatCcFileSize, formatCost, formatDuration, formatTokens } from "../extensions/lib/format.ts";
 
 test("formatDuration table", () => {
 	assert.equal(formatDuration(0), "0s");
@@ -35,6 +35,18 @@ test("effortBadgeSymbol: CC ○◐●◉ fill ladder over pi's seven levels", ()
 	assert.equal(effortBadgeSymbol("xhigh"), "\u25cf"); // ● (nearest CC rung)
 	assert.equal(effortBadgeSymbol("max"), "\u25c9"); // ◉
 	assert.equal(effortBadgeSymbol("whatever"), "\u25cf"); // unknown → ● (CC's defensive default)
+});
+
+test("formatCcFileSize table (CC formatFileSize: no space, .0 dropped)", () => {
+	assert.equal(formatCcFileSize(0), "0 bytes");
+	assert.equal(formatCcFileSize(512), "512 bytes");
+	assert.equal(formatCcFileSize(1023), "1023 bytes");
+	assert.equal(formatCcFileSize(1024), "1KB");
+	assert.equal(formatCcFileSize(12_288), "12KB");
+	assert.equal(formatCcFileSize(1_234_567), "1.2MB");
+	assert.equal(formatCcFileSize(2_400_000), "2.3MB");
+	assert.equal(formatCcFileSize(1_048_576), "1MB");
+	assert.equal(formatCcFileSize(1_073_741_824), "1GB");
 });
 
 test("buildCompletionLine: verb + duration + local HH:MM end time", () => {
