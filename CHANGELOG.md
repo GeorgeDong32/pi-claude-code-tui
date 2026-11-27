@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed — pi 1.6.1 compatibility (devDeps)
+- devDeps `^1.6.0` → `^1.6.1`（pi-coding-agent / pi-tui，transitive 同步）。1.6.1 变更全在发行说明内且均为加法：dialog `blockedKind`、bash `fullOutputError` 贯穿 runner/session/原生渲染器、notices 设置拆分（`getShowCacheMissNotices` 移除——本包未用）、editor history 去重、paste/clipboard。**零适配**：dist diff 确认 CC-TUI 的 seam 文件字节不变（`tool-execution.js`、`assistant-message.js`、theme、`read.js`、compaction），`InteractiveMode` 79 行变更不触及 showError/showWarning/addMessageToChat tap，`types.d.ts` 仅加 `blockedKind` 与注释。typecheck + 437 项测试全绿；statusline in-process bench p95 0.005ms。
+
 ### Added (rows — image read result, CC parity)
 - **图片 `read` 结果行 CC 化**：读图片不再显示 `⎿  Read 1 lines (ctrl+o to expand)`，改为 CC FileReadTool 的 `⎿  Read image (275.4KB)`（无 expand 提示；调用行 `⏺ Read(path)` 不变；展开仍显示 pi 原文 `Read image file [image/png]` 含尺寸 hint）。识别走结果 content 的 `type:"image"` 块（pi 按 magic bytes 嗅探不看后缀；`[Image omitted: …]` 失败态无块、保持原文本行）。大小：pi `details` 无 originalSize、image 块是 resize 后 base64，故对 `args.path` 做 `statSync` 并 memo 在 pi `ToolRenderContext.state`（每行共享、一次/图；失败 memo `null` 不重试 → 退化为 `Read image`）；格式为 CC `formatFileSize` 移植 `formatCcFileSize`（`512 bytes`/`12KB`/`2.3MB`）。`resultFactory` 第 4 参类型从 `{isError}` 放开为 `ToolRenderContextLike`（args/cwd/state 运行时本就在）。测试 +5。
 

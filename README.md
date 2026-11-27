@@ -24,7 +24,7 @@ Start Pi, open `/settings`, select the **claude-code** theme, and restart Pi. Th
 
 ### Requirements
 
-- Pi: declared peer support is `@earendil-works/pi-coding-agent >=1.0.1` (tool rows render through the official `pi.registerToolRenderer` channel, added in 1.0.1); development and tests currently target **1.0.1**. On older pi the extension loads but tool rows stay stock with a console warning. Some visual features depend on Pi internals and may need adaptation on other versions.
+- Pi: declared peer support is `@earendil-works/pi-coding-agent >=1.0.1` (tool rows render through the official `pi.registerToolRenderer` channel, added in 1.0.1); development and tests currently target **1.6.1**. On older pi the extension loads but tool rows stay stock with a console warning. Some visual features depend on Pi internals and may need adaptation on other versions.
 - A dark terminal with Unicode support. True color gives the best match to the bundled palette.
 - **Bash and jq** for the optional bundled statusline script. They are not needed for the main UI.
 
