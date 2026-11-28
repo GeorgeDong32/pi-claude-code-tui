@@ -306,6 +306,36 @@ test("subagentCallSummary covers single agent, actions, paths, and fallback", ()
 	assert.equal(subagentCallSummary({ async: true }), '{"async":true}');
 });
 
+test("subagentCallSummary reads fields lifted out of the args container (pi-subagents ≥ 0.90)", () => {
+	// Management action nested in args.
+	assert.equal(subagentCallSummary({ args: { action: "run", id: "abc" } }), "run abc");
+	// Launch fields nested in args; a top-level label is still the headline.
+	assert.equal(subagentCallSummary({ args: { agent: "scout", task: "review the parser" }, label: "Parser review" }), "Parser review");
+	assert.equal(subagentCallSummary({ args: { agent: "scout", task: "review the parser" } }), "scout · review the parser");
+	// Top-level fields win over the same key inside args.
+	assert.equal(subagentCallSummary({ args: { agent: "a", task: "from args" }, agent: "b", task: "from top" }), "b · from top");
+	// Blank top-level duplicates are dropped first, so the args values show through.
+	assert.equal(subagentCallSummary({ args: { agent: "a", task: "from args" }, agent: null, task: "null" }), "a · from args");
+	assert.equal(subagentCallSummary({ args: { agent: "a", task: "from args" }, agent: true, task: {} }), "a · from args");
+	// A workflow call keeps args as script data — nothing is lifted.
+	assert.equal(
+		subagentCallSummary({ workflow: true, args: { agent: "a", task: "t" } }),
+		JSON.stringify({ workflow: true, args: { agent: "a", task: "t" } }),
+	);
+	assert.equal(
+		subagentCallSummary({ workflow: "review.workflow.js", args: { agent: "a", task: "t" } }),
+		JSON.stringify({ workflow: "review.workflow.js", args: { agent: "a", task: "t" } }),
+	);
+	// options.script marks a script call as well; a non-object args is not a container.
+	assert.equal(
+		subagentCallSummary({ args: { agent: "a", task: "t" }, options: { script: "x" } }),
+		JSON.stringify({ args: { agent: "a", task: "t" }, options: { script: "x" } }),
+	);
+	assert.equal(subagentCallSummary({ args: "{\"agent\":\"a\"}" }), '{"args":"{\\"agent\\":\\"a\\"}"}');
+	// The callArgsFor route (the resolver's call factory) goes through the same lift.
+	assert.equal(callArgsFor("subagent", { args: { agent: "scout", task: "review" } }), "scout · review");
+});
+
 test("builtinCallArgs keeps only the rules the generic summary cannot express", () => {
 	const keys = Object.keys(builtinCallArgs).sort();
 	for (const must of ["bash", "edit", "find", "grep", "ls", "read", "write"]) assert.ok(keys.includes(must), must);

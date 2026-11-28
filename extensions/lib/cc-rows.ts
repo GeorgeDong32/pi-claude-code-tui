@@ -332,7 +332,30 @@ const lanesOfWorkflow = (script: string): Array<{ key: string; agent: string; ta
 	return lanes;
 };
 
-export const subagentCallSummary = (args: Record<string, unknown>): string => {
+/**
+ * pi-subagents ≥ 0.90 lets the model nest the subagent fields inside one `args`
+ * container; the extension lifts them before executing (subagent-options.ts
+ * liftArgsFields), so the call row summarizes the lifted shape: `args.*` first,
+ * then the remaining top-level fields, which win. Top-level duplicates the
+ * model left blank (`true` / `"true"` / null / `"null"` / `{}`) are dropped
+ * first. A workflow call keeps `args` as script data — never lifted — and
+ * neither does a call carrying `options.script`.
+ */
+export const liftSubagentArgs = (args: Record<string, unknown>): Record<string, unknown> => {
+	const inner = args.args;
+	const plain = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+	if (!plain(inner)) return args;
+	const workflow = args.workflow;
+	const workflowCall = workflow !== undefined && workflow !== "null" && workflow !== false && workflow !== "false";
+	if (workflowCall || (plain(args.options) && args.options.script !== undefined)) return args;
+	const { args: _args, ...rest } = args;
+	const blank = (v: unknown): boolean => v === true || v === "true" || v === null || v === "null" || (plain(v) && Object.keys(v).length === 0);
+	const kept = Object.fromEntries(Object.entries(rest).filter(([key, value]) => !(Object.hasOwn(inner, key) && blank(value))));
+	return { ...inner, ...kept };
+};
+
+export const subagentCallSummary = (rawArgs: Record<string, unknown>): string => {
+	const args = liftSubagentArgs(rawArgs);
 	const str = (v: unknown): string => (typeof v === "string" ? v : "");
 	const headline = (agent: string, task: string, fallback: string): string => {
 		const who = agent ? shortLane(agent) : shortLane(fallback);
