@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.1 (2026-11-28)
 
 ### Changed — pi 1.7.0 compatibility (devDeps)
 - devDeps `^1.6.1` → `^1.7.0`（pi-coding-agent / pi-tui，transitive 同步）。1.7.0 唯一 breaking 是删除安装 telemetry（`enableInstallTelemetry` / `PI_TELEMETRY`），本包未用；其余为 Program Resume（OSC 7577）、`--agent-dir`、codemode 图像生成、key hint 修正。**零适配**：dist diff 确认 seam 文件不变（`tool-execution.js`、`assistant-message.js`、theme、`read.js`、`core/extensions/types.d.ts`、`runner`），`InteractiveMode` 101 行变更不触及 showError/showWarning/showStatus/addMessageToChat 四个 tap；pi-tui editor 改动为 autocomplete 内部重构。行为观察：models.json 报错从 `showError` 改走 `showWarning`（同一套 notice tap，无需改）。typecheck + 437 项测试全绿；statusline in-process bench p95 0.004ms。1.11.0 本身已在 1.7.0 上可跑（peer `>=1.0.1`），本条仅声明 devDeps 下限，未切版本。
