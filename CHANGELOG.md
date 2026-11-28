@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.2 (2026-11-28)
 
 ### Fixed (rows — subagent `args` container)
 - **`subagent` 调用行读 lift 后的字段**：pi-subagents ≥ 0.90 把工具表面收成单个 `subagent` + 一个 `args` lift 容器字段，扩展执行前把 `args.*` 提升到顶层（`liftArgsFields`）；CC 调用行此前拿原始调用做摘要，嵌套形态显示成 JSON。现在 `subagentCallSummary` 镜像 lift 规则：`args.*` 在前、其余顶层字段优先、空值重复项（true/"true"/null/"null"/{}）丢弃；workflow 调用的 `args` 是脚本数据不提升，`options.script` 亦然。纯显示层。
