@@ -11,6 +11,7 @@
 ```bash
 pnpm test                                   # node --test; TS runs directly, no build
 pnpm typecheck                              # tsc --noEmit
+pnpm run check                             # comment-hygiene lint + types (run before every commit)
 node scripts/bench-statusline.mjs           # run after touching statusline
 ```
 
@@ -24,6 +25,7 @@ No build step, no lint. Development uses pnpm (`packageManager` pins 10.x; do no
 - The output of `lib/cc-rows.ts` is pinned byte-for-byte by golden tests: changing rendered output means updating the goldens and stating the visual difference in the commit message.
 - There is no file anchor at runtime (`import.meta.url` does not point at the install dir): anything that needs file contents is inlined as a TS string. The default statusline script is byte-identical to `scripts/statusline-default.sh` (tested).
 - devDependencies pin the current pi version; peerDependency is `>=1.0.1`.
+- **Comments state external constraints only**: name the outside system and the behavior it forces (pi's event ordering, pi-tui's APC markers, jiti's second module instance, git/Node edge cases…). No file headers, no spec/date archaeology, no restatement of the code, no rationale for this package's own design — invariants live in `docs/ARCHITECTURE.md` §8. `pnpm run check` enforces it.
 
 ## Constraints that crash pi or regress behavior
 

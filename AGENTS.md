@@ -11,6 +11,7 @@ English: [AGENTS.en.md](AGENTS.en.md) · 架构与模块细节：[docs/ARCHITECT
 ```bash
 pnpm test                                   # node --test，TS 直接跑，无需构建
 pnpm typecheck                              # tsc --noEmit
+pnpm run check                             # 注释卫生 lint + types（提交前必跑）
 node scripts/bench-statusline.mjs           # 改了 statusline 就跑一下
 ```
 
@@ -24,6 +25,7 @@ node scripts/bench-statusline.mjs           # 改了 statusline 就跑一下
 - `lib/cc-rows.ts` 的输出被 golden test 逐字节钉死：改渲染输出必须更新 golden，并在提交信息里说明视觉差异。
 - 运行时没有文件锚点（`import.meta.url` 不指向安装目录）：需要文件内容的东西内联成 TS 字符串。默认 statusline 脚本与 `scripts/statusline-default.sh` 字节级同步（有测试）。
 - devDependencies 钉当前 pi 版本，peerDependency `>=1.0.1`。
+- **注释只写外部约束**：点名强迫我们的外部系统及其行为（pi 的事件时序、pi-tui 的 APC 标记、jiti 多实例、git/Node 的边界……）。文件头、spec/日期考古、复述代码、本仓自己的设计理由一律不写；不变量放 `docs/ARCHITECTURE.md` §8。`pnpm run check` 会拦。
 
 ## 会让 pi 崩溃或行为回退的约束
 
