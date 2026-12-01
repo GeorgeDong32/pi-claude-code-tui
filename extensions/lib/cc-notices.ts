@@ -2,6 +2,7 @@ import { writeSync } from "node:fs";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { gutterWrapRows, type CCTheme } from "./cc-rows.ts";
 import { PrototypeMethodAdapter } from "./pi-proto-adapter.ts";
+import { BOLD, BOLD_OFF, GUTTER, RESET, CC_WHITE as WHITE } from "./cc-style.ts";
 
 export type NoticeLevel = "error" | "warning";
 export type NoticeMode = "compact" | "quiet" | "off";
@@ -199,11 +200,6 @@ export function buildNoticeSnapshot(center: NoticeCenter, takenAt: number): Noti
 	return { v: 1, takenAt, notices };
 }
 
-const WHITE = "\x1b[38;2;255;255;255m";
-const BOLD = "\x1b[1m";
-const BOLD_OFF = "\x1b[22m";
-const RESET = "\x1b[39m";
-const GUTTER = "  ⎿  ";
 
 const defaultFmtTime = (at: number): string =>
 	new Date(at).toLocaleTimeString("en-GB", { hour12: false });

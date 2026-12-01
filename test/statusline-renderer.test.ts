@@ -21,36 +21,35 @@ import { join } from "node:path";
 
 import { DEFAULT_STATUSLINE_SCRIPT } from "../extensions/lib/statusline-default-script.ts";
 import {
-	formatCost,
-	formatTokens,
 	jqAlt,
 	renderDefaultStatusline,
 	type StatuslineGitSegment,
 } from "../extensions/lib/statusline-renderer.ts";
+import { formatStatuslineCost, formatStatuslineTokens } from "../extensions/lib/format.ts";
 
 // ---------------------------------------------------------------------------
 // Unit: number formatting and jq semantics
 
-test("formatTokens: k/M boundaries match jq tok", () => {
-	assert.equal(formatTokens(0), "0");
-	assert.equal(formatTokens(999), "999");
-	assert.equal(formatTokens(1000), "1k");
-	assert.equal(formatTokens(1_500), "2k"); // jq round(1.5) = 2
-	assert.equal(formatTokens(999_999), "1000k");
-	assert.equal(formatTokens(1_000_000), "1M");
-	assert.equal(formatTokens(2_500_000), "2.5M");
-	assert.equal(formatTokens(2_550_000), "2.6M"); // 25.5 rounds away like jq
+test("formatStatuslineTokens: k/M boundaries match jq tok", () => {
+	assert.equal(formatStatuslineTokens(0), "0");
+	assert.equal(formatStatuslineTokens(999), "999");
+	assert.equal(formatStatuslineTokens(1000), "1k");
+	assert.equal(formatStatuslineTokens(1_500), "2k"); // jq round(1.5) = 2
+	assert.equal(formatStatuslineTokens(999_999), "1000k");
+	assert.equal(formatStatuslineTokens(1_000_000), "1M");
+	assert.equal(formatStatuslineTokens(2_500_000), "2.5M");
+	assert.equal(formatStatuslineTokens(2_550_000), "2.6M"); // 25.5 rounds away like jq
 });
 
-test("formatCost: cents above $0.01, raw below, $0 drops", () => {
-	assert.equal(formatCost(0), "$0");
-	assert.equal(formatCost(0.0072), "$0.0072");
-	assert.equal(formatCost(0.009), "$0.009");
-	assert.equal(formatCost(0.01), "$0.01");
-	assert.equal(formatCost(0.042), "$0.04");
-	assert.equal(formatCost(0.1), "$0.1");
-	assert.equal(formatCost(1.5), "$1.5");
-	assert.equal(formatCost(2), "$2");
+test("formatStatuslineCost: cents above $0.01, raw below, $0 drops", () => {
+	assert.equal(formatStatuslineCost(0), "$0");
+	assert.equal(formatStatuslineCost(0.0072), "$0.0072");
+	assert.equal(formatStatuslineCost(0.009), "$0.009");
+	assert.equal(formatStatuslineCost(0.01), "$0.01");
+	assert.equal(formatStatuslineCost(0.042), "$0.04");
+	assert.equal(formatStatuslineCost(0.1), "$0.1");
+	assert.equal(formatStatuslineCost(1.5), "$1.5");
+	assert.equal(formatStatuslineCost(2), "$2");
 });
 
 test("jqAlt: alternative only for null/false/undefined — 0 and \"\" stay", () => {

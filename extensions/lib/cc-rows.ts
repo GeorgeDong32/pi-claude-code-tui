@@ -1,17 +1,14 @@
 import { keyText, renderDiff } from "@earendil-works/pi-coding-agent";
+import { CC_WHITE, expandKeyHint, GUTTER, RESET } from "./cc-style.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { formatCcFileSize } from "./format.ts";
+import { formatCcFileSize, formatPackedTokens } from "./format.ts";
 import { isBuiltinToolName, planResolverTakeover, type ChannelPhase } from "./takeover-rules.ts";
 import type { ToolParamSchema } from "./tool-summary.ts";
 import { summarizeArgs } from "./tool-summary.ts";
 
-// keyText yields "" outside a host session; "ctrl+o" is pi's default tools-expand binding.
-const expandKeyHint = (): string => keyText("app.tools.expand") || "ctrl+o";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-
-export const RESET = "\x1b[39m";
 
 export const strArg = (v: unknown): string => (typeof v === "string" ? v : "");
 export const collapseCommand = (cmd: string): string => {
@@ -202,15 +199,14 @@ export interface PackedEventSite {
 export const packedEventRows = (theme: CCTheme, sites: readonly PackedEventSite[], width: number): string[] => {
 	if (sites.length === 0) return [];
 	const tokens = sites.reduce((sum, site) => sum + Math.max(0, Math.round(site.avoidedTokens)), 0);
-	const compact = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 	const args =
 		sites.length > 1
-			? `${sites.length} results · ${compact(tokens)} tokens avoided`
-			: `${sites[0]!.tool} · ${compact(tokens)} tokens avoided`;
+			? `${sites.length} results · ${formatPackedTokens(tokens)} tokens avoided`
+			: `${sites[0]!.tool} · ${formatPackedTokens(tokens)} tokens avoided`;
 	const call = ccCall(theme, "Observation Packed", args, "success").render(width)[0] ?? "";
 	const latest = sites[sites.length - 1]!;
 	const idTag = latest.id.length > 16 ? `${latest.id.slice(0, 16)}…` : latest.id;
-	const detail = `${theme.fg("dim", "  ⎿  ")}${theme.fg("toolOutput", `${idTag} · recall via obs_recall`)}`;
+	const detail = `${theme.fg("dim", GUTTER)}${theme.fg("toolOutput", `${idTag} · recall via obs_recall`)}`;
 	return [truncateToWidth(call, width, "…"), truncateToWidth(detail, width, "…")];
 };
 
@@ -327,7 +323,7 @@ export const blinkGlyph = (status: CCDotStatus, now: number): string =>
 export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDotStatus, now?: number, badge?: string) => ({
 	invalidate() {},
 	render(width: number): string[] {
-		const white = "\x1b[38;2;255;255;255m";
+		const white = CC_WHITE;
 		const badgeText = badge ? ` ${theme.fg("dim", badge)}` : "";
 		const head = `${theme.fg(DOT_COLOR[status], blinkGlyph(status, now ?? Date.now()))} ${white}${theme.bold(name)}${badgeText}(`;
 		const avail = Math.max(1, width - visibleWidth(head) - 1);
@@ -445,7 +441,7 @@ export const ccResult = (
 	};
 
 	function renderRows(width: number): string[] {
-		const gutter = theme.fg("dim", "  ⎿  ");
+		const gutter = theme.fg("dim", GUTTER);
 		const cont = GUTTER_CONT;
 		const paint = (s: string) => (isError ? theme.fg("error", s) : theme.fg("toolOutput", s));
 		const expandHint = theme.fg("dim", `(${expandKeyHint()} to expand)`);

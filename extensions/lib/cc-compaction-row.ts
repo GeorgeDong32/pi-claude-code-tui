@@ -1,9 +1,9 @@
 import { CompactionSummaryMessageComponent } from "@earendil-works/pi-coding-agent";
-import { keyText } from "@earendil-works/pi-coding-agent";
+import { expandKeyHint, type ThemeFg } from "./cc-style.ts";
 import { Text } from "@earendil-works/pi-tui";
 import { PrototypeMethodAdapter } from "./pi-proto-adapter.ts";
 
-export type ThemeFg = (color: string, text: string) => string;
+export type { ThemeFg } from "./cc-style.ts";
 
 interface CompactionProto {
 	message: { summary: string; tokensBefore: number };
@@ -33,7 +33,7 @@ const compactionRowAdapter = new PrototypeMethodAdapter({
 		self.paddingY = 0;
 		self.clear();
 		const tokens = self.message.tokensBefore.toLocaleString("en-US");
-		const expandHint = keyText("app.tools.expand") || "ctrl+o";
+		const expandHint = expandKeyHint();
 		if (!self.expanded) {
 			self.addChild(new Text(
 				`${fg("dim", "\u23fa")} ${fg("toolOutput", `Context compacted from ${tokens} tokens`)} ${fg("dim", `(${expandHint} to expand)`)}`,

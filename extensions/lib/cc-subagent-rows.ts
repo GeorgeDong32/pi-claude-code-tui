@@ -1,3 +1,4 @@
+import { formatFleetTokenCount } from "./format.ts";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type {
 	SubagentPresentationAgentRow,
@@ -39,20 +40,12 @@ export function subagentIdentityColor(identity: string): (typeof IDENTITY_COLORS
 	return IDENTITY_COLORS[(hash >>> 0) % IDENTITY_COLORS.length]!;
 }
 
-export function compactTokenCount(value: number): string {
-	return value >= 1_000_000
-		? `${(value / 1_000_000).toFixed(1)}M`
-		: value >= 1_000
-			? `${(value / 1_000).toFixed(1)}k`
-			: `${Math.max(0, Math.round(value))}`;
-}
-
 export function formatFleetElapsed(ms: number): string {
 	return `${Math.max(0, Math.round(ms / 1000))}s`;
 }
 
 function formatFleetTokens(count: number, window?: number, windowCount = 1): string {
-	const compact = compactTokenCount;
+	const compact = formatFleetTokenCount;
 	return window !== undefined
 		? `↓ ${compact(window)} ${windowCount > 1 ? "Σ windows" : "window"} · ${compact(count)} spent`
 		: `↓ ${compact(count)} tokens`;
@@ -141,7 +134,7 @@ function drawAgentRow(row: SubagentPresentationAgentRow, width: number, theme: S
 		? `${row.projectPane.summary ?? "—"} · ${formatFleetElapsed(now - row.projectPane.refreshedAt)} ago`
 		: row.workflowWrapperUsageOnChildren
 			? "usage on child rows"
-			: `${compactTokenCount(row.usage?.tokens ?? 0)}·${formatFleetElapsed(elapsed)}`;
+			: `${formatFleetTokenCount(row.usage?.tokens ?? 0)}·${formatFleetElapsed(elapsed)}`;
 	const left = row.branch
 		? `${treeBranch(1, row.branch)}${rowGlyph(row.selected === true, "○", theme)} ${type}${label ? `  ${label}` : ""}`
 		: `${row.selected === true ? theme.fg("accent", "> ") : "  "}○ ${type}${label ? `  ${label}` : ""}`;
@@ -210,7 +203,7 @@ function drawNestedRow(row: SubagentPresentationNestedRow, width: number, theme:
 	const activity = row.activity ? ` · ${row.activity}` : "";
 	const left = `${treeBranch(row.depth + 1, row.branch)}${nestedStatusGlyph(row.state, theme, row.thinking)} ${theme.fg(subagentIdentityColor(row.agentIdentity ?? row.name), `${row.name}${modelThinking}`)} · ${row.state}${activity}`;
 	const elapsed = frameDetailElapsed(row, now);
-	const tokens = row.usage?.tokens !== undefined ? ` · ${compactTokenCount(row.usage.tokens)} tok` : "";
+	const tokens = row.usage?.tokens !== undefined ? ` · ${formatFleetTokenCount(row.usage.tokens)} tok` : "";
 	const unclipped = `${left}${elapsed !== undefined ? theme.fg("dim", ` · ${elapsed}`) : ""}${theme.fg("dim", tokens)}`;
 	return { line: truncateToWidth(unclipped, width), unclipped };
 }

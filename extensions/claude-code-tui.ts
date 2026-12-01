@@ -10,6 +10,7 @@ import {
 } from "./lib/cc-rows.ts";
 import { bgTaskRows } from "./lib/bg-task-row.ts";
 import { assistantWhiteText, userMessageBar } from "./lib/cc-markdown.ts";
+import { gray } from "./lib/cc-style.ts";
 import { patchCompactionRow, restoreCompactionRow } from "./lib/cc-compaction-row.ts";
 import { patchApiErrorRow, restoreApiErrorRow } from "./lib/cc-api-error-row.ts";
 import { patchSkillRow, restoreSkillRow } from "./lib/cc-skill-row.ts";
@@ -36,8 +37,6 @@ import {
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
 import { PrototypeMethodAdapter } from "./lib/pi-proto-adapter.ts";
 import { ReplicaSession, type UiSlots } from "./lib/replica-session.ts";
-
-const gray = (s: string) => `\x1b[38;2;153;153;153m${s}\x1b[39m`;
 
 export default function (pi: ExtensionAPI) {
 	const prefsPath = defaultPrefsPath();

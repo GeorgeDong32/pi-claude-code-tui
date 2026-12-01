@@ -1,4 +1,5 @@
-export type ThemeFg = (color: string, text: string) => string;
+import type { ThemeFg } from "./cc-style.ts";
+export type { ThemeFg } from "./cc-style.ts";
 
 export interface PrototypeMethodAdapterOptions {
 

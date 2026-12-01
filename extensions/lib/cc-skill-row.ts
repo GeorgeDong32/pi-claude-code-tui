@@ -1,15 +1,11 @@
-import { keyText, SkillInvocationMessageComponent } from "@earendil-works/pi-coding-agent";
+import { SkillInvocationMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { createWidthCache, gutterWrapRows } from "./cc-rows.ts";
 import { PrototypeMethodAdapter } from "./pi-proto-adapter.ts";
 
-export type ThemeFg = (color: string, text: string) => string;
+export type { ThemeFg } from "./cc-style.ts";
+import { BOLD, BOLD_OFF, expandKeyHint, GUTTER, RESET, CC_WHITE as WHITE, type ThemeFg } from "./cc-style.ts";
 
-const WHITE = "\x1b[38;2;255;255;255m";
-const BOLD = "\x1b[1m";
-const BOLD_OFF = "\x1b[22m";
-const RESET = "\x1b[39m";
-const GUTTER = "  ⎿  ";
 
 interface SkillInvocationProto {
 	skillBlock: { name: string; location: string; content: string; userMessage?: string };
@@ -42,7 +38,7 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 		const name = self.skillBlock?.name ?? "";
 		const expanded = !!self.expanded;
 		const head = `${fg("success", "⏺")} ${WHITE}${BOLD}Skill${BOLD_OFF}(`;
-		const expandHint = keyText("app.tools.expand") || "ctrl+o";
+		const expandHint = expandKeyHint();
 		const row = {
 			invalidate() {},
 			render(width: number): string[] {

@@ -3,6 +3,7 @@ import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
 import { ccResult, createWidthCache, gutterWrapRows, type CCTheme } from "./cc-rows.ts";
 import { stripAnsi } from "./claude-tui-editor.ts";
 import { PrototypeMethodAdapter, type ThemeFg } from "./pi-proto-adapter.ts";
+import { GUTTER } from "./cc-style.ts";
 
 export type TerminalKind = "error" | "aborted" | "length";
 
@@ -40,7 +41,6 @@ export const classifyTerminal = (
 	return null;
 };
 
-const GUTTER = "  ⎿  ";
 
 // pi-tui Spacer duck type; instanceof is unsafe across jiti module instances.
 const isSpacerLike = (child: unknown): boolean => {

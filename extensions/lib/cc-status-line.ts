@@ -1,6 +1,6 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { appendBadge } from "./statusline.ts";
-import { effortBadgeSymbol, formatCost, formatDuration, formatTokens } from "./format.ts";
+import { effortBadgeSymbol, formatCcCost, formatCcTokens, formatDuration } from "./format.ts";
 import type { DisplayUsage, PmStatus } from "./host-status.ts";
 import type { RunView } from "./run-state.ts";
 import { glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
@@ -25,13 +25,13 @@ export const buildStatusRightGroup = (i: StatusRightInput): string => {
 	const pct = typeof i.pct === "number" ? i.pct : i.contextWindow > 0 && i.used > 0 ? Math.min(100, Math.round((i.used / i.contextWindow) * 100)) : null;
 	if (pct !== null && (i.contextWindow > 0 && i.used > 0)) {
 		rightParts.push(
-			`${i.dim("Ctx ")}${i.muted(`${pct}%`)}${i.dim(`(${formatTokens(i.used)}/${formatTokens(i.contextWindow)})`)}`,
+			`${i.dim("Ctx ")}${i.muted(`${pct}%`)}${i.dim(`(${formatCcTokens(i.used)}/${formatCcTokens(i.contextWindow)})`)}`,
 		);
 	} else if (pct !== null) {
 		rightParts.push(`${i.dim("Ctx ")}${i.muted(`${pct}%`)}`);
 	}
 	if (i.cost > 0) {
-		rightParts.push(i.muted(formatCost(i.cost)));
+		rightParts.push(i.muted(formatCcCost(i.cost)));
 	}
 	return rightParts.join(i.sep);
 };
@@ -116,12 +116,10 @@ export interface StatusFrame {
 	coreFooter: readonly string[];
 }
 
-const CLAUDE_DIM = "\x1b[38;2;153;153;153m";
+import { gray, RESET } from "./cc-style.ts";
+
 const CLAUDE_WARNING = "\x1b[38;2;255;204;0m";
 const CLAUDE_PLAN = "\x1b[38;2;102;153;153m";
-const RESET = "\x1b[39m";
-
-const gray = (s: string) => `${CLAUDE_DIM}${s}${RESET}`;
 const yellow = (s: string) => `${CLAUDE_WARNING}${s}${RESET}`;
 const teal = (s: string) => `${CLAUDE_PLAN}${s}${RESET}`;
 
@@ -182,8 +180,8 @@ export const renderStatusRow = (frame: StatusFrame, theme: StatusTheme): string[
 	const rightShowsNumbers = display.cost > 0 || display.usedPercent !== null;
 	let pmStats: string;
 	if (display.structured) {
-		const parts = [`↑${formatTokens(display.structured.input)}`, `↓${formatTokens(display.structured.output)}`];
-		if (display.structured.cacheRead > 0) parts.push(`R${formatTokens(display.structured.cacheRead)}`);
+		const parts = [`↑${formatCcTokens(display.structured.input)}`, `↓${formatCcTokens(display.structured.output)}`];
+		if (display.structured.cacheRead > 0) parts.push(`R${formatCcTokens(display.structured.cacheRead)}`);
 		if (display.structured.tps > 0) parts.push(`⚡${Math.round(display.structured.tps)} tok/s`);
 		pmStats = parts.join(" · ");
 	} else {

@@ -8,7 +8,7 @@ export function formatDuration(ms: number): string {
 	return `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-export function formatTokens(n: number): string {
+export function formatCcTokens(n: number): string {
 	if (n < 1000) return `${n}`;
 	if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
 	return `${(n / 1_000_000).toFixed(1)}M`;
@@ -25,7 +25,7 @@ export function formatCcFileSize(bytes: number): string {
 	return fixed(mb / 1024, "GB");
 }
 
-export function formatCost(cost: number): string {
+export function formatCcCost(cost: number): string {
 	return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toFixed(4)}`;
 }
 
@@ -54,4 +54,36 @@ export function effortBadgeSymbol(level: string): string {
 		default:
 			return "●";
 	}
+}
+
+// Four token/cost compaction rules, each pinned to a different external contract —
+// deliberately not merged: CC's UI numbers, the statusline bash script's jq numbers
+// (byte parity), and two decimal-k variants (packed-event rows stop at k; fleet rows go to M).
+export function formatStatuslineTokens(n: number): string {
+	if (n >= 1_000_000) {
+		return `${Math.round((n / 1_000_000) * 10) / 10}M`;
+	}
+	if (n >= 1000) {
+		return `${Math.round(n / 1000)}k`;
+	}
+	return `${n}`;
+}
+
+export function formatStatuslineCost(usd: number): string {
+	if (usd >= 0.01) {
+		return `$${Math.round(usd * 100) / 100}`;
+	}
+	return `$${usd}`;
+}
+
+export function formatPackedTokens(n: number): string {
+	return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
+}
+
+export function formatFleetTokenCount(value: number): string {
+	return value >= 1_000_000
+		? `${(value / 1_000_000).toFixed(1)}M`
+		: value >= 1_000
+			? `${(value / 1_000).toFixed(1)}k`
+			: `${Math.max(0, Math.round(value))}`;
 }

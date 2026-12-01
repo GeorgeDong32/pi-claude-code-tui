@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildCompletionLine, effortBadgeSymbol, formatCcFileSize, formatCost, formatDuration, formatTokens } from "../extensions/lib/format.ts";
+import { buildCompletionLine, effortBadgeSymbol, formatCcFileSize, formatCcCost, formatDuration, formatCcTokens, formatStatuslineCost, formatStatuslineTokens, formatPackedTokens, formatFleetTokenCount } from "../extensions/lib/format.ts";
 
 test("formatDuration table", () => {
 	assert.equal(formatDuration(0), "0s");
@@ -13,18 +13,18 @@ test("formatDuration table", () => {
 	assert.equal(formatDuration(3_723_000), "62m 3s"); // no hour unit, minutes keep growing
 });
 
-test("formatTokens table", () => {
-	assert.equal(formatTokens(0), "0");
-	assert.equal(formatTokens(999), "999");
-	assert.equal(formatTokens(1_000), "1k");
-	assert.equal(formatTokens(26_400), "26k");
-	assert.equal(formatTokens(1_050_000), "1.1M");
+test("formatCcTokens table", () => {
+	assert.equal(formatCcTokens(0), "0");
+	assert.equal(formatCcTokens(999), "999");
+	assert.equal(formatCcTokens(1_000), "1k");
+	assert.equal(formatCcTokens(26_400), "26k");
+	assert.equal(formatCcTokens(1_050_000), "1.1M");
 });
 
-test("formatCost keeps cent precision under $0.01", () => {
-	assert.equal(formatCost(0.0072), "$0.0072");
-	assert.equal(formatCost(0.04), "$0.04");
-	assert.equal(formatCost(1.5), "$1.50");
+test("formatCcCost keeps cent precision under $0.01", () => {
+	assert.equal(formatCcCost(0.0072), "$0.0072");
+	assert.equal(formatCcCost(0.04), "$0.04");
+	assert.equal(formatCcCost(1.5), "$1.50");
 });
 
 test("effortBadgeSymbol: CC ○◐●◉ fill ladder over pi's seven levels", () => {
@@ -63,4 +63,25 @@ test("buildCompletionLine zero-pads small hours and minutes", () => {
 test("buildCompletionLine is deterministic for identical inputs", () => {
 	const end = new Date(2026, 8, 22, 23, 59, 0).getTime();
 	assert.equal(buildCompletionLine("Brewed", 60_000, end), buildCompletionLine("Brewed", 60_000, end));
+});
+
+test("four compaction rules stay distinct on purpose (CC UI vs statusline jq parity vs decimal-k variants)", () => {
+	// CC rule: integer k, M with one decimal.
+	assert.equal(formatCcTokens(26_400), "26k");
+	assert.equal(formatCcTokens(1_050_000), "1.1M");
+	assert.equal(formatCcTokens(2_000_000), "2.0M");
+	// statusline jq rule: integer k too, but M drops a trailing ".0" (byte parity with the script).
+	assert.equal(formatStatuslineTokens(26_400), "26k");
+	assert.equal(formatStatuslineTokens(1_050_000), "1.1M");
+	assert.equal(formatStatuslineTokens(2_000_000), "2M");
+	// packed-event rows: one decimal, never leaves k.
+	assert.equal(formatPackedTokens(12_476), "12.5k");
+	assert.equal(formatPackedTokens(1_500_000), "1500.0k");
+	// fleet rows: one decimal, switches to M at 1M, clamps negatives.
+	assert.equal(formatFleetTokenCount(8_100), "8.1k");
+	assert.equal(formatFleetTokenCount(1_192_000), "1.2M");
+	assert.equal(formatFleetTokenCount(-5), "0");
+	assert.equal(formatStatuslineCost(0.0072), "$0.0072");
+	assert.equal(formatStatuslineCost(1.5), "$1.5", "jq: no trailing zero");
+	assert.equal(formatCcCost(1.5), "$1.50", "CC: cents precision");
 });

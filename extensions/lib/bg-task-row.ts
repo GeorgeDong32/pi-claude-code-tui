@@ -1,6 +1,7 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
 import { ccCall, type CCTheme } from "./cc-rows.ts";
+import { GUTTER } from "./cc-style.ts";
 
 export interface BgTaskEventData {
 	id: string;
@@ -38,6 +39,6 @@ export const bgTaskRows = (theme: CCTheme, data: BgTaskEventData, width: number)
 	const args = data.description === undefined || data.description === "" ? oneLine(data.command) : data.description;
 	const call = ccCall(theme, "Background Task", args, status, now).render(width)[0] ?? "";
 	const tail = args === oneLine(data.command) ? "" : ` · ${oneLine(data.command)}`;
-	const detail = `${theme.fg("dim", "  ⎿  ")}${theme.fg("toolOutput", `${wording(data)} · ran ${formatRuntime(data.runtimeMs)}${tail}`)}`;
+	const detail = `${theme.fg("dim", GUTTER)}${theme.fg("toolOutput", `${wording(data)} · ran ${formatRuntime(data.runtimeMs)}${tail}`)}`;
 	return [truncateToWidth(call, width, "…"), truncateToWidth(detail, width, "…")];
 };

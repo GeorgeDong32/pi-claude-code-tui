@@ -1,7 +1,6 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-const WHITE = "\x1b[38;2;255;255;255m";
-const RESET = "\x1b[39m";
+import { CC_WHITE as WHITE, RESET } from "./cc-style.ts";
 // CC userMessageBackground rgb(55,55,55).
 const BG = "\x1b[48;2;55;55;55m";
 const BG_OFF = "\x1b[49m";

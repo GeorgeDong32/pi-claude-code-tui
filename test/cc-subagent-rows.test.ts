@@ -8,10 +8,10 @@
  */
 
 import test from "node:test";
+import { formatFleetTokenCount } from "../extensions/lib/format.ts";
 import assert from "node:assert/strict";
 
 import {
-	compactTokenCount,
 	drawCcAsyncFrame,
 	drawCcFleetFrame,
 	formatFleetElapsed,
@@ -188,9 +188,9 @@ test("layout facts cover every frame row exactly once, in order", () => {
 });
 
 test("helpers: compact tokens, elapsed, identity colors are stable", () => {
-	assert.equal(compactTokenCount(0), "0");
-	assert.equal(compactTokenCount(8_100), "8.1k");
-	assert.equal(compactTokenCount(1_192_000), "1.2M");
+	assert.equal(formatFleetTokenCount(0), "0");
+	assert.equal(formatFleetTokenCount(8_100), "8.1k");
+	assert.equal(formatFleetTokenCount(1_192_000), "1.2M");
 	assert.equal(formatFleetElapsed(-100), "0s");
 	assert.equal(formatFleetElapsed(16_000), "16s");
 	assert.equal(subagentIdentityColor("reviewer"), subagentIdentityColor("reviewer"));
