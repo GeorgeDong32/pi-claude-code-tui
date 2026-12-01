@@ -1,74 +1,8 @@
-/** B7 channel tests: priority chain, version gating, legacy fallbacks. */
+/** core-bus client lifecycle (P0-2): presence, notification cursor, handoff, generations. */
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-	PM_MODE_ENV,
-	createNotificationAdapter,
-	publishCcTuiCapability,
-	readPmStatus,
-} from "../extensions/lib/pm-capability.ts";
-import { createCoreBusClient, type CoreBusAdapter } from "../extensions/lib/core-bus.ts";
-
-const cap = (over: Record<string, unknown> = {}) => ({
-	version: 1,
-	active: true,
-	mode: "auto",
-	workingStats: "↑1.2k · ↓300",
-	...over,
-});
-
-test("versioned capability wins; workingStats used verbatim", () => {
-	const store: Record<string, unknown> = {
-		__piPermissionModes: cap(),
-		__pmWorkingStats: "(legacy)",
-	};
-	assert.deepEqual(readPmStatus(store), { workingStats: "↑1.2k · ↓300", mode: "auto" });
-});
-
-test("DC1: mode meta from the projection is passed through (single source)", () => {
-	const meta = {
-		ask: { icon: "●", label: "Ask", role: "muted" },
-		bypass: { icon: "⚡", label: "Bypass", role: "error" },
-	};
-	const store: Record<string, unknown> = {
-		__piPermissionModes: cap({ meta }),
-	};
-	const status = readPmStatus(store);
-	assert.equal(status.meta, meta); // by reference — frozen snapshot reuse
-	assert.equal(status.meta?.bypass?.icon, "⚡");
-});
-
-test("DC1: absent meta keeps the historical two-field shape", () => {
-	const store: Record<string, unknown> = { __piPermissionModes: cap() };
-	const status = readPmStatus(store);
-	assert.deepEqual(Object.keys(status).sort(), ["mode", "workingStats"]);
-});
-
-test("capability with empty stats falls back to legacy key (paren-stripped)", () => {
-	const store: Record<string, unknown> = {
-		__piPermissionModes: cap({ workingStats: null }),
-		__pmWorkingStats: "(↑9 · ↓9)",
-	};
-	assert.deepEqual(readPmStatus(store), { workingStats: "↑9 · ↓9", mode: "auto" });
-});
-
-test("unversioned capability is ignored — pure legacy path", () => {
-	process.env[PM_MODE_ENV] = "plan";
-	try {
-		const store: Record<string, unknown> = {
-			__piPermissionModes: { active: true }, // no version
-			__pmWorkingStats: "(↑1)",
-		};
-		assert.deepEqual(readPmStatus(store), { workingStats: "↑1", mode: "plan" });
-	} finally {
-		delete process.env[PM_MODE_ENV];
-	}
-});
-
-test("no channel at all yields empty status", () => {
-	assert.deepEqual(readPmStatus({}), { workingStats: "", mode: "" });
-});
+import { createCoreBusClient, createNotificationAdapter, readCoreUsage, type CoreBusAdapter } from "../extensions/lib/core-bus.ts";
 
 // ---- client-based lifecycle (P0-2): presence + notification adapter -----
 
@@ -111,15 +45,6 @@ const wireNotifications = (store: Record<string, unknown>, shown: Array<[string,
 	});
 	return client;
 };
-
-test("presence publish keeps both keys in sync (direct probe helper)", () => {
-	const store: Record<string, unknown> = {};
-	publishCcTuiCapability(store);
-	assert.equal((store.__piCcTui as { active: boolean }).active, true);
-	assert.equal(store.__ccTuiActive, true);
-	delete store.__piCcTui;
-	delete store.__ccTuiActive;
-});
 
 test("P0-2: client activate declares presence; close withdraws exactly our keys", () => {
 	const bus = newBus();
@@ -241,12 +166,12 @@ test("P0-2: an old client's close never withdraws a NEWER instance's presence", 
 	assert.equal(bus.store.__ccTuiActive, undefined);
 });
 
-test("P0-2: readPmStatus stays a pure read — constructing/activating is what subscribes", () => {
+test("P0-2: the store stays a pure read — constructing/activating is what subscribes", () => {
 	const bus = newBus({ modes: { mode: "ask", workingStats: null } });
 	assert.equal(bus.listeners.length, 0);
-	readPmStatus(bus.store);
-	readPmStatus(bus.store);
-	assert.equal(bus.listeners.length, 0, "readPmStatus must not attach a subscription");
+	readCoreUsage(bus.store);
+	readCoreUsage(bus.store);
+	assert.equal(bus.listeners.length, 0, "readCoreUsage must not attach a subscription");
 	const client = wireNotifications(bus.store, []);
 	client.activate();
 	assert.ok(bus.listeners.length >= 1);

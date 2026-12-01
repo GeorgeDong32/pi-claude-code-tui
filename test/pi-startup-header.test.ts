@@ -104,13 +104,15 @@ const fakeTheme = {
 };
 
 const headerViaFactory = (getters: { modelLabel(): string; cwd(): string }): Component & { render(width: number): readonly string[] } =>
-	new PiStartupHeader({ getCommands: () => [] } as never, { requestRender: () => {} } as never, fakeTheme, getters) as never;
+	new PiStartupHeader({ requestRender: () => {} } as never, fakeTheme, { ...getters, effort: () => undefined, commands: () => [] }) as never;
 
 test("E4: the component takes NO ctx at all — construction without any context object", () => {
-	// Since P2-1 the header is constructed with (pi, tui, theme, getters)
+	// Since P2-1 the header is constructed with (tui, theme, getters)
 	// only; there is no ctx parameter to go stale. Constructing against
 	// hostile pi/tui/theme objects that throw on exotic access still renders.
-	const header = new PiStartupHeader({ getCommands: () => [] } as never, { requestRender: () => {} } as never, fakeTheme, {
+	const header = new PiStartupHeader({ requestRender: () => {} } as never, fakeTheme, {
+		effort: () => undefined,
+		commands: () => [],
 		modelLabel: () => "first/model",
 		cwd: () => "/w",
 	});
@@ -156,7 +158,9 @@ test("E4: no last-good yet + broken getters → safe plain-text row, still no th
 });
 
 test("E4: dispose (the session's release path) is idempotent", () => {
-	const header = new PiStartupHeader({ getCommands: () => [] } as never, { requestRender: () => {} } as never, fakeTheme, {
+	const header = new PiStartupHeader({ requestRender: () => {} } as never, fakeTheme, {
+		effort: () => undefined,
+		commands: () => [],
 		modelLabel: () => "m",
 		cwd: () => "/w",
 	});

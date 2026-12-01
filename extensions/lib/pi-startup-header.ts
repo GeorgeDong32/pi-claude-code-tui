@@ -1,6 +1,5 @@
-import { VERSION, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
-import { readEffortLevel } from "./host-status.ts";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { formatCwd } from "./format.ts";
 
@@ -8,6 +7,8 @@ import { formatCwd } from "./format.ts";
 export interface HeaderDataGetters {
 	modelLabel(): string;
 	cwd(): string;
+	effort(): string | undefined;
+	commands(): Array<{ name: string }>;
 }
 
 export interface HeaderTheme {
@@ -189,18 +190,16 @@ export class PiStartupHeader implements Component {
 	private readonly tipCommands: string[];
 
 	// Explicit fields, not constructor parameter properties: node's type-stripping runner cannot parse them.
-	private readonly pi: ExtensionAPI;
 	private readonly tui: TUI;
 	private readonly theme: HeaderTheme;
 	private readonly getters: HeaderDataGetters;
 	private lastGood: string[] = [];
 
-	constructor(pi: ExtensionAPI, tui: TUI, theme: HeaderTheme, getters: HeaderDataGetters) {
-		this.pi = pi;
+	constructor(tui: TUI, theme: HeaderTheme, getters: HeaderDataGetters) {
 		this.tui = tui;
 		this.theme = theme;
 		this.getters = getters;
-		const pool = collectPiCommandNames(this.pi.getCommands());
+		const pool = collectPiCommandNames(this.getters.commands());
 		this.tipCommands = pickSlashCommandTips(pool, {
 			fixed: ["claude-tui"],
 			count: 3,
@@ -243,7 +242,7 @@ export class PiStartupHeader implements Component {
 		const innerWidth = width - 2;
 		const { leftWidth, rightWidth, useTips } = headerColumnWidths(innerWidth);
 		const model = this.getters.modelLabel();
-		const effort = readEffortLevel(this.pi) ?? "off";
+		const effort = this.getters.effort() ?? "off";
 		const cwd = formatCwd(this.getters.cwd());
 
 		const leftLines = [

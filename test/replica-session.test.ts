@@ -16,6 +16,21 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ReplicaSession, type ReplicaSessionDeps, type UiSlots } from "../extensions/lib/replica-session.ts";
 import type { StatuslineRunner } from "../extensions/lib/statusline.ts";
 import { createNoticeCenter } from "../extensions/lib/cc-notices.ts";
+import { readHostState, type HostState, type HostStateInput } from "../extensions/lib/host-status.ts";
+import { CORE_SNAPSHOT_KEY } from "../extensions/lib/core-bus.ts";
+
+// The read model is the one seam tests cross: patch the frame inputs, not the readers.
+type HostDeps = { deps: { readHostState?: (input: never) => HostState } };
+const setHost = (session: unknown, patch: Partial<HostState>): void => {
+	(session as unknown as HostDeps).deps.readHostState = ((input: never) => ({ ...readHostState(input), ...patch })) as never;
+};
+const setHostUsage = (session: unknown, usage: unknown): void => {
+	(session as unknown as HostDeps).deps.readHostState = ((input: HostStateInput) =>
+		readHostState({
+			...input,
+			store: { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { usage } } },
+		})) as never;
+};
 
 interface Recording {
 	events: string[];
@@ -349,7 +364,7 @@ test("matrix: render with throwing deps and shrinking width — never throws, st
 			},
 		} as never;
 		(h.session as unknown as { deps: { pi: unknown } }).deps.pi = poisoned;
-		(h.session as unknown as { deps: { readPmStatus: () => { workingStats: string; mode: string } } }).deps.readPmStatus = () => {
+		(h.session as unknown as HostDeps).deps.readHostState = () => {
 			throw new Error("stale bus");
 		};
 		// First render at a good width (deps poisoned → caught, [] fallback…
@@ -521,7 +536,7 @@ test("U-F1b: cumulative-only core channel → right group paren AND statusline J
 		// tracker.used = 50k, host window = 200k (model fixture), core has ONLY
 		// the cumulative fields + its own 1M window — no ctx fields at all.
 		const current = { input: 1_200_000, output: 30_000, cacheRead: 500_000, cacheWrite: 0, cost: 1.5, contextWindow: 1_000_000 };
-		(h.session as unknown as { deps: { readCoreUsage: () => unknown } }).deps.readCoreUsage = () => current as never;
+		setHostUsage(h.session, current);
 		h.session.onUsagePoint("message_end", h.slots);
 		h.session.onBusSnapshot();
 		// The statusline JSON rides the SAME selection: 200k denominator.
@@ -541,7 +556,7 @@ test("U-F1b: cumulative-only core channel → right group paren AND statusline J
 		// core later publishes COMPLETE ctx data: the selection switches back to
 		// the core basis (pct AND window) on the next bus snapshot.
 		const complete = { input: 1_400_000, output: 31_000, cacheRead: 600_000, cacheWrite: 0, cost: 1.8, ctxTokens: 150_000, ctxPercent: 12.6, contextWindow: 1_000_000 };
-		(h.session as unknown as { deps: { readCoreUsage: () => unknown } }).deps.readCoreUsage = () => complete as never;
+		setHostUsage(h.session, complete);
 		h.session.onBusSnapshot();
 		const json2 = JSON.parse(h.deps.statusline.requests.at(-1)![0]);
 		assert.equal(json2.context_window.used_percentage, 13, "complete ctx → core pct");
@@ -580,7 +595,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 		h.session.setStatusline("on", h.slots);
 		const coreUsage = { input: 1_200_000, output: 30_000, cacheRead: 500_000, cacheWrite: 0, cost: 1.5, tps: 45, ctxTokens: 150_000, ctxPercent: 12.6, contextWindow: 1_000_000 };
 		let current: unknown = coreUsage;
-		(h.session as unknown as { deps: { readCoreUsage: () => unknown } }).deps.readCoreUsage = () => current as never;
+		setHostUsage(h.session, current);
 		// A message_end refresh happens BEFORE core publishes (cctui-first
 		// order): the bus-snapshot hook must re-refresh with the new numbers.
 		h.session.onUsagePoint("message_end", h.slots);
@@ -609,6 +624,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 		assert.ok(!line.includes("% ctx"), "no duplicated ctx% in the left segment");
 		// Channel cleared (session switch): tracker fallback, no stale core numbers.
 		current = null;
+		setHostUsage(h.session, current);
 		h.session.onUsagePoint("message_end", h.slots);
 		h.session.onBusSnapshot();
 		const cleared = JSON.parse(h.deps.statusline.requests.at(-1)![0]);
@@ -623,7 +639,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 test("BG footer pill: 2 running shells -> '· 2 shells' before the hints", () => {
 	const h = setupSession();
 	try {
-		(h.session as unknown as { deps: { readBgShells?: () => number } }).deps.readBgShells = () => 2;
+		setHost(h.session, { bgShells: 2 });
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(100, plain as never, true);
 		const last = rows[rows.length - 1]!;
@@ -638,11 +654,11 @@ test("BG footer pill: 1 running shell -> singular; 0 -> row identical (no pill)"
 	const h = setupSession();
 	try {
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
-		(h.session as unknown as { deps: { readBgShells?: () => number } }).deps.readBgShells = () => 1;
+		setHost(h.session, { bgShells: 1 });
 		const one = h.session.renderFooterRows(100, plain as never, true);
 		assert.ok(one[one.length - 1]!.includes("· 1 shell"), one[one.length - 1]);
 
-		(h.session as unknown as { deps: { readBgShells?: () => number } }).deps.readBgShells = () => 0;
+		setHost(h.session, { bgShells: 0 });
 		const zero = h.session.renderFooterRows(100, plain as never, true);
 		assert.ok(!zero[zero.length - 1]!.includes("shell"), "no pill at zero");
 	} finally {
@@ -653,7 +669,7 @@ test("BG footer pill: 1 running shell -> singular; 0 -> row identical (no pill)"
 test("BG footer pill: editor text -> pill hidden with the hints (label-only rule)", () => {
 	const h = setupSession();
 	try {
-		(h.session as unknown as { deps: { readBgShells?: () => number } }).deps.readBgShells = () => 3;
+		setHost(h.session, { bgShells: 3 });
 		(h.session as unknown as { activeEditor: { getText(): string } | null }).activeEditor = {
 			getText: () => "user is typing",
 		};

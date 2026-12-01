@@ -25,7 +25,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createCoreBusClient, createFooterChannel } from "../extensions/lib/core-bus.ts";
-import { createNotificationAdapter } from "../extensions/lib/pm-capability.ts";
+import { createNotificationAdapter } from "../extensions/lib/core-bus.ts";
 
 const CORE_ROOT = process.env.CC_TUI_JOINT_CORE_ROOT
 	? path.join(process.env.CC_TUI_JOINT_CORE_ROOT, "extensions")

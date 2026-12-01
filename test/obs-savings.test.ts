@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createObsAdapter, readObsSites, type ObsSavingsSite } from "../extensions/lib/obs-savings.ts";
+import { createObsAdapter, type ObsSavingsSite } from "../extensions/lib/obs-savings.ts";
 import { createCoreBusClient, type CoreBusAdapter } from "../extensions/lib/core-bus.ts";
 
 /**
@@ -139,19 +139,4 @@ test("adapter: no onChange (old core / not loaded) stays silent", () => {
 	local.activate();
 	assert.deepEqual(calls, []);
 	local.close();
-});
-
-test("readObsSites: malformed channel entries are skipped, never throw", () => {
-	assert.deepEqual(
-		readObsSites({
-			__piClaudeCodeCore: {
-				observation: {
-					sites: ["junk", null, { tool: 1 }, site("obs_a", 1), { tool: "read", id: "obs_b", avoidedTokens: 2, toolCallId: "call_x" }],
-				},
-			},
-		}),
-		[site("obs_a", 1), { tool: "read", id: "obs_b", avoidedTokens: 2, toolCallId: "call_x" }],
-	);
-	assert.deepEqual(readObsSites({}), []);
-	assert.deepEqual(readObsSites({ __piClaudeCodeCore: { observation: {} } }), []);
 });

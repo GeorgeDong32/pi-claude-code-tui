@@ -19,8 +19,7 @@ const writePhaseSnapshot = (phase: ChannelPhase): void => {
 };
 import { thinkingToggleHint } from "./cc-rows.ts";
 import { buildStatusRightGroup, permissionModeLabel, pinnedRightLayout, statusRowLayout, stripDuplicateStats } from "./cc-status-line.ts";
-import type { PmStatus } from "./pm-capability.ts";
-import { readEffortLevel } from "./host-status.ts";
+import { readHostState, type HostState, type HostStateInput } from "./host-status.ts";
 import { RunStateMachine } from "./run-state.ts";
 import { CodexStyleEditor, cursorOpenFromFgAnsi, setEditorAccentOpen } from "./claude-tui-editor.ts";
 import { silenceNativeCompactionIndicator, type ThemeFg } from "./cc-compaction-row.ts";
@@ -29,9 +28,8 @@ import { InProcessStatusline } from "./statusline-inprocess.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "./statusline-default-script.ts";
 import { buildCompletionLine, effortBadgeSymbol, formatDuration, formatModelLabel, formatTokens } from "./format.ts";
 import { PiStartupHeader, type HeaderDataGetters } from "./pi-startup-header.ts";
-import { UsageTracker, selectDisplayUsage, type DisplayUsage, type UsageObservationPoint } from "./status-snapshot.ts";
-import { createCoreBusClient, createFooterChannel, type CoreBusClient, type CoreFooterChannel, type CoreUsageLike } from "./core-bus.ts";
-import { createNotificationAdapter } from "./pm-capability.ts";
+import { UsageTracker, type UsageObservationPoint } from "./status-snapshot.ts";
+import { createCoreBusClient, createFooterChannel, createNotificationAdapter, type CoreBusClient, type CoreFooterChannel } from "./core-bus.ts";
 import { noticeChip as noticeChipText, sharedNoticeCenter, type NoticeCenter, type NoticeMode } from "./cc-notices.ts";
 import type { ObsAdapter } from "./obs-savings.ts";
 import type { ToolParamSchema } from "./tool-summary.ts";
@@ -87,9 +85,7 @@ export interface ReplicaSessionDeps {
 	noticeChip?: (theme: { fg(c: string, s: string): string; bold(s: string): string }) => string;
 	statuslineFactory?: (command: string) => StatuslineRunner;
 	inProcessStatuslineFactory?: () => StatuslineSource;
-	readPmStatus?: () => PmStatus;
-	readBgShells?: () => number;
-	readCoreUsage?: () => CoreUsageLike | null;
+	readHostState?: (input: HostStateInput) => HostState;
 	thinkingPrefExplicit?: () => boolean;
 	silenceIndicator?: (root: unknown) => boolean;
 	now?: () => number;
@@ -164,15 +160,12 @@ export class ReplicaSession {
 
 	private readonly runState: RunStateMachine;
 	private readonly usageTracker = new UsageTracker();
-	private readonly deps: Required<Pick<ReplicaSessionDeps, "readPmStatus" | "readBgShells" | "silenceIndicator" | "readCoreUsage">> & ReplicaSessionDeps;
-	private lastSeenCoreUsage: CoreUsageLike | null = null;
+	private readonly deps: Required<Pick<ReplicaSessionDeps, "silenceIndicator">> & ReplicaSessionDeps;
+	private lastSeenCoreUsage: HostState["usageCore"] | null = null;
 
 	constructor(deps: ReplicaSessionDeps) {
 		this.deps = {
-			readPmStatus: () => ({ workingStats: "", mode: "" }),
-			readBgShells: () => 0,
 			silenceIndicator: silenceNativeCompactionIndicator,
-			readCoreUsage: () => null,
 			...deps,
 		};
 		this.footerChannel = createFooterChannel(() => this.requestRender());
@@ -548,9 +541,11 @@ export class ReplicaSession {
 		const getters: HeaderDataGetters = {
 			modelLabel: () => this.headerModelLabel,
 			cwd: () => this.headerCwd,
+			effort: () => this.hostState().effort,
+			commands: () => this.deps.pi.getCommands(),
 		};
 		ui.setHeader((tui: unknown, theme: unknown) => {
-			const header = new PiStartupHeader(this.deps.pi as never, tui as never, theme as never, getters);
+			const header = new PiStartupHeader(tui as never, theme as never, getters);
 			this.activeHeader = header;
 			return header;
 		});
@@ -649,7 +644,8 @@ export class ReplicaSession {
 
 		const muted = (s: string) => theme.fg("muted", s);
 
-		const display = this.displayUsage();
+		const host = this.hostState();
+		const display = host.usage;
 		const runnerLines = this.statuslineSource ? this.statuslineSource.getRenderLines() : [];
 		const scriptHasOutput =
 			this.statusLinePrefs.enabled && !(this.statuslineSource?.hasPersistentError() ?? false) && runnerLines.length > 0;
@@ -662,7 +658,7 @@ export class ReplicaSession {
 			if (display.structured.tps > 0) parts.push(`⚡${Math.round(display.structured.tps)} tok/s`);
 			pmStats = parts.join(" · ");
 		} else {
-			const pmStatsRaw = this.deps.readPmStatus().workingStats;
+			const pmStatsRaw = host.pm.workingStats;
 			pmStats = scriptHasOutput || rightShowsNumbers ? stripDuplicateStats(pmStatsRaw) : pmStatsRaw;
 		}
 		const now = this.deps.now?.() ?? Date.now();
@@ -684,7 +680,7 @@ export class ReplicaSession {
 			? ""
 			: buildStatusRightGroup({
 					model: modelName,
-					effort: readEffortLevel(this.deps.pi as never),
+					effort: host.effort,
 					used: display.usedTokens ?? 0,
 					contextWindow: display.contextWindow,
 					cost: display.cost,
@@ -730,7 +726,8 @@ export class ReplicaSession {
 			this.statuslineWidth = width;
 			this.refreshStatusline();
 		}
-		const coreFooter = this.footerChannel.lines().map((line) => theme.fg("dim", line));
+		const host = this.hostState();
+		const coreFooter = host.coreFooter.map((line) => theme.fg("dim", line));
 		return composeFooterLines({
 			statuslineOn: this.statusLinePrefs.enabled,
 			badgeOn: this.statusLinePrefs.badge,
@@ -738,11 +735,11 @@ export class ReplicaSession {
 			coreFooter,
 			badgeText: (() => {
 				if (!this.statusLinePrefs.badge) return "";
-				const effort = readEffortLevel(this.deps.pi as never);
+				const effort = host.effort;
 				return effort && effort !== "off" ? `${effortBadgeSymbol(effort)} ${effort} · /effort` : "";
 			})(),
 			badgePaint: (s) => theme.fg("muted", s),
-			hints: includeHints ? this.footerLineText(theme as never, width) : "",
+			hints: includeHints ? this.footerLineText(theme as never, width, host) : "",
 			width,
 		});
 	}
@@ -756,7 +753,7 @@ export class ReplicaSession {
 		}));
 	}
 
-	private footerLineText(theme: { fg(c: string, s: string): string }, width: number): string {
+	private footerLineText(theme: { fg(c: string, s: string): string }, width: number, host: HostState): string {
 		const chip =
 			this.deps.noticeChip
 				? this.deps.noticeChip(theme as never)
@@ -764,17 +761,14 @@ export class ReplicaSession {
 						theme as never,
 						this.noticeCenter.mode() === "quiet" ? this.noticeCenter.unread() : { errors: 0, warnings: 0 },
 					);
-		// pi-permission-modes publishes its live mode into this env var on
-		// every setMode, so reading it at render time always reflects the
-		// current mode.
-		const status = this.deps.readPmStatus();
+		const status = host.pm;
 		const label = permissionModeLabel(
-			status.mode || process.env.PERMISSION_MODES_INHERITED_MODE?.trim(),
+			status.mode,
 			status.meta,
 			(mode) => PM_MODE_PAINT[mode] ?? gray,
 			gray,
 		);
-		const bgCount = this.deps.readBgShells();
+		const bgCount = host.bgShells;
 		const bgPill =
 			bgCount > 0
 				? ` ${theme.fg("accent", `· ${bgCount === 1 ? "1 shell" : `${bgCount} shells`}`)}`
@@ -835,8 +829,9 @@ export class ReplicaSession {
 	}
 
 	private buildStatuslineInput(): string {
-		const effort = readEffortLevel(this.deps.pi as never);
-		const display = this.displayUsage();
+		const host = this.hostState();
+		const effort = host.effort;
+		const display = host.usage;
 		const tracker = this.usageTracker.get();
 		return buildStatuslineJson(
 			{
@@ -856,16 +851,18 @@ export class ReplicaSession {
 		);
 	}
 
-	private displayUsage(): DisplayUsage {
-		return selectDisplayUsage({
+	private hostState(): HostState {
+		const input: HostStateInput = {
+			pi: this.deps.pi,
 			tracker: this.usageTracker.get(),
-			core: this.deps.readCoreUsage(),
 			hostContextWindow: this.currentContextWindow,
-		});
+			coreFooter: () => this.footerChannel.lines(),
+		};
+		return this.deps.readHostState ? this.deps.readHostState(input) : readHostState(input);
 	}
 
 	onBusSnapshot(): void {
-		const usage = this.deps.readCoreUsage();
+		const usage = this.hostState().usageCore;
 		if (usage === this.lastSeenCoreUsage) return;
 		this.lastSeenCoreUsage = usage;
 		if (this.enabled) {

@@ -9,12 +9,7 @@ export interface ObsSavingsSite {
 	readonly toolCallId?: string;
 }
 
-const SNAPSHOT_KEY = "__piClaudeCodeCore";
 const PACKED_ENTRY_TYPE = "cc-tui/observation-packed";
-
-export function readObsSites(globalStore: Record<string, unknown> = globalThis as never): ObsSavingsSite[] {
-	return obsSitesOf(globalStore[SNAPSHOT_KEY] as CoreSnapshotLike | undefined);
-}
 
 export interface ObsAdapter {
 	adapter: CoreBusAdapter;

@@ -284,3 +284,38 @@ export function createFooterChannel(requestRender: () => void): CoreFooterChanne
 		lines: () => lines,
 	};
 }
+
+type NotificationItem = { id: number; level: string; msg: string };
+
+// core's queue has no ACK: a display attempt is final and failures are not replayed.
+export function createNotificationAdapter(display: (msg: string, level: string) => void): CoreBusAdapter {
+	let cursor = 0;
+	const consume = (snapshot: CoreSnapshotLike | undefined): void => {
+		const queue = snapshot?.notifications;
+		if (!Array.isArray(queue)) return;
+		for (const raw of queue) {
+			if (raw == null || typeof raw !== "object") continue;
+			const item = raw as Partial<NotificationItem>;
+			if (typeof item.id !== "number" || !Number.isFinite(item.id)) continue;
+			if (typeof item.msg !== "string" || typeof item.level !== "string") continue;
+			if (item.id <= cursor) continue;
+			cursor = item.id;
+			try {
+				display(item.msg, item.level);
+			} catch {
+			}
+		}
+	};
+	return {
+		onAttach(snapshot: CoreSnapshotLike, handoff: CoreBusHandoff) {
+			cursor = handoff.sameBusAsPresence ? handoff.presenceMaxNotifyId : 0;
+			consume(snapshot);
+		},
+		onSnapshot(snapshot) {
+			consume(snapshot);
+		},
+		onDetach() {
+			cursor = 0;
+		},
+	};
+}

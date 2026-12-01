@@ -44,10 +44,7 @@ import {
 	noticeEntryRows,
 	type NoticeMode,
 } from "./lib/cc-notices.ts";
-import { readPmStatus } from "./lib/pm-capability.ts";
-import { runningBgShells } from "./lib/bg-tasks-capability.ts";
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
-import { readCoreUsage } from "./lib/core-bus.ts";
 import { PrototypeMethodAdapter } from "./lib/pi-proto-adapter.ts";
 import { ReplicaSession, type UiSlots } from "./lib/replica-session.ts";
 
@@ -166,9 +163,6 @@ export default function (pi: ExtensionAPI) {
 			},
 		},
 		prefsPath,
-		readPmStatus,
-		readBgShells: runningBgShells,
-		readCoreUsage,
 		pickRunVerb: weightedVerbSample,
 	});
 	installFatalExitDump(() => session.notices);
