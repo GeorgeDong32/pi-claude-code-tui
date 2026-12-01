@@ -1,4 +1,5 @@
 import type { NoticeMode } from "./cc-notices.ts";
+import { loadPrefs, resolveStatusLinePrefs } from "./prefs.ts";
 
 export interface CcTuiMenuState {
 
@@ -72,4 +73,83 @@ export function statuslineMenuItems(
 
 export function noticeModeMenuItems(now: NoticeMode): SubOption[] {
 	return (["compact", "quiet", "off"] as NoticeMode[]).map((v) => ({ label: current(v, now), arg: v }));
+}
+
+// The interactive settings panel's flow. The host is the ReplicaSession
+// (structurally), so the entry only forwards ctx.
+export interface SettingsMenuHost {
+	isEnabled(): boolean;
+	footerMode(): boolean;
+	noticeMode(): NoticeMode;
+	setFooterModeFromCommand(args: string, ctx: unknown): { native: boolean };
+	setToolRows(args: string, ctx: unknown): string;
+	setStatusline(args: string, ctx: unknown): string | null;
+	setNoticeMode(mode: NoticeMode): void;
+	rerollVerb(): string;
+	toggleFromCommand(ctx: unknown): string;
+}
+
+export interface SettingsMenuCtx {
+	ui: {
+		select(t: string, o: string[]): Promise<string | undefined>;
+		input(t: string, p?: string): Promise<string | undefined>;
+		notify(m: string, t: "info"): void;
+	};
+}
+
+export function snapshotMenuState(host: SettingsMenuHost, prefsPath: string): CcTuiMenuState {
+	const prefs = loadPrefs(prefsPath);
+	const sl = resolveStatusLinePrefs(prefs.statusLine);
+	return {
+		replicaOn: host.isEnabled(),
+		toolRows: prefs.toolRows === true ? "on" : prefs.toolRows === false ? "off" : "auto",
+		nativeFooter: host.footerMode(),
+		statuslineOn: sl.enabled,
+		statuslineBadge: sl.badge,
+		statuslineCommand: sl.command,
+		noticeMode: host.noticeMode(),
+	};
+}
+
+export async function openSettingsMenu(ctx: SettingsMenuCtx, host: SettingsMenuHost, prefsPath: string): Promise<void> {
+	const state = (): CcTuiMenuState => snapshotMenuState(host, prefsPath);
+	for (;;) {
+		const items = rootMenuItems(state());
+		const choice = await ctx.ui.select("Claude Code TUI — settings (Esc to close)", items.map((i) => i.label));
+		if (choice === undefined) return;
+		const action = items.find((i) => i.label === choice)?.action;
+		if (action === "toggle-replica") {
+			ctx.ui.notify(host.toggleFromCommand(ctx), "info");
+		} else if (action === "toggle-footer") {
+			const { native } = host.setFooterModeFromCommand("", ctx);
+			ctx.ui.notify(`Native footer ${native ? "on — CC status widget hidden" : "off — CC status widget shown"}`, "info");
+		} else if (action === "pick-tool-rows") {
+			const sub = toolRowsMenuItems(state().toolRows);
+			const pick = await ctx.ui.select("Tool rows", sub.map((i) => i.label));
+			const arg = sub.find((i) => i.label === pick)?.arg;
+			if (arg) ctx.ui.notify(host.setToolRows(arg, ctx), "info");
+		} else if (action === "pick-statusline") {
+			const sub = statuslineMenuItems(state());
+			const pick = await ctx.ui.select("Statusline", sub.map((i) => i.label));
+			const arg = sub.find((i) => i.label === pick)?.arg;
+			if (arg === "set-input") {
+				const cmd = await ctx.ui.input("Statusline command (receives CC-shaped JSON on stdin)", state().statuslineCommand);
+				if (cmd?.trim()) ctx.ui.notify(host.setStatusline(`set ${cmd.trim()}`, ctx) ?? "", "info");
+			} else if (arg) {
+				ctx.ui.notify(host.setStatusline(arg, ctx) ?? "", "info");
+			}
+		} else if (action === "pick-notice-mode") {
+			const sub = noticeModeMenuItems(state().noticeMode);
+			const pick = await ctx.ui.select("Notices mode", sub.map((i) => i.label));
+			const mode = sub.find((i) => i.label === pick)?.arg;
+			if (mode === "compact" || mode === "quiet" || mode === "off") {
+				host.setNoticeMode(mode);
+				ctx.ui.notify(`Notices mode: ${mode}`, "info");
+			}
+		} else if (action === "reroll-verb") {
+			ctx.ui.notify(`✻ ${host.rerollVerb()}…`, "info");
+		} else {
+			return; // unknown/cancel-safe
+		}
+	}
 }

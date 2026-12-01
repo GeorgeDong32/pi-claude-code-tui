@@ -1,5 +1,5 @@
 import { InteractiveMode, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { MouseRegion } from "@earendil-works/pi-tui";
 import {
 	
@@ -18,14 +18,8 @@ import { createSkillOrderPatch } from "./lib/cc-skill-order.ts";
 import { weightedVerbSample } from "./lib/spinner-verbs.ts";
 import { SubagentPresentationBridge } from "./lib/subagent-presentation.ts";
 import { drawCcAsyncFrame, drawCcFleetFrame } from "./lib/cc-subagent-rows.ts";
-import { defaultPrefsPath, loadPrefs, resolveStatusLinePrefs } from "./lib/prefs.ts";
-import {
-	noticeModeMenuItems,
-	rootMenuItems,
-	statuslineMenuItems,
-	toolRowsMenuItems,
-	type CcTuiMenuState,
-} from "./lib/settings-menu.ts";
+import { defaultPrefsPath } from "./lib/prefs.ts";
+import { openSettingsMenu } from "./lib/settings-menu.ts";
 import {
 	buildNoticeSnapshot,
 	createNoticeExpansionTracker,
@@ -36,7 +30,7 @@ import {
 } from "./lib/cc-notices.ts";
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
 import { PrototypeMethodAdapter } from "./lib/pi-proto-adapter.ts";
-import { ReplicaSession, type UiSlots } from "./lib/replica-session.ts";
+import { ReplicaSession } from "./lib/replica-session.ts";
 
 export default function (pi: ExtensionAPI) {
 	const prefsPath = defaultPrefsPath();
@@ -98,38 +92,8 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	const uiOf = (ctx: unknown): UiSlots => {
-		const c = ctx as ExtensionContext & {
-			sessionManager?: { getSessionId?: () => string; getBranch?: () => unknown[] };
-		};
-		const ui = c.ui as unknown as Record<string, ((...args: unknown[]) => void) | undefined> & {
-			theme?: { fg(color: string, s: string): string; bold(s: string): string };
-		};
-		const fn = (name: string) => ui[name] as ((...args: unknown[]) => void) | undefined;
-		return {
-			mode: c.mode,
-			notify: (message, level) => fn("notify")?.(message, level),
-			setHeader: (factory) => fn("setHeader")?.(factory),
-			setTitle: (title) => fn("setTitle")?.(title),
-			setEditorComponent: (factory) => fn("setEditorComponent")?.(factory),
-			setWidget: (key, content, options) => fn("setWidget")?.(key, content, options),
-			setFooter: (factory) => fn("setFooter")?.(factory),
-			setWorkingVisible: ui.setWorkingVisible ? (visible: boolean) => fn("setWorkingVisible")?.(visible) : undefined,
-			setHiddenThinkingLabel: ui.setHiddenThinkingLabel
-				? (label?: string) => fn("setHiddenThinkingLabel")?.(label)
-				: undefined,
-			setWorkingIndicator: (...args: unknown[]) => fn("setWorkingIndicator")?.(...args),
-			setWorkingMessage: (...args: unknown[]) => fn("setWorkingMessage")?.(...args),
-			theme: ui.theme,
-			model: c.model as UiSlots["model"],
-			cwd: c.cwd,
-			branch: () => c.sessionManager?.getBranch?.() ?? [],
-			sessionId: () => c.sessionManager?.getSessionId?.() ?? null,
-		};
-	};
 	const session = new ReplicaSession({
 		pi: pi as never,
-		uiOf,
 		obsAdapter,
 		bridge: subagentBridge,
 		patches: {
@@ -239,79 +203,6 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (_event, ctx) => session.shutdown(ctx));
 	pi.on("mcp_servers_change", async () => session.onMcpServersChange());
 
-	const toggleReplica = (ctx: { ui: { notify(m: string, t: "info"): void } }) => {
-		const enabled = session.toggle(ctx);
-		let unreadHint = "";
-		if (!enabled) {
-			const un = session.notices.unread();
-			const n = un.errors + un.warnings;
-			if (n > 0) unreadHint = ` — ${n} unread notices: /notice`;
-		}
-		ctx.ui.notify(`Claude Code TUI replica ${enabled ? "enabled" : "disabled"}${unreadHint}`, "info");
-	};
-
-	const snapshotMenuState = (): CcTuiMenuState => {
-		const prefs = loadPrefs(prefsPath);
-		const sl = resolveStatusLinePrefs(prefs.statusLine);
-		return {
-			replicaOn: session.isEnabled(),
-			toolRows: prefs.toolRows === true ? "on" : prefs.toolRows === false ? "off" : "auto",
-			nativeFooter: session.footerMode(),
-			statuslineOn: sl.enabled,
-			statuslineBadge: sl.badge,
-			statuslineCommand: sl.command,
-			noticeMode: session.notices.mode(),
-		};
-	};
-
-	const openSettingsMenu = async (ctx: {
-		ui: {
-			select(t: string, o: string[]): Promise<string | undefined>;
-			input(t: string, p?: string): Promise<string | undefined>;
-			notify(m: string, t: "info"): void;
-		};
-	}): Promise<void> => {
-		for (;;) {
-			const items = rootMenuItems(snapshotMenuState());
-			const choice = await ctx.ui.select("Claude Code TUI — settings (Esc to close)", items.map((i) => i.label));
-			if (choice === undefined) return;
-			const action = items.find((i) => i.label === choice)?.action;
-			if (action === "toggle-replica") {
-				toggleReplica(ctx);
-			} else if (action === "toggle-footer") {
-				const { native } = session.setFooterModeFromCommand("", ctx);
-				ctx.ui.notify(`Native footer ${native ? "on — CC status widget hidden" : "off — CC status widget shown"}`, "info");
-			} else if (action === "pick-tool-rows") {
-				const sub = toolRowsMenuItems(snapshotMenuState().toolRows);
-				const pick = await ctx.ui.select("Tool rows", sub.map((i) => i.label));
-				const arg = sub.find((i) => i.label === pick)?.arg;
-				if (arg) ctx.ui.notify(session.setToolRows(arg, ctx), "info");
-			} else if (action === "pick-statusline") {
-				const sub = statuslineMenuItems(snapshotMenuState());
-				const pick = await ctx.ui.select("Statusline", sub.map((i) => i.label));
-				const arg = sub.find((i) => i.label === pick)?.arg;
-				if (arg === "set-input") {
-					const cmd = await ctx.ui.input("Statusline command (receives CC-shaped JSON on stdin)", snapshotMenuState().statuslineCommand);
-					if (cmd?.trim()) ctx.ui.notify(session.setStatusline(`set ${cmd.trim()}`, ctx) ?? "", "info");
-				} else if (arg) {
-					ctx.ui.notify(session.setStatusline(arg, ctx) ?? "", "info");
-				}
-			} else if (action === "pick-notice-mode") {
-				const sub = noticeModeMenuItems(snapshotMenuState().noticeMode);
-				const pick = await ctx.ui.select("Notices mode", sub.map((i) => i.label));
-				const mode = sub.find((i) => i.label === pick)?.arg;
-				if (mode === "compact" || mode === "quiet" || mode === "off") {
-					session.setNoticeMode(mode);
-					ctx.ui.notify(`Notices mode: ${mode}`, "info");
-				}
-			} else if (action === "reroll-verb") {
-				ctx.ui.notify(`✻ ${session.rerollVerb()}…`, "info");
-			} else {
-				return; // unknown/cancel-safe
-			}
-		}
-	};
-
 	pi.registerCommand("claude-tui", {
 		description: "CC TUI settings panel; 'on|off|toggle' switches the replica directly",
 		getArgumentCompletions: (prefix) => {
@@ -323,7 +214,7 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const a = args.trim().toLowerCase();
 			if (a === "on" || a === "off" || a === "toggle") {
-				if ((a === "on") !== session.isEnabled() || a === "toggle") toggleReplica(ctx);
+				if ((a === "on") !== session.isEnabled() || a === "toggle") ctx.ui.notify(session.toggleFromCommand(ctx), "info");
 				else ctx.ui.notify(`Claude Code TUI replica already ${a}`, "info");
 				return;
 			}
@@ -334,10 +225,10 @@ export default function (pi: ExtensionAPI) {
 			// RPC ctx reports hasUI + select but waits on extension_ui_request
 			// with no timeout — gate on the real TUI mode.
 			if (!ctx.hasUI || ctx.mode !== "tui" || typeof ctx.ui.select !== "function") {
-				toggleReplica(ctx);
+				ctx.ui.notify(session.toggleFromCommand(ctx), "info");
 				return;
 			}
-			await openSettingsMenu(ctx);
+			await openSettingsMenu(ctx as never, session, prefsPath);
 		},
 	});
 

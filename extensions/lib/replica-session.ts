@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { BUILTIN_SEVEN, type ChannelPhase } from "./takeover-rules.ts";
 
@@ -57,6 +58,38 @@ export interface UiSlots {
 
 export type UiSlotsOf = (ctx: unknown) => UiSlots;
 
+// The one ctx → UiSlots mapping: reads the pi context shape defensively so the
+// session never touches a raw ctx itself.
+export const uiSlotsOf = (ctx: unknown): UiSlots => {
+	const c = ctx as ExtensionContext & {
+		sessionManager?: { getSessionId?: () => string; getBranch?: () => unknown[] };
+	};
+	const ui = c.ui as unknown as Record<string, ((...args: unknown[]) => void) | undefined> & {
+		theme?: { fg(color: string, s: string): string; bold(s: string): string };
+	};
+	const fn = (name: string) => ui[name] as ((...args: unknown[]) => void) | undefined;
+	return {
+		mode: c.mode,
+		notify: (message, level) => fn("notify")?.(message, level),
+		setHeader: (factory) => fn("setHeader")?.(factory),
+		setTitle: (title) => fn("setTitle")?.(title),
+		setEditorComponent: (factory) => fn("setEditorComponent")?.(factory),
+		setWidget: (key, content, options) => fn("setWidget")?.(key, content, options),
+		setFooter: (factory) => fn("setFooter")?.(factory),
+		setWorkingVisible: ui.setWorkingVisible ? (visible: boolean) => fn("setWorkingVisible")?.(visible) : undefined,
+		setHiddenThinkingLabel: ui.setHiddenThinkingLabel
+			? (label?: string) => fn("setHiddenThinkingLabel")?.(label)
+			: undefined,
+		setWorkingIndicator: (...args: unknown[]) => fn("setWorkingIndicator")?.(...args),
+		setWorkingMessage: (...args: unknown[]) => fn("setWorkingMessage")?.(...args),
+		theme: ui.theme,
+		model: c.model as UiSlots["model"],
+		cwd: c.cwd,
+		branch: () => c.sessionManager?.getBranch?.() ?? [],
+		sessionId: () => c.sessionManager?.getSessionId?.() ?? null,
+	};
+};
+
 export interface SessionPiSubset {
 	getCommands(): Array<{ name: string }>;
 	getAllTools(): Array<{ name: string; parameters?: unknown; sourceInfo?: { source?: string } }>;
@@ -75,7 +108,7 @@ export interface SessionPatches {
 
 export interface ReplicaSessionDeps {
 	pi: SessionPiSubset;
-	uiOf: UiSlotsOf;
+	uiOf?: UiSlotsOf;
 	coreBus?: CoreBusClient;
 	obsAdapter: ObsAdapter;
 	bridge: SessionBridge;
@@ -141,12 +174,13 @@ export class ReplicaSession {
 
 	private readonly runState: RunStateMachine;
 	private readonly usageTracker = new UsageTracker();
-	private readonly deps: Required<Pick<ReplicaSessionDeps, "silenceIndicator">> & ReplicaSessionDeps;
+	private readonly deps: Required<Pick<ReplicaSessionDeps, "silenceIndicator" | "uiOf">> & ReplicaSessionDeps;
 	private lastSeenCoreUsage: HostState["usageCore"] | null = null;
 
 	constructor(deps: ReplicaSessionDeps) {
 		this.deps = {
 			silenceIndicator: silenceNativeCompactionIndicator,
+			uiOf: uiSlotsOf,
 			...deps,
 		};
 		this.footerChannel = createFooterChannel(() => this.requestRender());
@@ -218,6 +252,10 @@ export class ReplicaSession {
 
 	get notices(): NoticeCenter {
 		return this.noticeCenter;
+	}
+
+	noticeMode(): NoticeMode {
+		return this.noticeCenter.mode();
 	}
 
 	setNoticeMode(mode: NoticeMode): void {
@@ -456,6 +494,17 @@ export class ReplicaSession {
 		}
 		this.enable(ctx);
 		return this.isEnabled();
+	}
+
+	toggleFromCommand(ctx: unknown): string {
+		const enabled = this.toggle(ctx);
+		let unreadHint = "";
+		if (!enabled) {
+			const un = this.noticeCenter.unread();
+			const n = un.errors + un.warnings;
+			if (n > 0) unreadHint = ` — ${n} unread notices: /notice`;
+		}
+		return `Claude Code TUI replica ${enabled ? "enabled" : "disabled"}${unreadHint}`;
 	}
 
 	setToolRows(args: string, ctx: unknown): string {

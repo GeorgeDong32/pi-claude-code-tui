@@ -27,6 +27,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/cc-rows.ts` | CC 工具行渲染：`⏺ Tool(args)` call 行 + `⎿` 输出槽、彩色 diff、折叠（3 物理行上限）、gutter-wrap 布局、args 摘要表（result 引用 memo 已删——spec 8.4 评估证明全路径不命中）；`createCcToolResolver`：pi 逐组件求值的 resolver 组装（决策输入 + schemaFor → call/result 工厂、MCP 命名、then_run 角标、obs_recall envelope 改写、shell 映射） | `createCcToolResolver`、`ccCall`、`ccResult`、`callArgsFor`、`gutterWrapRows` | `cc-rows.golden.test.ts`（逐字节 golden + 布局表测） |
 | `lib/cc-style.ts` | CC 样式表：`RESET` / `CC_WHITE` / `CC_DIM` / `BOLD` / `BOLD_OFF` / `GUTTER`、`gray()`、`expandKeyHint()`、`ThemeFg`——所有行渲染器共用，不再各自定义裸 ANSI | 同左 | golden 间接覆盖 |
 | `lib/takeover-rules.ts` | 工具行接管决策矩阵（用户开关 × MCP × 内置七件 × force × 豁免，call/result 槽位 + shell 派生）与 resolver 计划层 `planResolverTakeover`；BUILTIN_SEVEN / FORCE_RESULT_EXEMPT 唯一定义点 | `decideTakeover` / `planResolverTakeover` | `takeover-rules.test.ts`（布尔矩阵全组合 + plan 表测） |
+| `lib/tool-summary.ts` | schema 驱动的通用工具参数摘要（preferred 字段 + required string）：call 行的 args 文本、resolver 的 `schemaFor` 来源 | `summarizeArgs`、`ToolParamSchema` | `tool-summary.test.ts` |
 | `lib/cc-markdown.ts` | markdown transformer：assistant 白字（fence 追踪、list marker 保留）、user 灰条（NBSP 填充数学） | `assistantWhiteText`、`userMessageBar` | `cc-markdown.test.ts` |
 | `lib/cc-status-line.ts` | cc-status 行与 cc-footer 行的纯渲染：输入 `StatusFrame`（session 收集的一帧纯数据）。右侧组（model·effort │ Ctx p% │ cost）、左右拼接、footer 组合（statusline 行 + core footer 行 + hints 行）、PM 模式标签、effort badge | `renderStatusRow`、`renderFooterRows`、`StatusFrame`、`composeFooterLines`、`buildStatusRightGroup`、`statusRowLayout`、`pinnedRightLayout`、`permissionModeLabel`、`stripDuplicateStats` | `cc-status-line.test.ts`（literal frame 表测） |
 | `lib/run-state.ts` | run/compaction 状态机：tick 单一 owner、verb 每 run 采样一次、≥1s 完成行门控、stale ctx 静默停摆 | `RunStateMachine` | `run-state.test.ts`（注入 clock/timer 的事件序） |
@@ -101,7 +102,7 @@ session_start → enable(ctx)
 
 全部工具行（内置七件 / 第三方 / MCP）经由**单一 resolver** 接管（spec：`specs/design/2026-10-03-pi-1.0-tool-renderer-migration`）。pi 在每次 `ToolExecutionComponent` 构造时（流式 / 执行开始 / 转录重建）调用 resolver，`next()` 返回「其余 resolver + 注册工具定义 + pi 内置渲染器表」的合成结果。resolver 按 `lib/takeover-rules.ts` 的 `planResolverTakeover` 决策，**按槽位合并**：接管的槽换成 CC 渲染器，让路的槽原样保留 `next()` 的值，`renderShell` 由 call 决策派生（接管→`"self"` 平铺；第三方让路也保平铺）。只换渲染器，`execute` 与参数从不触碰。
 
-决策矩阵（单一家园，全组合表测）：用户开关门控一切；官方 MCP 工具恒接管（CC 行即用户要的形状）；内置七件（`BUILTIN_SEVEN` 名单，**不含 powershell**——pi 内置渲染器表的第 8 键，保持 stock）rows-on 即接管；自带渲染器的第三方工具 auto 让路（另一 TUI 扩展可能拥有视觉）、`/claude-tools on` 强制接管；无渲染器的第三方工具恒接管；`FORCE_RESULT_EXEMPT`（subagent live 卡 / obs_recall 分页）豁免 forced 的 result 槽。
+决策矩阵（单一家园，全组合表测）：用户开关门控一切；官方 MCP 工具恒接管（CC 行即用户要的形状）；内置七件（`BUILTIN_SEVEN` 名单，**不含 powershell**——pi 内置渲染器表的第 8 键，保持 stock）rows-on 即接管；自带渲染器的第三方工具 auto 让路（另一 TUI 扩展可能拥有视觉）、`/claude-tools on` 强制接管；无渲染器的第三方工具恒接管；`FORCE_RESULT_EXEMPT`（只含 `subagent`——pi-subagents 的 live workflow 卡自渲染；obs_recall 的结果走 ccResult 折叠）豁免 forced 的 result 槽。
 
 resolver 本身由 `cc-rows.ts` 的 `createCcToolResolver({ decision, schemaFor, onSuspiciousYield })` 组装，入口只注册。memo（plan A6）：resolver 每次调用恰好对应一个组件构造（pi 不缓存），闭包内建 `createWidthCache()` 即每组件一 memo；`renderResult` 每帧被调用时复用组件与 wrap cache。折叠上限是 **3 个物理行**（终端换行后的行数）。
 

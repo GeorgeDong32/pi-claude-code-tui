@@ -1,4 +1,4 @@
-import { formatStatuslineCost, formatStatuslineTokens } from "./format.ts";
+import { formatCwd, formatStatuslineCost, formatStatuslineTokens } from "./format.ts";
 // jq `//` alternative operator: null/false/undefined → alt; 0 and "" stay.
 export function jqAlt<T>(value: T | null | undefined | false, alt: NonNullable<T> | T): T {
 	return value === null || value === undefined || value === false ? alt : value;
@@ -53,8 +53,7 @@ export function renderDefaultStatusline(input: unknown, width: number, options: 
 	const winTok = formatStatuslineTokens(windowSize);
 
 	const cwd = options.cwd ?? process.cwd();
-	const home = options.home ?? process.env.HOME ?? "";
-	const dir = home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+	const dir = formatCwd(cwd, options.home ?? process.env.HOME);
 
 	let plain = 0;
 	let seg = "";

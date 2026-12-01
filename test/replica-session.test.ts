@@ -447,7 +447,7 @@ test("matrix: late footer-requeue after teardown writes nothing; old close keeps
 		// A NEW session (fresh instance, own core-bus client semantics): the
 		// old session's shutdown already closed; a second close must not
 		// touch the new instance's state — approximated by idempotence here
-		// (the client-level ownership test lives in pm-capability.test.ts).
+		// (the client-level ownership test lives in core-bus-client.test.ts).
 		h.session.shutdown(h.slots);
 		assert.equal(h.deps.events.filter((e) => e === "bus:close").length, 1);
 	} finally {
