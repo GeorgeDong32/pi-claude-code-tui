@@ -12,7 +12,7 @@ export interface GitSegmentProvider {
 	dispose(): void;
 }
 
-export interface GitSegmentProviderDeps {
+interface GitSegmentProviderDeps {
 	now?: () => number;
 
 	ttlMs?: number;
@@ -72,7 +72,7 @@ export function branchFromHead(headBody: string): string | null {
 }
 
 // Worktrees (and gitbutler) keep `.git` as a FILE whose `gitdir:` pointer may contain spaces.
-export function resolveGitDir(cwd: string): string | null {
+function resolveGitDir(cwd: string): string | null {
 	let current = resolve(cwd);
 	for (;;) {
 		const dotGit = join(current, ".git");
@@ -100,7 +100,7 @@ export function resolveGitDir(cwd: string): string | null {
 }
 
 // Worktrees keep shared refs in the common dir named by the `commondir` file; without it the layout is a plain repo.
-export function resolveCommonDir(gitDir: string): string {
+function resolveCommonDir(gitDir: string): string {
 	try {
 		const body = readFileSync(join(gitDir, "commondir"), "utf8").trim();
 		if (body !== "") return resolve(gitDir, body);

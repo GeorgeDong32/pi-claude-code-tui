@@ -19,9 +19,10 @@ No build step, no lint. Development uses pnpm (`packageManager` pins 10.x; do no
 
 ## Code conventions
 
-- `extensions/claude-code-tui.ts` only wires things up; every piece of logic that can be tested off the pi runtime lives in `extensions/lib/` as a pure module with injectable dependencies (theme duck typing, injected RNG/path/clock).
+- The entry `extensions/claude-code-tui.ts` only wires: it constructs the one `ReplicaSession` (the construction root — the core-bus client, footer channel, notice center and schema cache are built by the session itself) and registers with pi (commands / one-line event forwarders / renderers); the entry holds no session-scoped state. Anything testable without the pi runtime lives in `extensions/lib/`, pure modules with injectable deps (theme duck typing, injected RNG/path/clock).
+- Rendering is pure: `renderStatusRow` / `renderFooterRows` in `cc-status-line.ts` take a `StatusFrame`; volatile host state is read once per frame through `readHostState()` in `host-status.ts`; the only render-path side effects live in the session's two thin wrappers (dockTui capture, one `coreBus.retry()` per render, width-change refresh). Style constants come only from `cc-style.ts`, formatting only from `format.ts` (four token/cost rules, each pinned to an external contract, not merged).
 - TypeScript ESM runs directly (pi loads it with jiti), so relative imports **must carry the `.ts` extension**. Indent with tabs.
-- Do not import types pi does not export; follow the house pattern of `XxxLike` mirror interfaces plus a version gate (see `lib/pm-capability.ts`).
+- Do not import types pi does not export; follow the house pattern of `XxxLike` mirror interfaces plus a version gate (see `CoreSnapshotLike` in `lib/core-bus.ts`, `PmCapabilityLike` in `lib/host-status.ts`).
 - The output of `lib/cc-rows.ts` is pinned byte-for-byte by golden tests: changing rendered output means updating the goldens and stating the visual difference in the commit message.
 - There is no file anchor at runtime (`import.meta.url` does not point at the install dir): anything that needs file contents is inlined as a TS string. The default statusline script is byte-identical to `scripts/statusline-default.sh` (tested).
 - devDependencies pin the current pi version; peerDependency is `>=1.0.1`.
@@ -33,7 +34,7 @@ No build step, no lint. Development uses pnpm (`packageManager` pins 10.x; do no
 2. No spawning and no full rescans on the render hot path; read caches only (usage via `UsageTracker`, statusline is event-driven + debounced).
 3. `ctx` / `ctx.ui.theme` go stale on session replacement or `/reload`: read from the current ctx every frame, or pass a getter; never keep it in a closure.
 4. Prototype patches must be idempotent (marker against double patching; with jiti `moduleCache: false` the same class may exist as several module instances). Tool rows go through the official `pi.registerToolRenderer`; yielding must return `next()` untouched. Header and editor are single slots — last writer wins.
-5. Never assume load order: every probe retries, and all subscriptions go through `lib/core-bus.ts`; `readPmStatus()` stays a pure read and never subscribes.
+5. Never assume load order: every probe retries, and all subscriptions go through `lib/core-bus.ts`; the client is constructed and owned by `ReplicaSession`; `readHostState()` stays a pure read and never subscribes.
 6. `keyText()` returns `""` without a host; expand hints need a literal fallback.
 7. `~/.pi/agent/claude-tui.json` is a shared file: write only through `savePrefs()` (read-modify-write + atomic replace).
 8. Use `visibleWidth` / `truncateToWidth` for width math; hand-rolled ANSI stripping must handle APC sequences.

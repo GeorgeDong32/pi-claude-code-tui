@@ -23,13 +23,14 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 
 | 模块 | 职责 | 关键导出 | 测试 |
 | --- | --- | --- | --- |
-| `extensions/claude-code-tui.ts` | 入口。`export default function (pi)`；注册命令、订阅会话事件、装/卸各渲染槽位 | extension factory | （接线层，靠 lib 单测 + 人工验证） |
-| `lib/cc-rows.ts` | CC 工具行渲染：`⏺ Tool(args)` call 行 + `⎿` 输出槽、彩色 diff、折叠（3 物理行上限）、gutter-wrap 布局、args 摘要表（result 引用 memo 已删——spec 8.4 评估证明全路径不命中） | `ccCall`、`ccResult`、`callArgsFor`、`gutterWrapRows` | `cc-rows.golden.test.ts`（逐字节 golden + 布局表测） |
+| `extensions/claude-code-tui.ts` | 入口。`export default function (pi)`：构造 `ReplicaSession`（唯一构造根——session 自己建 core-bus client / footer channel / notice center / schema 缓存），只传入 pi 类绑定的协作者（patch 集、subagent bridge、obs adapter 的 appendEntry 闭包）；注册命令、事件路由（每个 handler 一行转发到 session）、三个 entry renderer、`pi.registerToolRenderer(createCcToolResolver(...))`；设置菜单与致命退出 stderr 兜底 | extension factory | `entry-lifecycle.test.ts`（fake pi 驱动全生命周期） |
+| `lib/cc-rows.ts` | CC 工具行渲染：`⏺ Tool(args)` call 行 + `⎿` 输出槽、彩色 diff、折叠（3 物理行上限）、gutter-wrap 布局、args 摘要表（result 引用 memo 已删——spec 8.4 评估证明全路径不命中）；`createCcToolResolver`：pi 逐组件求值的 resolver 组装（决策输入 + schemaFor → call/result 工厂、MCP 命名、then_run 角标、obs_recall envelope 改写、shell 映射） | `createCcToolResolver`、`ccCall`、`ccResult`、`callArgsFor`、`gutterWrapRows` | `cc-rows.golden.test.ts`（逐字节 golden + 布局表测） |
+| `lib/cc-style.ts` | CC 样式表：`RESET` / `CC_WHITE` / `CC_DIM` / `BOLD` / `BOLD_OFF` / `GUTTER`、`gray()`、`expandKeyHint()`、`ThemeFg`——所有行渲染器共用，不再各自定义裸 ANSI | 同左 | golden 间接覆盖 |
 | `lib/takeover-rules.ts` | 工具行接管决策矩阵（用户开关 × MCP × 内置七件 × force × 豁免，call/result 槽位 + shell 派生）与 resolver 计划层 `planResolverTakeover`；BUILTIN_SEVEN / FORCE_RESULT_EXEMPT 唯一定义点 | `decideTakeover` / `planResolverTakeover` | `takeover-rules.test.ts`（布尔矩阵全组合 + plan 表测） |
 | `lib/cc-markdown.ts` | markdown transformer：assistant 白字（fence 追踪、list marker 保留）、user 灰条（NBSP 填充数学） | `assistantWhiteText`、`userMessageBar` | `cc-markdown.test.ts` |
-| `lib/cc-status-line.ts` | cc-status 行：右侧组（model·effort │ Ctx p% │ cost，含 pct 截断/省略规则）、左右拼接三分支、footer 模式标签（MODE_META 投影） | `buildStatusRightGroup`、`statusRowLayout`、`permissionModeLabel` | `cc-status-line.test.ts` |
+| `lib/cc-status-line.ts` | cc-status 行与 cc-footer 行的纯渲染：输入 `StatusFrame`（session 收集的一帧纯数据）。右侧组（model·effort │ Ctx p% │ cost）、左右拼接、footer 组合（statusline 行 + core footer 行 + hints 行）、PM 模式标签、effort badge | `renderStatusRow`、`renderFooterRows`、`StatusFrame`、`composeFooterLines`、`buildStatusRightGroup`、`statusRowLayout`、`pinnedRightLayout`、`permissionModeLabel`、`stripDuplicateStats` | `cc-status-line.test.ts`（literal frame 表测） |
 | `lib/run-state.ts` | run/compaction 状态机：tick 单一 owner、verb 每 run 采样一次、≥1s 完成行门控、stale ctx 静默停摆 | `RunStateMachine` | `run-state.test.ts`（注入 clock/timer 的事件序） |
-| `lib/host-status.ts` | host 易变状态读取 seam（effort/思考档位，永不抛——render 栈安全） | `readEffortLevel` | `host-status.test.ts` |
+| `lib/host-status.ts` | 宿主易变状态的 read model：`readHostState({ pi, tracker, hostContextWindow, coreFooter })` → `{ effort, usage, usageCore, pm, bgShells, coreFooter }`。guard 与回退链全在此（pm 的 env 回退对所有 tier 生效；usage 的真 0 是数据；`usageCore` 保留原始引用供相等检测）。并入原 pm-capability / bg-tasks-capability / selectDisplayUsage | `readHostState`、`readEffortLevel`、`readPmStatus`、`runningBgShells`、`selectDisplayUsage` | `host-status.test.ts` |
 | `lib/cc-compaction-row.ts` | 把原生 `[compaction]` 盒子补丁成 CC 风格行（经 pi-proto-adapter 生命周期）；在组件树里静音原生 "Compacting…" 指示器 | `patchCompactionRow`、`restoreCompactionRow`、`silenceNativeCompactionIndicator` | `cc-compaction-row.test.ts` |
 | `lib/cc-skill-row.ts` | 把原生 `[skill]` 盒子补丁成 CC 式 `⏺ Skill(name)` 行（经 pi-proto-adapter）；展开块复用 cc-rows 的 gutter-wrap（字节钉死），保留原生点击展开 | `patchSkillRow`、`restoreSkillRow` | `cc-skill-row.test.ts`（含字节级展开块断言） |
 | `lib/cc-skill-order.ts` | skill 调用顺序（spec 2026-10-22）：wrapper patch `InteractiveMode.addMessageToChat`，把本次 append 切片重排为「用户条（归一化重建的 `/skill:name args` 原文）在前、⏺ 行在后」，无 args 时补合成用户条；DEC-N4 豁免形态（original 自吞 + 后置全 swallow） | `createSkillOrderPatch`、`reorderAppendedSkillBlock` | `cc-skill-order.test.ts`（切片表测 + adapter 级不变量） |
@@ -37,25 +38,24 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/cc-api-error-row.ts` | assistant 终态行（spec 2026-10-13）：包裀式 patch `AssistantMessageComponent.updateContent`，只替换末尾终态 Text；识别 = pi 原生分支条件 + ANSI 剥除后文案精确匹配（fail-open）；error → ccResult 折叠行（`API Error:` 前缀去重）、aborted → dim Interrupted、length → 红；实例级 setExpanded 接入全局 ctrl+o | `nativeTerminalText`、`ccTerminalText`、`ccTerminalRows`、`classifyTerminal`、`patchApiErrorRow`、`restoreApiErrorRow` | `cc-api-error-row.test.ts`（含真组件矩阵 + 点击展开） |
 | `lib/claude-tui-editor.ts` | CC 式编辑器：平面分隔线、金色 `❯`、主题色条状光标（530ms 闪烁、仅 focused、unref、release 幂等——spec 8.1）、补全面板弹到框上方 | `CodexStyleEditor` | `claude-tui-editor.test.ts`（timer 生命周期）+ 人工验证 |
 | `lib/pi-startup-header.ts` | Pi-look 启动头：13 帧动画 logo、"Let's build something great"、模型/effort/cwd、tips 侧栏；header 布局宽度与 tips 选取纯函数同居于此（唯一使用者） | `PiStartupHeader`、`headerColumnWidths`、`pickSlashCommandTips` | `pi-startup-header.test.ts`（布局/tips 表测） |
-| `lib/statusline.ts` | CC 兼容 statusline：JSON 合成、badge 数学、一次性子进程 runner、footer 行组合 | `buildStatuslineJson`、`composeFooterLines`、`StatuslineRunner` | `statusline.test.ts` |
+| `lib/statusline.ts` | CC 兼容 statusline 的协议端：stdin JSON 合成（字段镜像参考脚本）、badge 右对齐数学、一次性子进程 runner（TERM→KILL 有界终止、`unref` 定时器）。`StatuslineSource` 是 seam，两个 adapter：`StatuslineRunner`（spawn 自定义命令）与 `statusline-inprocess.ts` 的 `InProcessStatusline`（默认命令零 fork；其内部 seam：`statusline-renderer.ts` 与 bash 脚本字节对齐、`git-segment-provider.ts` 提供 git 段） | `buildStatuslineJson`、`appendBadge`、`StatuslineSource`、`StatuslineRunner`、`InProcessStatusline` | `statusline.test.ts`、`statusline-renderer.test.ts`、`statusline-inprocess.test.ts`、`git-segment-provider.test.ts` |
 | `lib/statusline-default-script.ts` | 内置默认脚本的 TS 内联副本（运行时无文件锚点，见 §8） | `DEFAULT_STATUSLINE_SCRIPT` | `statusline.test.ts`（与 scripts/ 字节同步） |
-| `lib/status-snapshot.ts` | `UsageTracker`：按 USAGE_OBSERVATION_POINTS 采样（agent_settled 保证最终值、session_tree/compact 失效——spec 8.2）；`selectDisplayUsage`（P1-2 step 2 + U-F1）：ctx 展示三字段同源选取——core percent → core tokens（推导）→ tracker+hostWindow 整组回退，coreWindow 不混入 tracker 基数；cost/累计独立按 core 优先 | `UsageTracker`、`selectDisplayUsage`、`USAGE_OBSERVATION_POINTS` | `status-snapshot.test.ts` |
-| `lib/replica-session.ts` | ReplicaSession（P2-1）：入口隐藏生命周期控制器的唯一家——19 项可变状态、enable/disable/shutdown 顺序、generation、render 委托（last-good 截断）、命令态变更；入口只留加载期注册与事件路由 | `ReplicaSession`、`UiSlots` | `replica-session.test.ts` |
-| `lib/core-bus.ts` | core-bus client（spec P0-2）：通知尾队列 / observation sites / display.footer 三个通道的唯一订阅所有者——在场声明带所有权、交接基线（B3 游标 / B5 sites 基线）、bus 实例更换检测（instance 优先，回退 onChange 闭包身份）、generation 失效旧回调 | `createCoreBusClient`、`createFooterChannel` | `core-bus.joint.test.ts`（真实 core 联测） |
-| `lib/pm-capability.ts` | permission-modes 状态消费端（版本化能力通道 → 总线快照 → 遗留键的降级链，纯读，永不订阅）+ 通知尾队列 adapter（B3 游标差分） | `readPmStatus`、`createNotificationAdapter` | `pm-capability.test.ts` |
-| `lib/obs-savings.ts` | OBS-09-SITES adapter：per-site 去重（全元组 key、会话/branch 域、branch 扫描重建）；callback 失败标记已尝试 | `createObsAdapter`、`readObsSites` | `obs-savings.test.ts` |
+| `lib/status-snapshot.ts` | `UsageTracker`：按 `USAGE_OBSERVATION_POINTS` 在 pi 事件上采样会话用量快照（每事件重算，供每帧读缓存） | `UsageTracker`、`USAGE_OBSERVATION_POINTS` | `status-snapshot.test.ts` |
+| `lib/replica-session.ts` | 生命周期控制器：可变状态、enable/disable/shutdown 顺序（slot 化、任一步失败整体回滚）、generation、事件处理、命令态变更（toolRows / footer / statusline / notice 模式）、`collectFrame()` 帧收集。两个 render 薄包装承担渲染路径的副作用（dockTui 捕获、每帧一次 `coreBus.retry()`、宽度变化刷新 statusline、last-good 兜底）；渲染本身是 `cc-status-line` 的纯函数 | `ReplicaSession`、`ReplicaSessionDeps`、`UiSlots` | `replica-session.test.ts`（fake read model + fake editor factory，无私有改写） |
+| `lib/core-bus.ts` | core-bus client（spec P0-2）：通知尾队列 / observation sites / display.footer 三个通道的唯一订阅所有者——在场声明带所有权、交接基线（B3 游标 / B5 sites 基线）、bus 实例更换检测（instance 优先，回退 onChange 闭包身份）、generation 失效旧回调；`createNotificationAdapter`（通知尾队列消费 adapter，从 pm-capability 并入） | `createNotificationAdapter`、`createCoreBusClient`、`createFooterChannel` | `core-bus.joint.test.ts`（真实 core 联测） |
+| `lib/obs-savings.ts` | OBS-09-SITES adapter：per-site 去重（全元组 key、会话/branch 域、branch 扫描重建）；callback 失败标记已尝试 | `createObsAdapter` | `obs-savings.test.ts` |
 | `lib/subagent-presentation.ts` | subagent 展示 seam 消费端镜像：v1 协议常量/事件名、frame/row/layout 类型、有界 register/probe 客户端、bridge 生命周期（probe→注册→晚宿主补注册→撤回） | `SubagentPresentationBridge`、`registerSubagentPresentation`、`probeSubagentPresentation` | `subagent-presentation.test.ts`（7 生命周期）+ `cc-subagent-rows.test.ts` 协议段 |
 | `lib/cc-subagent-rows.ts` | CC subagent 纯绘制：Fleet roster（glyph/树分支/选择箭头原位/紧凑 tok·time 右列/双向 overflow/identity 色散列）消费只读 frame，产出 lines+layout；无 IO、无 runtime | `drawCcFleetFrame`、`drawCcAsyncFrame`、`subagentIdentityColor` | `cc-subagent-rows.test.ts`（行型×选择×宽度×布局钉死） |
 | `lib/pi-proto-adapter.ts` | pi 自有组件原型补丁的集中生命周期：原方法保存、marker=refresh 函数（重装刷新 getter）、宿主形状检查、异常降级到原方法、restore 仅撤自己仍拥有的改写 | `PrototypeMethodAdapter` | `pi-proto-adapter.test.ts`（8 生命周期） |
 | `lib/prefs.ts` | `~/.pi/agent/claude-tui.json` 读改写：合并写 + tmp/rename 原子替换，坏文件回退 `{}` | `loadPrefs`、`savePrefs` | `prefs.test.ts` |
-| `lib/format.ts` | 纯值格式化：时长/token/cost、模型/effort 标签、完成行 | `formatDuration`、`formatTokens`、`formatCost`、`buildCompletionLine` | `format.test.ts` |
+| `lib/format.ts` | 纯值格式化：时长、模型标签、effort badge、完成行、文件大小（CC formatFileSize 对齐），以及四条 token/cost 压缩规则——`formatCcTokens`/`formatCcCost`（CC UI）、`formatStatuslineTokens`/`formatStatuslineCost`（jq 字节对齐）、`formatPackedTokens`（k 封顶）、`formatFleetTokenCount`（到 M）——各钉一个外部契约，不合并 | 同左 | `format.test.ts` |
 | `lib/spinner-verbs.ts` | spinner 动词表：187 词与 CC 字节对齐（Clauding→Piing）、加权抽样（staples ×3 / eggs ×0.25） | `weightedVerbSample`、`SPINNER_VERBS` | `spinner-verbs.test.ts` |
 | `lib/spinner-shimmer.ts` | spinner 动词流光（CC computeShimmerSegments 移植） | `shimmerSegments`、`SPINNER_TICK_MS` | `spinner-shimmer.test.ts` |
 | `themes/claude-code.json` | claude-code 主题：vars（色板变量）+ colors（pi 语义色映射）+ export | — | — |
 | `scripts/statusline-default.sh` | 默认 statusline 脚本（source of truth） | — | 字节同步由 `statusline.test.ts` 钉住 |
 | `scripts/bench-statusline.mjs` | 默认脚本性能基准（p50 ≈ 30ms，bash fork 地板 ~25ms） | — | — |
 
-依赖方向：入口 → lib 单向；lib 之间有少量纯函数复用（`cc-skill-row` → `cc-rows` 的 gutter-wrap、`cc-status-line` → `format`、`pi-startup-header` → `format`/`host-status`），均为纯依赖、无环。lib 不 import pi 运行时状态，只 import 纯函数（`pi-tui` 的 `visibleWidth` 等）与少量 pi-coding-agent 导出（`keyText`、`renderDiff`、被 patch 的组件类）。
+依赖方向：入口 → lib 单向；lib 之间是纯函数复用、无环：`cc-status-line` → `format`/`statusline`(appendBadge)/`spinner-shimmer`，`host-status` → `core-bus`/`status-snapshot`(type)，`cc-rows` → `takeover-rules`/`tool-summary`/`cc-style`/`format`，各 patch 模块 → `pi-proto-adapter`/`cc-style`，`replica-session` → 以上全部。lib 不 import pi 运行时状态，只 import 纯函数（`pi-tui` 的 `visibleWidth` 等）与少量 pi-coding-agent 导出（`keyText`、`renderDiff`、被 patch 的组件类）。
 
 ## 3. 生命周期与事件流
 
@@ -80,10 +80,10 @@ session_start → enable(ctx)
   ├─ ctx.ui.setWidget("cc-status")    ← spinner / 完成行状态组件
   ├─ ctx.ui.setWidget("cc-footer")    ← statusline + mode/hints 行
   ├─ patchCompactionRow(getFg)        ← 压缩行 CC 化
-  ├─ patchSkillRow / applyUserBarPatch（UserMessageComponent.rebuild 补丁在 enable 打，非加载期）
+  ├─ patchSkillRow / userBarAdapter.apply（UserMessageComponent.rebuild 补丁在 enable 打，非加载期）
   ├─ skillOrderPatch.apply()          ← addMessageToChat wrapper：skill 顺序 CC 化（随 patches 生命周期）
-  ├─ publishCcTuiCapability()         ← 告知 pm 本包存在（互相抑制）
-  └─ coreBusClient.activate()  ← P0-2：交接基线 + 在场声明 + 三通道订阅（重试点：session_start / cc-status / cc-footer render）
+  ├─ noticeTaps.apply()               ← showError/showWarning 两 tap（center/repaint 来自 session）
+  └─ session.coreBus.activate()  ← P0-2（session 构造的 core-bus client 声明 presence）：交接基线 + 在场声明 + 三通道订阅（重试点：session_start / cc-status / cc-footer render）
 
 运行期事件
   ├─ message_end / agent_start / agent_settled → UsageTracker.observe() → statusline 刷新、cc-status 更新
@@ -103,7 +103,7 @@ session_start → enable(ctx)
 
 决策矩阵（单一家园，全组合表测）：用户开关门控一切；官方 MCP 工具恒接管（CC 行即用户要的形状）；内置七件（`BUILTIN_SEVEN` 名单，**不含 powershell**——pi 内置渲染器表的第 8 键，保持 stock）rows-on 即接管；自带渲染器的第三方工具 auto 让路（另一 TUI 扩展可能拥有视觉）、`/claude-tools on` 强制接管；无渲染器的第三方工具恒接管；`FORCE_RESULT_EXEMPT`（subagent live 卡 / obs_recall 分页）豁免 forced 的 result 槽。
 
-memo（plan A6）：resolver 每次调用恰好对应一个组件构造（pi 不缓存），闭包内建 `newResultMemoSlot()` 即每组件一 memo；`renderResult` 每帧被调用时复用组件与 wrap cache。折叠上限是 **3 个物理行**（终端换行后的行数）。
+resolver 本身由 `cc-rows.ts` 的 `createCcToolResolver({ decision, schemaFor, onSuspiciousYield })` 组装，入口只注册。memo（plan A6）：resolver 每次调用恰好对应一个组件构造（pi 不缓存），闭包内建 `createWidthCache()` 即每组件一 memo；`renderResult` 每帧被调用时复用组件与 wrap cache。折叠上限是 **3 个物理行**（终端换行后的行数）。
 
 旧机制（`pi.registerTool` 重注册内置七件 + `ToolExecutionComponent` 原型补丁）已于 1.8.0 删除。工具所有权探测仍在 `session_start` 用 `pi.getAllTools()` 源元数据（`externalToolOwner`，名单 import `BUILTIN_SEVEN`）——resolver 的 `next()` 无法区分内置渲染器与他人注册的渲染器；像 SoL-Pi 这种更晚 `session_start` 才注册工具的扩展探测不到，README 建议同用时手动 `/claude-tools on`。pi < 1.0.1 时扩展照常加载，但工具行走 stock 并打一条 console.warn（git 安装不强制 peerDependency）。
 

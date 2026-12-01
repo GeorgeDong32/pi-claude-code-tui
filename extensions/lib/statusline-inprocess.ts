@@ -2,7 +2,7 @@ import { renderDefaultStatusline } from "./statusline-renderer.ts";
 import { createGitSegmentProvider, type GitSegmentProvider } from "./git-segment-provider.ts";
 import type { StatuslineSource } from "./statusline.ts";
 
-export interface InProcessStatuslineOptions {
+interface InProcessStatuslineOptions {
 
 	cwd?: string;
 

@@ -5,7 +5,7 @@ import type { DisplayUsage, PmStatus } from "./host-status.ts";
 import type { RunView } from "./run-state.ts";
 import { glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
 
-export interface StatusRightInput {
+interface StatusRightInput {
 	model: string;
 
 	effort?: string;
@@ -57,7 +57,7 @@ export const pinnedRightLayout = (left: string, right: string, width: number): s
 	return truncateToWidth(`${leftOut}${pad}${right}`, width);
 };
 
-export interface PmModeMetaLike {
+interface PmModeMetaLike {
 	icon: string;
 	label: string;
 }
@@ -88,7 +88,7 @@ export const stripDuplicateStats = (pmStats: string): string =>
 
 export type StatusTheme = { fg(c: string, s: string): string; bold(s: string): string };
 
-export interface FooterComposeInput {
+interface FooterComposeInput {
 	statuslineOn: boolean;
 	badgeOn: boolean;
 	lines: string[];

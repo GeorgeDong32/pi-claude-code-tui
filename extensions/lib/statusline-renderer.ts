@@ -4,7 +4,7 @@ export function jqAlt<T>(value: T | null | undefined | false, alt: NonNullable<T
 	return value === null || value === undefined || value === false ? alt : value;
 }
 
-export const SL_ANSI = {
+const SL_ANSI = {
 	RESET: "\x1b[39m",
 	DIR: "\x1b[38;2;229;229;229m",
 	GIT: "\x1b[38;2;154;205;255m",
@@ -18,7 +18,7 @@ export interface StatuslineGitSegment {
 	dirty: number;
 }
 
-export interface RenderDefaultStatuslineOptions {
+interface RenderDefaultStatuslineOptions {
 
 	cwd?: string;
 

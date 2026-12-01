@@ -9,7 +9,7 @@ export interface UsageSnapshot {
 	totalOutput: number;
 }
 
-export interface BranchEntryLike {
+interface BranchEntryLike {
 	type?: string;
 	customType?: string;
 	message?: {

@@ -2,13 +2,13 @@ import { spawn } from "node:child_process";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
-export interface StatuslineModelInfo {
+interface StatuslineModelInfo {
 	displayName: string;
 	id: string;
 	provider?: string;
 }
 
-export interface StatuslineExtras {
+interface StatuslineExtras {
 	cwd?: string;
 	effort?: string;
 
@@ -79,7 +79,7 @@ export type SpawnFn = (
 const realSpawn: SpawnFn = (command, args, options) =>
 	spawn(command, args, { ...options, stdio: ["pipe", "pipe", "ignore"] }) as unknown as ChildLike;
 
-export interface RunnerTimerHandle {
+interface RunnerTimerHandle {
 	unref?(): void;
 }
 
@@ -95,7 +95,7 @@ const realScheduler: RunnerScheduler = {
 	},
 };
 
-export interface StatuslineRunnerOptions {
+interface StatuslineRunnerOptions {
 
 	command: string;
 
