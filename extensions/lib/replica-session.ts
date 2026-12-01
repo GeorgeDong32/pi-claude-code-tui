@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 
 import { BUILTIN_SEVEN, type ChannelPhase } from "./takeover-rules.ts";
 
@@ -18,15 +18,15 @@ const writePhaseSnapshot = (phase: ChannelPhase): void => {
 	(globalThis as unknown as PhaseSnapshotHolder)[PHASE_SNAPSHOT_KEY] = { phase };
 };
 import { thinkingToggleHint } from "./cc-rows.ts";
-import { buildStatusRightGroup, permissionModeLabel, pinnedRightLayout, statusRowLayout, stripDuplicateStats } from "./cc-status-line.ts";
+import { renderFooterRows as renderFooterFrame, renderStatusRow as renderStatusFrame, type StatusFrame, type StatusTheme } from "./cc-status-line.ts";
 import { readHostState, type HostState, type HostStateInput } from "./host-status.ts";
 import { RunStateMachine } from "./run-state.ts";
 import { CodexStyleEditor, cursorOpenFromFgAnsi, setEditorAccentOpen } from "./claude-tui-editor.ts";
 import { silenceNativeCompactionIndicator, type ThemeFg } from "./cc-compaction-row.ts";
-import { buildStatuslineJson, composeFooterLines, StatuslineRunner, type StatuslineSource } from "./statusline.ts";
+import { buildStatuslineJson, StatuslineRunner, type StatuslineSource } from "./statusline.ts";
 import { InProcessStatusline } from "./statusline-inprocess.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "./statusline-default-script.ts";
-import { buildCompletionLine, effortBadgeSymbol, formatDuration, formatModelLabel, formatTokens } from "./format.ts";
+import { buildCompletionLine, formatModelLabel } from "./format.ts";
 import { PiStartupHeader, type HeaderDataGetters } from "./pi-startup-header.ts";
 import { UsageTracker, type UsageObservationPoint } from "./status-snapshot.ts";
 import { createCoreBusClient, createFooterChannel, createNotificationAdapter, type CoreBusClient, type CoreFooterChannel } from "./core-bus.ts";
@@ -34,7 +34,7 @@ import { noticeChip as noticeChipText, sharedNoticeCenter, type NoticeCenter, ty
 import type { ObsAdapter } from "./obs-savings.ts";
 import type { ToolParamSchema } from "./tool-summary.ts";
 import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs, type StatusLinePrefs } from "./prefs.ts";
-import { SPINNER_TICK_MS, glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
+import { SPINNER_TICK_MS } from "./spinner-shimmer.ts";
 
 export interface UiSlots {
 	mode: string;
@@ -86,6 +86,7 @@ export interface ReplicaSessionDeps {
 	statuslineFactory?: (command: string) => StatuslineRunner;
 	inProcessStatuslineFactory?: () => StatuslineSource;
 	readHostState?: (input: HostStateInput) => HostState;
+	editorFactory?: (tui: unknown, theme: unknown, keybindings: unknown, cursorOpen: string) => CodexStyleEditor;
 	thinkingPrefExplicit?: () => boolean;
 	silenceIndicator?: (root: unknown) => boolean;
 	now?: () => number;
@@ -96,25 +97,6 @@ export interface ReplicaSessionDeps {
 }
 
 type SessionState = "inactive" | "enabling" | "active" | "disposing";
-
-const CLAUDE_DIM = "\x1b[38;2;153;153;153m";
-const CLAUDE_WARNING = "\x1b[38;2;255;204;0m";
-const CLAUDE_PLAN = "\x1b[38;2;102;153;153m";
-const RESET = "\x1b[39m";
-
-const gray = (s: string) => `${CLAUDE_DIM}${s}${RESET}`;
-const yellow = (s: string) => `${CLAUDE_WARNING}${s}${RESET}`;
-const teal = (s: string) => `${CLAUDE_PLAN}${s}${RESET}`;
-
-const PM_MODE_PAINT: Record<string, (s: string) => string> = {
-	ask: gray,
-	plan: teal,
-	auto: yellow,
-	bypass: (s) => `\x1b[38;2;255;102;102m${s}${RESET}`,
-};
-
-const BLOSSOM = ["·", "✢", "✱", "✶", "✻", "✽"];
-const SPINNER_FRAMES = [...BLOSSOM, ...[...BLOSSOM].reverse()];
 
 const TURN_COMPLETION_VERBS = [
 	"Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked",
@@ -144,7 +126,6 @@ export class ReplicaSession {
 	private headerCwd = process.cwd();
 	private activeEditor: CodexStyleEditor | null = null;
 	private dockTui: { requestRender: (force?: boolean) => void } | null = null;
-	private spinnerPaint: (s: string) => string = (s) => s;
 	private statuslineSource: StatuslineSource | null = null;
 	private statuslineSuppressRefresh = false;
 	private statuslineWidth = 0;
@@ -425,8 +406,7 @@ export class ReplicaSession {
 
 	onRunStart(ctx: unknown): void {
 		if (!this.enabled) return;
-		const ui = this.deps.uiOf(ctx);
-		this.spinnerPaint = this.accentFg(ui);
+		void ctx;
 		this.runState.startRun();
 	}
 
@@ -438,9 +418,7 @@ export class ReplicaSession {
 
 	onCompactionStart(ctx: unknown): void {
 		if (!this.enabled) return;
-		const ui = this.deps.uiOf(ctx);
 		this.refreshStatusline();
-		this.spinnerPaint = this.accentFg(ui);
 		this.runState.startCompaction();
 		// pi shows its native indicator row before this event fires; mute it
 		// so compaction lives only on the cc-status spinner line.
@@ -554,9 +532,10 @@ export class ReplicaSession {
 	private setEditor(ui: UiSlots): void {
 		ui.setEditorComponent((tui: unknown, theme: unknown, keybindings: unknown) => {
 			this.activeEditor?.release();
-			this.activeEditor = new CodexStyleEditor(tui as never, theme as never, keybindings as never, () =>
-				cursorOpenFromFgAnsi(this.accentOpenAnsi),
-			);
+			const cursorOpen = () => cursorOpenFromFgAnsi(this.accentOpenAnsi);
+			this.activeEditor = this.deps.editorFactory
+				? this.deps.editorFactory(tui, theme, keybindings, this.accentOpenAnsi)
+				: new CodexStyleEditor(tui as never, theme as never, keybindings as never, cursorOpen);
 			return this.activeEditor;
 		});
 	}
@@ -593,7 +572,6 @@ export class ReplicaSession {
 	}
 
 	private applyWorking(ui: UiSlots): void {
-		this.spinnerPaint = this.accentFg(ui);
 		// pi 0.85+ exposes setWorkingVisible to hide its built-in loader row.
 		try {
 			ui.setWorkingVisible?.(false);
@@ -625,7 +603,9 @@ export class ReplicaSession {
 		tui: unknown,
 	): string[] {
 		try {
-			const rows = this.statusRows(width, theme, tui);
+			this.dockTui = tui as { requestRender: (force?: boolean) => void } | null;
+			this.coreBus.retry();
+			const rows = renderStatusFrame(this.collectFrame(width, theme as StatusTheme), theme as StatusTheme);
 			this.lastGoodStatusRows = rows;
 			return rows;
 		} catch {
@@ -634,62 +614,6 @@ export class ReplicaSession {
 			}
 			return [];
 		}
-	}
-
-	private statusRows(width: number, theme: { fg(c: string, s: string): string; bold(s: string): string }, tui: unknown): string[] {
-		this.dockTui = tui as { requestRender: (force?: boolean) => void } | null;
-		this.coreBus.retry();
-		const modelName = this.currentModelName || "no model";
-		const sep = theme.fg("dim", "│");
-
-		const muted = (s: string) => theme.fg("muted", s);
-
-		const host = this.hostState();
-		const display = host.usage;
-		const runnerLines = this.statuslineSource ? this.statuslineSource.getRenderLines() : [];
-		const scriptHasOutput =
-			this.statusLinePrefs.enabled && !(this.statuslineSource?.hasPersistentError() ?? false) && runnerLines.length > 0;
-		const rightOwnsNumbers = !scriptHasOutput;
-		const rightShowsNumbers = display.cost > 0 || display.usedPercent !== null;
-		let pmStats: string;
-		if (display.structured) {
-			const parts = [`↑${formatTokens(display.structured.input)}`, `↓${formatTokens(display.structured.output)}`];
-			if (display.structured.cacheRead > 0) parts.push(`R${formatTokens(display.structured.cacheRead)}`);
-			if (display.structured.tps > 0) parts.push(`⚡${Math.round(display.structured.tps)} tok/s`);
-			pmStats = parts.join(" · ");
-		} else {
-			const pmStatsRaw = host.pm.workingStats;
-			pmStats = scriptHasOutput || rightShowsNumbers ? stripDuplicateStats(pmStatsRaw) : pmStatsRaw;
-		}
-		const now = this.deps.now?.() ?? Date.now();
-		const rv = this.runState.view();
-		const verbText = `${rv.verb}…`;
-		const seg = shimmerSegments(verbText, glimmerIndexAt(now - rv.runStart, visibleWidth(verbText)));
-		const verbPainted =
-			(seg.before ? this.spinnerPaint(seg.before) : "") +
-			(seg.shimmer ? theme.fg("borderAccent", seg.shimmer) : "") +
-			(seg.after ? this.spinnerPaint(seg.after) : "");
-		const left = rv.compacting
-			? `${this.spinnerPaint(SPINNER_FRAMES[rv.spinnerIdx % SPINNER_FRAMES.length]!)} ${this.spinnerPaint("Compacting context…")} ${theme.fg("dim", "(esc to cancel)")}`
-			: rv.running
-				? `${this.spinnerPaint(SPINNER_FRAMES[rv.spinnerIdx % SPINNER_FRAMES.length]!)} ${verbPainted} ${theme.fg("dim", `(${formatDuration(now - rv.runStart)} · esc to interrupt)`)}${pmStats ? ` ${theme.fg("dim", pmStats)}` : ""}`
-				: rv.lastWorkedLine
-					? theme.fg("dim", rv.lastWorkedLine)
-					: "";
-		const right = !rightOwnsNumbers
-			? ""
-			: buildStatusRightGroup({
-					model: modelName,
-					effort: host.effort,
-					used: display.usedTokens ?? 0,
-					contextWindow: display.contextWindow,
-					cost: display.cost,
-					pct: display.usedPercent,
-					muted,
-					dim: (t) => theme.fg("dim", t),
-					sep,
-				});
-		return statusRowLayout(left, right, width);
 	}
 
 	private setFooterLine(ui: UiSlots, includeHints: boolean): void {
@@ -709,7 +633,12 @@ export class ReplicaSession {
 		includeHints: boolean,
 	): string[] {
 		try {
-			const rows = this.footerRows(width, theme, includeHints);
+			this.coreBus.retry();
+			if (width !== this.statuslineWidth) {
+				this.statuslineWidth = width;
+				this.refreshStatusline();
+			}
+			const rows = renderFooterFrame(this.collectFrame(width, theme as StatusTheme), theme as StatusTheme, includeHints);
 			this.lastGoodFooterRows = rows;
 			return rows;
 		} catch {
@@ -718,30 +647,6 @@ export class ReplicaSession {
 			}
 			return [""];
 		}
-	}
-
-	private footerRows(width: number, theme: { fg(c: string, s: string): string; bold(s: string): string }, includeHints: boolean): string[] {
-		this.coreBus.retry();
-		if (width !== this.statuslineWidth) {
-			this.statuslineWidth = width;
-			this.refreshStatusline();
-		}
-		const host = this.hostState();
-		const coreFooter = host.coreFooter.map((line) => theme.fg("dim", line));
-		return composeFooterLines({
-			statuslineOn: this.statusLinePrefs.enabled,
-			badgeOn: this.statusLinePrefs.badge,
-			lines: this.statuslineSource ? this.statuslineSource.getRenderLines() : [],
-			coreFooter,
-			badgeText: (() => {
-				if (!this.statusLinePrefs.badge) return "";
-				const effort = host.effort;
-				return effort && effort !== "off" ? `${effortBadgeSymbol(effort)} ${effort} · /effort` : "";
-			})(),
-			badgePaint: (s) => theme.fg("muted", s),
-			hints: includeHints ? this.footerLineText(theme as never, width, host) : "",
-			width,
-		});
 	}
 
 	private setFooterBlankLine(ui: UiSlots): void {
@@ -753,35 +658,38 @@ export class ReplicaSession {
 		}));
 	}
 
-	private footerLineText(theme: { fg(c: string, s: string): string }, width: number, host: HostState): string {
-		const chip =
-			this.deps.noticeChip
-				? this.deps.noticeChip(theme as never)
-				: noticeChipText(
-						theme as never,
-						this.noticeCenter.mode() === "quiet" ? this.noticeCenter.unread() : { errors: 0, warnings: 0 },
-					);
-		const status = host.pm;
-		const label = permissionModeLabel(
-			status.mode,
-			status.meta,
-			(mode) => PM_MODE_PAINT[mode] ?? gray,
-			gray,
-		);
-		const bgCount = host.bgShells;
-		const bgPill =
-			bgCount > 0
-				? ` ${theme.fg("accent", `· ${bgCount === 1 ? "1 shell" : `${bgCount} shells`}`)}`
-				: "";
-		if (chip === "") {
-			if (this.editorHasText()) return truncateToWidth(label, width, "");
-			const hints = theme.fg("dim", "· ! for bash mode · ctrl+p model · ctrl+o tools");
-			return truncateToWidth(`${label}${bgPill} ${hints}`, width);
-		}
-		const left = this.editorHasText()
-			? label
-			: `${label}${bgPill} ${theme.fg("dim", "· ! for bash mode · ctrl+p model · ctrl+o tools")}`;
-		return pinnedRightLayout(left, chip, width);
+	// Side-effect free: the wrappers above own dockTui, coreBus.retry() and the
+	// width-triggered statusline refresh; this only reads.
+	private collectFrame(width: number, theme: StatusTheme): StatusFrame {
+		const host = this.hostState();
+		const source = this.statuslineSource;
+		const lines = source ? source.getRenderLines() : [];
+		const prefs = this.statusLinePrefs;
+		const noticeChip = this.deps.noticeChip
+			? this.deps.noticeChip(theme as never)
+			: noticeChipText(
+					theme as never,
+					this.noticeCenter.mode() === "quiet" ? this.noticeCenter.unread() : { errors: 0, warnings: 0 },
+				);
+		return {
+			width,
+			now: this.deps.now?.() ?? Date.now(),
+			modelName: this.currentModelName,
+			effort: host.effort,
+			usage: host.usage,
+			pm: host.pm,
+			bgShells: host.bgShells,
+			run: this.runState.view(),
+			statusline: {
+				on: prefs.enabled,
+				badge: prefs.badge,
+				lines,
+				hasOutput: prefs.enabled && !(source?.hasPersistentError() ?? false) && lines.length > 0,
+			},
+			noticeChip,
+			editorHasText: this.editorHasText(),
+			coreFooter: host.coreFooter,
+		};
 	}
 
 	private editorHasText(): boolean {
@@ -906,14 +814,6 @@ export class ReplicaSession {
 		}
 	}
 
-	private accentFg(ui: UiSlots | null): (s: string) => string {
-		try {
-			const theme = ui?.theme;
-			if (theme?.fg) return (s) => theme.fg("accent", s);
-		} catch {
-		}
-		return (s) => s;
-	}
 
 	private cacheAccentAnsi(ui: UiSlots): void {
 		try {

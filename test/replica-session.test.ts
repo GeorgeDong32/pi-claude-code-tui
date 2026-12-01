@@ -16,21 +16,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ReplicaSession, type ReplicaSessionDeps, type UiSlots } from "../extensions/lib/replica-session.ts";
 import type { StatuslineRunner } from "../extensions/lib/statusline.ts";
 import { createNoticeCenter } from "../extensions/lib/cc-notices.ts";
-import { readHostState, type HostState, type HostStateInput } from "../extensions/lib/host-status.ts";
+import { readHostState, type HostState } from "../extensions/lib/host-status.ts";
 import { CORE_SNAPSHOT_KEY } from "../extensions/lib/core-bus.ts";
 
-// The read model is the one seam tests cross: patch the frame inputs, not the readers.
-type HostDeps = { deps: { readHostState?: (input: never) => HostState } };
-const setHost = (session: unknown, patch: Partial<HostState>): void => {
-	(session as unknown as HostDeps).deps.readHostState = ((input: never) => ({ ...readHostState(input), ...patch })) as never;
-};
-const setHostUsage = (session: unknown, usage: unknown): void => {
-	(session as unknown as HostDeps).deps.readHostState = ((input: HostStateInput) =>
-		readHostState({
-			...input,
-			store: { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { usage } } },
-		})) as never;
-};
+// The read model is the one seam tests cross: the harness installs ONE fake
+// reader at construction; tests steer it through h.setHost / h.setUsage.
+const UNSET = Symbol.for("test.host-usage.unset");
+type HostPatch = Partial<HostState>;
+type HostFake = { patch: HostPatch | null; usage: unknown; throws: boolean; thinking: (() => string) | null };
 
 interface Recording {
 	events: string[];
@@ -44,6 +37,7 @@ interface Recording {
 const PHASE_KEY = Symbol.for("pi-cc-tui.channelPhase");
 type Holder = { [PHASE_KEY]?: { phase: string } };
 
+
 const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots => ({
 	mode,
 	notify: (msg, level) => rec.notified.push({ msg, level }),
@@ -55,6 +49,9 @@ const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots => ({
 	setEditorComponent: (factory) => {
 		rec.events.push("setEditorComponent");
 		rec.editorFactory = factory;
+		// pi builds the editor eagerly; so does the harness, so the session's
+		// active editor is the injected fake.
+		if (typeof factory === "function") factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {});
 	},
 	setWidget: (key, content) => {
 		rec.events.push(`setWidget:${key}${content === undefined ? ":off" : ""}`);
@@ -86,13 +83,18 @@ interface Harness {
 		silence: number;
 		boomBus?: boolean;
 		boomPatches?: boolean;
+		host: HostFake;
+		editorText: string;
+		poisonPi: boolean;
 	};
 	agentDir: string;
 	prefsPath: string;
 	dispose: () => void;
+	setHost(patch: HostPatch): void;
+	setUsage(usage: unknown): void;
 }
 
-const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean } = {}): Harness => {
+const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -113,9 +115,20 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
 		: [{ name: "read", sourceInfo: { source: "builtin" } }];
+	const host: HostFake = { patch: null, usage: UNSET, throws: false, thinking: null };
 	const h: Harness = {
 		rec,
-		deps: { events: depEvents, tools, statusline, silence: 0, boomBus: over.boomBus === true, boomPatches: over.boomPatches === true },
+		deps: {
+			events: depEvents,
+			tools,
+			statusline,
+			silence: 0,
+			boomBus: over.boomBus === true,
+			boomPatches: over.boomPatches === true,
+			host,
+			editorText: "",
+			poisonPi: false,
+		},
 		agentDir,
 		prefsPath,
 		dispose: () => rmSync(agentDir, { recursive: true, force: true }),
@@ -123,8 +136,14 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 	} as Harness;
 	const deps: ReplicaSessionDeps = {
 		pi: {
-			getCommands: () => [],
-			getAllTools: () => h.deps.tools,
+			getCommands: () => {
+				if (h.deps.poisonPi) throw new Error("stale pi");
+				return [];
+			},
+			getAllTools: () => {
+				if (h.deps.poisonPi) throw new Error("stale pi");
+				return h.deps.tools;
+			},
 			getThinkingLevel: () => "medium",
 		},
 		uiOf: (ctx) => {
@@ -144,6 +163,19 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		},
 		obsAdapter: { adapter: {}, resetSeenFromBranch: () => depEvents.push("obs:scan") },
 		noticeCenter: createNoticeCenter({ now: () => 0, columns: () => 80 }),
+		...(over.noticeChip ? { noticeChip: over.noticeChip } : {}),
+		editorFactory: (() => ({ release() {}, getText: () => h.deps.editorText })) as never,
+		readHostState: (input) => {
+			if (host.throws) throw new Error("stale bus");
+			const store =
+				host.usage === UNSET
+					? input.store
+					: host.usage === null
+						? {}
+						: { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { usage: host.usage } } };
+			const base = readHostState({ ...input, pi: { getThinkingLevel: host.thinking ?? (() => "medium") }, store });
+			return host.patch ? { ...base, ...host.patch } : base;
+		},
 		bridge: {
 			start: (id) => depEvents.push(`bridge:start:${id}`),
 			stop: () => depEvents.push("bridge:stop"),
@@ -192,6 +224,12 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		pickCompletionVerb: () => "Baked",
 	};
 	h.session = new ReplicaSession(deps);
+	h.setHost = (patch) => {
+		host.patch = patch;
+	};
+	h.setUsage = (usage) => {
+		host.usage = usage;
+	};
 	return h;
 };
 
@@ -352,21 +390,8 @@ test("matrix: render with throwing deps and shrinking width — never throws, st
 	try {
 		h.session.enable(h.slots);
 		// Poison every injected read the render body touches.
-		const poisoned = {
-			getCommands: () => {
-				throw new Error("stale pi");
-			},
-			getAllTools: () => {
-				throw new Error("stale pi");
-			},
-			getThinkingLevel: () => {
-				throw new Error("stale pi");
-			},
-		} as never;
-		(h.session as unknown as { deps: { pi: unknown } }).deps.pi = poisoned;
-		(h.session as unknown as HostDeps).deps.readHostState = () => {
-			throw new Error("stale bus");
-		};
+		h.deps.poisonPi = true;
+		h.deps.host.throws = true;
 		// First render at a good width (deps poisoned → caught, [] fallback…
 		// but a healthy last-good from BEFORE the poison would truncate).
 		const rows = h.session.renderStatusRow(80, { fg: (_c, s) => s, bold: (s) => s }, { requestRender: () => {} });
@@ -536,7 +561,7 @@ test("U-F1b: cumulative-only core channel → right group paren AND statusline J
 		// tracker.used = 50k, host window = 200k (model fixture), core has ONLY
 		// the cumulative fields + its own 1M window — no ctx fields at all.
 		const current = { input: 1_200_000, output: 30_000, cacheRead: 500_000, cacheWrite: 0, cost: 1.5, contextWindow: 1_000_000 };
-		setHostUsage(h.session, current);
+		h.setUsage(current);
 		h.session.onUsagePoint("message_end", h.slots);
 		h.session.onBusSnapshot();
 		// The statusline JSON rides the SAME selection: 200k denominator.
@@ -556,7 +581,7 @@ test("U-F1b: cumulative-only core channel → right group paren AND statusline J
 		// core later publishes COMPLETE ctx data: the selection switches back to
 		// the core basis (pct AND window) on the next bus snapshot.
 		const complete = { input: 1_400_000, output: 31_000, cacheRead: 600_000, cacheWrite: 0, cost: 1.8, ctxTokens: 150_000, ctxPercent: 12.6, contextWindow: 1_000_000 };
-		setHostUsage(h.session, complete);
+		h.setUsage(complete);
 		h.session.onBusSnapshot();
 		const json2 = JSON.parse(h.deps.statusline.requests.at(-1)![0]);
 		assert.equal(json2.context_window.used_percentage, 13, "complete ctx → core pct");
@@ -595,7 +620,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 		h.session.setStatusline("on", h.slots);
 		const coreUsage = { input: 1_200_000, output: 30_000, cacheRead: 500_000, cacheWrite: 0, cost: 1.5, tps: 45, ctxTokens: 150_000, ctxPercent: 12.6, contextWindow: 1_000_000 };
 		let current: unknown = coreUsage;
-		setHostUsage(h.session, current);
+		h.setUsage(current);
 		// A message_end refresh happens BEFORE core publishes (cctui-first
 		// order): the bus-snapshot hook must re-refresh with the new numbers.
 		h.session.onUsagePoint("message_end", h.slots);
@@ -624,7 +649,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 		assert.ok(!line.includes("% ctx"), "no duplicated ctx% in the left segment");
 		// Channel cleared (session switch): tracker fallback, no stale core numbers.
 		current = null;
-		setHostUsage(h.session, current);
+		h.setUsage(current);
 		h.session.onUsagePoint("message_end", h.slots);
 		h.session.onBusSnapshot();
 		const cleared = JSON.parse(h.deps.statusline.requests.at(-1)![0]);
@@ -639,7 +664,7 @@ test("U-T2/core: right group and statusline JSON use core numbers; publish-after
 test("BG footer pill: 2 running shells -> '· 2 shells' before the hints", () => {
 	const h = setupSession();
 	try {
-		setHost(h.session, { bgShells: 2 });
+		h.setHost({ bgShells: 2 });
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(100, plain as never, true);
 		const last = rows[rows.length - 1]!;
@@ -654,11 +679,11 @@ test("BG footer pill: 1 running shell -> singular; 0 -> row identical (no pill)"
 	const h = setupSession();
 	try {
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
-		setHost(h.session, { bgShells: 1 });
+		h.setHost({ bgShells: 1 });
 		const one = h.session.renderFooterRows(100, plain as never, true);
 		assert.ok(one[one.length - 1]!.includes("· 1 shell"), one[one.length - 1]);
 
-		setHost(h.session, { bgShells: 0 });
+		h.setHost({ bgShells: 0 });
 		const zero = h.session.renderFooterRows(100, plain as never, true);
 		assert.ok(!zero[zero.length - 1]!.includes("shell"), "no pill at zero");
 	} finally {
@@ -669,10 +694,9 @@ test("BG footer pill: 1 running shell -> singular; 0 -> row identical (no pill)"
 test("BG footer pill: editor text -> pill hidden with the hints (label-only rule)", () => {
 	const h = setupSession();
 	try {
-		setHost(h.session, { bgShells: 3 });
-		(h.session as unknown as { activeEditor: { getText(): string } | null }).activeEditor = {
-			getText: () => "user is typing",
-		};
+		h.session.enable(h.slots); // the editor exists once pi built it
+		h.setHost({ bgShells: 3 });
+		h.deps.editorText = "user is typing";
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(90, plain as never, true);
 		const last = rows[rows.length - 1]!;
@@ -701,10 +725,8 @@ test("N-T9 footer: no noticeChip dep → hint row byte-identical to pre-notices"
 });
 
 test("N-T9 footer: chip dep → right-pinned on the hint row; survives narrow widths", () => {
-	const h = setupSession();
+	const h = setupSession({ noticeChip: () => "⚠ 2 notices · /notice" });
 	try {
-		(h.session as unknown as { deps: { noticeChip?: (t: unknown) => string } }).deps.noticeChip = () =>
-			"⚠ 2 notices · /notice";
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(90, plain as never, true);
 		const last = rows[rows.length - 1]!;
@@ -721,13 +743,10 @@ test("N-T9 footer: chip dep → right-pinned on the hint row; survives narrow wi
 });
 
 test("N-T9 footer: editor text → mode label + chip (chip kept)", () => {
-	const h = setupSession();
+	const h = setupSession({ noticeChip: () => "⚠ 1 notice · /notice" });
 	try {
-		(h.session as unknown as { deps: { noticeChip?: (t: unknown) => string } }).deps.noticeChip = () =>
-			"⚠ 1 notice · /notice";
-		(h.session as unknown as { activeEditor: { getText(): string } | null }).activeEditor = {
-			getText: () => "user is typing",
-		};
+		h.session.enable(h.slots); // the editor exists once pi built it
+		h.deps.editorText = "user is typing";
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(90, plain as never, true);
 		const last = rows[rows.length - 1]!;
@@ -739,11 +758,9 @@ test("N-T9 footer: editor text → mode label + chip (chip kept)", () => {
 });
 
 test("N-T9 footer: native-footer mode keeps the chip (cc-footer stays mounted)", () => {
-	const h = setupSession();
+	const h = setupSession({ noticeChip: () => "⚠ 1 notice · /notice" });
 	try {
-		(h.session as unknown as { deps: { noticeChip?: (t: unknown) => string } }).deps.noticeChip = () =>
-			"⚠ 1 notice · /notice";
-		(h.session as unknown as { showNativeFooter: boolean }).showNativeFooter = true;
+		h.session.setFooterModeFromCommand("on", h.slots);
 		const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 		const rows = h.session.renderFooterRows(90, plain as never, true);
 		assert.ok(rows[rows.length - 1]!.includes("⚠ 1 notice · /notice"));
@@ -908,5 +925,30 @@ test("T7: no snapshot (RPC/print first boot) stays never-active; rollback mirror
 		}
 	} finally {
 		delete (globalThis as unknown as Holder)[PHASE_KEY];
+	}
+});
+
+test("render wrappers: one coreBus.retry per render, dockTui captured from the status render's tui, width change refreshes the statusline", () => {
+	const h = setupSession();
+	try {
+		h.session.enable(h.slots);
+		h.session.setStatusline("on", h.slots);
+		const retries = (): number => h.deps.events.filter((e) => e === "bus:retry").length;
+		const before = retries();
+		let repaints = 0;
+		h.session.renderStatusRow(100, { fg: (_c: string, s: string) => s, bold: (s: string) => s }, { requestRender: () => void repaints++ });
+		assert.equal(retries(), before + 1, "status render retries the bus once");
+		h.session.renderFooterRows(100, { fg: (_c: string, s: string) => s, bold: (s: string) => s }, true);
+		assert.equal(retries(), before + 2, "footer render retries the bus once");
+		// dockTui from the status render drives requestRender().
+		h.session.requestRender();
+		assert.equal(repaints, 1, "requestRender reaches the tui captured at render time");
+		// A width change on the footer path requests the statusline at the new width.
+		const requestsBefore = h.deps.statusline.requests.length;
+		h.session.renderFooterRows(77, { fg: (_c: string, s: string) => s, bold: (s: string) => s }, true);
+		const last = h.deps.statusline.requests.at(-1);
+		assert.ok(h.deps.statusline.requests.length >= requestsBefore + 1 && last && last[1] === 77, `refresh at the new width: ${JSON.stringify(last)}`);
+	} finally {
+		h.dispose();
 	}
 });

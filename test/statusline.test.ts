@@ -3,15 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 
-import {
-	appendBadge,
-	buildStatuslineJson,
-	composeFooterLines,
-	splitStatuslineOutput,
-	StatuslineRunner,
-	type ChildLike,
-	type SpawnFn,
-} from "../extensions/lib/statusline.ts";
+import { appendBadge, buildStatuslineJson, splitStatuslineOutput, StatuslineRunner, type ChildLike, type SpawnFn } from "../extensions/lib/statusline.ts";
+import { composeFooterLines } from "../extensions/lib/cc-status-line.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "../extensions/lib/statusline-default-script.ts";
 import type { UsageSnapshot } from "../extensions/lib/status-snapshot.ts";
 

@@ -9,6 +9,9 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 
 import {
 	buildStatusRightGroup,
+	renderFooterRows,
+	renderStatusRow,
+	type StatusFrame,
 	permissionModeLabel,
 	pinnedRightLayout,
 	statusRowLayout,
@@ -117,4 +120,87 @@ test("N-T9b pinnedRightLayout: right side always survives", () => {
 	assert.equal(pinnedRightLayout("left", "", 10), "left");
 	// Exact fit boundary: width == leftW + rightW + 2.
 	assert.equal(pinnedRightLayout("abc", "xy", 7), "abc  xy");
+});
+
+// ---------------------------------------------------------------------------
+// Frame-driven rendering: literal frames in, rows out — no session involved.
+
+const plain = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
+
+const frame = (over: Partial<StatusFrame> = {}): StatusFrame => ({
+	width: 120,
+	now: 10_000,
+	modelName: "GLM",
+	effort: "medium",
+	usage: { cost: 0, usedPercent: null, usedTokens: null, contextWindow: 0, totalInput: 0, totalOutput: 0, structured: null },
+	pm: { workingStats: "", mode: "ask" },
+	bgShells: 0,
+	run: { running: false, compacting: false, spinnerIdx: 0, runStart: 0, verb: "Working", lastWorkedLine: "" },
+	statusline: { on: false, badge: false, lines: [], hasOutput: false },
+	noticeChip: "",
+	editorHasText: false,
+	coreFooter: [],
+	...over,
+});
+
+test("frame status row: idle shows the right group; running shows spinner · shimmered verb · duration · pm stats", () => {
+	const idle = renderStatusRow(frame(), plain).join("\n");
+	assert.ok(idle.includes("GLM"), "model in the right group");
+
+	const running = renderStatusRow(
+		frame({ now: 12_500, run: { running: true, compacting: false, spinnerIdx: 1, runStart: 10_000, verb: "Baking", lastWorkedLine: "" }, pm: { workingStats: "↑1.2k · ↓300 · $0.012", mode: "" } }),
+		plain,
+	).join("\n");
+	assert.ok(running.includes("Baking…"), "verb");
+	assert.ok(running.includes("esc to interrupt"), "interrupt hint");
+	assert.ok(running.includes("↑1.2k · ↓300"), "pm stats ride the running line");
+
+	const compacting = renderStatusRow(frame({ run: { running: false, compacting: true, spinnerIdx: 0, runStart: 0, verb: "", lastWorkedLine: "" } }), plain).join("\n");
+	assert.ok(compacting.includes("Compacting context…") && compacting.includes("esc to cancel"));
+
+	const done = renderStatusRow(frame({ run: { running: false, compacting: false, spinnerIdx: 0, runStart: 0, verb: "", lastWorkedLine: "Baked for 3s" } }), plain).join("\n");
+	assert.ok(done.includes("Baked for 3s"), "completion line while idle");
+});
+
+test("frame status row: while running, structured usage owns the left stats; a statusline script with output yields the right group", () => {
+	const structured = renderStatusRow(
+		frame({
+			effort: undefined,
+			run: { running: true, compacting: false, spinnerIdx: 0, runStart: 9_000, verb: "Working", lastWorkedLine: "" },
+			usage: { cost: 1.5, usedPercent: 13, usedTokens: 150_000, contextWindow: 1_000_000, totalInput: 1_200_000, totalOutput: 30_000, structured: { input: 1_200_000, output: 30_000, cacheRead: 500_000, tps: 45 } },
+		}),
+		plain,
+	).join("\n");
+	assert.ok(structured.includes("↑1.2M") && structured.includes("↓30k") && structured.includes("R500k") && structured.includes("⚡45 tok/s"));
+
+	const scripted = renderStatusRow(frame({ statusline: { on: true, badge: false, lines: ["x"], hasOutput: true }, usage: { ...frame().usage, cost: 1.5, usedPercent: 13 } }), plain).join("\n");
+	assert.ok(!scripted.includes("$1.50"), "script output owns the numbers; the right group steps aside");
+});
+
+test("frame footer: hints row variants — plain, bg pill, typing hides hints, chip pins right, core footer rows sit between", () => {
+	const hints = renderFooterRows(frame(), plain, true);
+	assert.equal(hints.length, 1);
+	assert.ok(hints[0]!.includes("· ! for bash mode · ctrl+p model · ctrl+o tools"));
+
+	const pill = renderFooterRows(frame({ bgShells: 2 }), plain, true)[0]!;
+	assert.ok(pill.includes("· 2 shells"), pill);
+
+	const typing = renderFooterRows(frame({ bgShells: 2, editorHasText: true }), plain, true)[0]!;
+	assert.ok(!typing.includes("shell") && !typing.includes("! for bash mode"), `label only: ${typing}`);
+
+	const chip = renderFooterRows(frame({ noticeChip: "⚠ 2 notices · /notice" }), plain, true)[0]!;
+	assert.ok(chip.trimEnd().endsWith("⚠ 2 notices · /notice"), "chip is the right edge");
+
+	const stacked = renderFooterRows(frame({ coreFooter: ["core note"], statusline: { on: true, badge: false, lines: ["sl line"], hasOutput: true } }), plain, true);
+	assert.deepEqual(stacked, ["sl line", "core note", stacked[2]]);
+	assert.ok(stacked[2]!.includes("! for bash mode"));
+
+	assert.deepEqual(renderFooterRows(frame(), plain, false), [""]);
+});
+
+test("frame footer: the effort badge is appended to the first statusline line only when the badge is on and effort is known", () => {
+	const on = renderFooterRows(frame({ statusline: { on: true, badge: true, lines: ["sl line"], hasOutput: true } }), plain, true);
+	assert.ok(on[0]!.includes("medium · /effort"), on[0]!);
+	const off = renderFooterRows(frame({ statusline: { on: true, badge: false, lines: ["sl line"], hasOutput: true } }), plain, true);
+	assert.ok(!off[0]!.includes("/effort"));
 });

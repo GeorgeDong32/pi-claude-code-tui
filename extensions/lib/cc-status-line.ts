@@ -1,5 +1,9 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { formatCost, formatTokens } from "./format.ts";
+import { appendBadge } from "./statusline.ts";
+import { effortBadgeSymbol, formatCost, formatDuration, formatTokens } from "./format.ts";
+import type { DisplayUsage, PmStatus } from "./host-status.ts";
+import type { RunView } from "./run-state.ts";
+import { glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
 
 export interface StatusRightInput {
 	model: string;
@@ -81,3 +85,157 @@ export const stripDuplicateStats = (pmStats: string): string =>
 		.split(" · ")
 		.filter((segment) => segment.length > 0 && !MONEY_SEGMENT.test(segment) && !CTX_SEGMENT.test(segment))
 		.join(" · ");
+
+export type StatusTheme = { fg(c: string, s: string): string; bold(s: string): string };
+
+export interface FooterComposeInput {
+	statuslineOn: boolean;
+	badgeOn: boolean;
+	lines: string[];
+	badgeText: string;
+	badgePaint: (s: string) => string;
+	hints: string;
+	coreFooter?: readonly string[];
+	width: number;
+}
+
+// Everything the status row and the footer need for one frame, gathered by the
+// session; both renderers below are pure functions of it.
+export interface StatusFrame {
+	width: number;
+	now: number;
+	modelName: string;
+	effort: string | undefined;
+	usage: DisplayUsage;
+	pm: PmStatus;
+	bgShells: number;
+	run: RunView;
+	statusline: { on: boolean; badge: boolean; lines: readonly string[]; hasOutput: boolean };
+	noticeChip: string;
+	editorHasText: boolean;
+	coreFooter: readonly string[];
+}
+
+const CLAUDE_DIM = "\x1b[38;2;153;153;153m";
+const CLAUDE_WARNING = "\x1b[38;2;255;204;0m";
+const CLAUDE_PLAN = "\x1b[38;2;102;153;153m";
+const RESET = "\x1b[39m";
+
+const gray = (s: string) => `${CLAUDE_DIM}${s}${RESET}`;
+const yellow = (s: string) => `${CLAUDE_WARNING}${s}${RESET}`;
+const teal = (s: string) => `${CLAUDE_PLAN}${s}${RESET}`;
+
+const PM_MODE_PAINT: Record<string, (s: string) => string> = {
+	ask: gray,
+	plan: teal,
+	auto: yellow,
+	bypass: (s) => `\x1b[38;2;255;102;102m${s}${RESET}`,
+};
+
+const BLOSSOM = ["·", "✢", "✱", "✶", "✻", "✽"];
+const SPINNER_FRAMES = [...BLOSSOM, ...[...BLOSSOM].reverse()];
+
+const HINTS = "· ! for bash mode · ctrl+p model · ctrl+o tools";
+
+export const composeFooterLines = (input: FooterComposeInput): string[] => {
+	const out: string[] = [];
+	if (input.statuslineOn && input.lines.length > 0) {
+		const first = input.lines[0]!;
+		let line0 = first;
+		if (input.badgeOn && input.badgeText) {
+			line0 = appendBadge(first, input.badgePaint(input.badgeText), input.width) ?? first;
+		}
+		out.push(line0, ...input.lines.slice(1));
+	}
+	if (input.coreFooter && input.coreFooter.length > 0) {
+		for (const line of input.coreFooter) out.push(truncateToWidth(line, input.width, "…"));
+	}
+	if (input.hints !== "") out.push(input.hints);
+	return out.length > 0 ? out : [""];
+};
+
+const footerLineText = (frame: StatusFrame, theme: StatusTheme): string => {
+	const chip = frame.noticeChip;
+	const status = frame.pm;
+	const label = permissionModeLabel(status.mode, status.meta, (mode) => PM_MODE_PAINT[mode] ?? gray, gray);
+	const bgCount = frame.bgShells;
+	const bgPill =
+		bgCount > 0
+			? ` ${theme.fg("accent", `· ${bgCount === 1 ? "1 shell" : `${bgCount} shells`}`)}`
+			: "";
+	if (chip === "") {
+		if (frame.editorHasText) return truncateToWidth(label, frame.width, "");
+		const hints = theme.fg("dim", HINTS);
+		return truncateToWidth(`${label}${bgPill} ${hints}`, frame.width);
+	}
+	const left = frame.editorHasText ? label : `${label}${bgPill} ${theme.fg("dim", HINTS)}`;
+	return pinnedRightLayout(left, chip, frame.width);
+};
+
+export const renderStatusRow = (frame: StatusFrame, theme: StatusTheme): string[] => {
+	const { width } = frame;
+	const sep = theme.fg("dim", "│");
+	const muted = (s: string) => theme.fg("muted", s);
+	const display = frame.usage;
+	const scriptHasOutput = frame.statusline.hasOutput;
+	const rightOwnsNumbers = !scriptHasOutput;
+	const rightShowsNumbers = display.cost > 0 || display.usedPercent !== null;
+	let pmStats: string;
+	if (display.structured) {
+		const parts = [`↑${formatTokens(display.structured.input)}`, `↓${formatTokens(display.structured.output)}`];
+		if (display.structured.cacheRead > 0) parts.push(`R${formatTokens(display.structured.cacheRead)}`);
+		if (display.structured.tps > 0) parts.push(`⚡${Math.round(display.structured.tps)} tok/s`);
+		pmStats = parts.join(" · ");
+	} else {
+		const pmStatsRaw = frame.pm.workingStats;
+		pmStats = scriptHasOutput || rightShowsNumbers ? stripDuplicateStats(pmStatsRaw) : pmStatsRaw;
+	}
+	const now = frame.now;
+	const rv = frame.run;
+	const spinnerPaint = (s: string) => theme.fg("accent", s);
+	const verbText = `${rv.verb}…`;
+	const seg = shimmerSegments(verbText, glimmerIndexAt(now - rv.runStart, visibleWidth(verbText)));
+	const verbPainted =
+		(seg.before ? spinnerPaint(seg.before) : "") +
+		(seg.shimmer ? theme.fg("borderAccent", seg.shimmer) : "") +
+		(seg.after ? spinnerPaint(seg.after) : "");
+	const left = rv.compacting
+		? `${spinnerPaint(SPINNER_FRAMES[rv.spinnerIdx % SPINNER_FRAMES.length]!)} ${spinnerPaint("Compacting context…")} ${theme.fg("dim", "(esc to cancel)")}`
+		: rv.running
+			? `${spinnerPaint(SPINNER_FRAMES[rv.spinnerIdx % SPINNER_FRAMES.length]!)} ${verbPainted} ${theme.fg("dim", `(${formatDuration(now - rv.runStart)} · esc to interrupt)`)}${pmStats ? ` ${theme.fg("dim", pmStats)}` : ""}`
+			: rv.lastWorkedLine
+				? theme.fg("dim", rv.lastWorkedLine)
+				: "";
+	const right = !rightOwnsNumbers
+		? ""
+		: buildStatusRightGroup({
+				model: frame.modelName || "no model",
+				effort: frame.effort,
+				used: display.usedTokens ?? 0,
+				contextWindow: display.contextWindow,
+				cost: display.cost,
+				pct: display.usedPercent,
+				muted,
+				dim: (t) => theme.fg("dim", t),
+				sep,
+			});
+	return statusRowLayout(left, right, width);
+};
+
+export const renderFooterRows = (frame: StatusFrame, theme: StatusTheme, includeHints: boolean): string[] => {
+	const coreFooter = frame.coreFooter.map((line) => theme.fg("dim", line));
+	return composeFooterLines({
+		statuslineOn: frame.statusline.on,
+		badgeOn: frame.statusline.badge,
+		lines: [...frame.statusline.lines],
+		coreFooter,
+		badgeText: (() => {
+			if (!frame.statusline.badge) return "";
+			const effort = frame.effort;
+			return effort && effort !== "off" ? `${effortBadgeSymbol(effort)} ${effort} · /effort` : "";
+		})(),
+		badgePaint: (s) => theme.fg("muted", s),
+		hints: includeHints ? footerLineText(frame, theme) : "",
+		width: frame.width,
+	});
+};

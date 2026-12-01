@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
 export interface StatuslineModelInfo {
@@ -60,41 +60,6 @@ export function appendBadge(line: string, badge: string, width: number): string 
 	if (lineW + 2 + badgeW > width) return null;
 	const pad = " ".repeat(width - lineW - badgeW);
 	return `${line}${pad}${badge}`;
-}
-
-export interface FooterComposeInput {
-
-	statuslineOn: boolean;
-
-	badgeOn: boolean;
-
-	lines: string[];
-
-	badgeText: string;
-
-	badgePaint: (s: string) => string;
-
-	hints: string;
-
-	coreFooter?: readonly string[];
-	width: number;
-}
-
-export function composeFooterLines(input: FooterComposeInput): string[] {
-	const out: string[] = [];
-	if (input.statuslineOn && input.lines.length > 0) {
-		const first = input.lines[0]!;
-		let line0 = first;
-		if (input.badgeOn && input.badgeText) {
-			line0 = appendBadge(first, input.badgePaint(input.badgeText), input.width) ?? first;
-		}
-		out.push(line0, ...input.lines.slice(1));
-	}
-	if (input.coreFooter && input.coreFooter.length > 0) {
-		for (const line of input.coreFooter) out.push(truncateToWidth(line, input.width, "…"));
-	}
-	if (input.hints !== "") out.push(input.hints);
-	return out.length > 0 ? out : [""];
 }
 
 export interface ChildLike {
