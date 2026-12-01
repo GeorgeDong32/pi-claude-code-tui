@@ -28,7 +28,7 @@ import { createSkillOrderPatch } from "./lib/cc-skill-order.ts";
 import { weightedVerbSample } from "./lib/spinner-verbs.ts";
 import { SubagentPresentationBridge } from "./lib/subagent-presentation.ts";
 import { drawCcAsyncFrame, drawCcFleetFrame } from "./lib/cc-subagent-rows.ts";
-import { defaultPrefsPath, loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs } from "./lib/prefs.ts";
+import { defaultPrefsPath, loadPrefs, resolveStatusLinePrefs } from "./lib/prefs.ts";
 import {
 	noticeModeMenuItems,
 	rootMenuItems,
@@ -41,35 +41,26 @@ import {
 	createNoticeExpansionTracker,
 	createNoticeTaps,
 	installFatalExitDump,
-	noticeChip as noticeChipText,
 	noticeEntryRows,
-	sharedNoticeCenter,
 	type NoticeMode,
 } from "./lib/cc-notices.ts";
-import { createNotificationAdapter, readPmStatus } from "./lib/pm-capability.ts";
+import { readPmStatus } from "./lib/pm-capability.ts";
 import { runningBgShells } from "./lib/bg-tasks-capability.ts";
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
-import { createCoreBusClient, createFooterChannel, readCoreUsage } from "./lib/core-bus.ts";
+import { readCoreUsage } from "./lib/core-bus.ts";
 import { PrototypeMethodAdapter } from "./lib/pi-proto-adapter.ts";
 import { ReplicaSession, type UiSlots } from "./lib/replica-session.ts";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 const gray = (s: string) => `\x1b[38;2;153;153;153m${s}\x1b[39m`;
 
 export default function (pi: ExtensionAPI) {
 	const prefsPath = defaultPrefsPath();
-
-	const noticeCenter = sharedNoticeCenter();
-	noticeCenter.setMode(resolveNoticeMode(loadPrefs(prefsPath).notices?.mode));
-	installFatalExitDump(() => noticeCenter);
 	const noticeTaps =
 		typeof InteractiveMode?.prototype?.showError === "function"
 			&& typeof InteractiveMode?.prototype?.showWarning === "function"
 			? createNoticeTaps(InteractiveMode.prototype, {
-				center: () => noticeCenter,
-				repaint: () => repaint(),
+				center: () => session.notices,
+				repaint: () => session.requestRender(),
 			})
 			: null;
 	if (noticeTaps === null) {
@@ -78,23 +69,9 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	const settingsPath = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
-	const thinkingPrefExplicit = (): boolean => {
-		try {
-			if (!existsSync(settingsPath)) return false;
-			const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { hideThinkingBlock?: unknown };
-			return typeof settings.hideThinkingBlock === "boolean";
-		} catch {
-			return true; // unreadable settings: stay quiet rather than nag
-		}
-	};
-
 	const obsAdapter = createObsAdapter((sites: readonly ObsSavingsSite[]) => {
 		pi.appendEntry("cc-tui/observation-packed", { sites });
 	});
-	let notifySink: (msg: string, level: string) => void = () => {};
-	let repaint: () => void = () => {};
-	const coreFooterChannel = createFooterChannel(() => repaint());
 
 	const subagentBridge = new SubagentPresentationBridge({
 		events: pi.events,
@@ -165,18 +142,9 @@ export default function (pi: ExtensionAPI) {
 			sessionId: () => c.sessionManager?.getSessionId?.() ?? null,
 		};
 	};
-	const coreBusClient = createCoreBusClient({
-		adapters: [
-			createNotificationAdapter((m, l) => notifySink(m, l)),
-			obsAdapter.adapter,
-			coreFooterChannel.adapter,
-			{ onAttach: () => session.onBusSnapshot(), onSnapshot: () => session.onBusSnapshot() },
-		],
-	});
 	const session = new ReplicaSession({
 		pi: pi as never,
 		uiOf,
-		coreBus: coreBusClient,
 		obsAdapter,
 		bridge: subagentBridge,
 		patches: {
@@ -198,33 +166,19 @@ export default function (pi: ExtensionAPI) {
 			},
 		},
 		prefsPath,
-		noticeChip: (theme) => noticeChipText(theme as never, noticeCenter.mode() === "quiet" ? noticeCenter.unread() : { errors: 0, warnings: 0 }),
 		readPmStatus,
 		readBgShells: runningBgShells,
 		readCoreUsage,
-		thinkingPrefExplicit,
 		pickRunVerb: weightedVerbSample,
 	});
-	notifySink = session.displayNotification;
-	repaint = () => session.requestRender();
-	session.coreFooterLines = () => coreFooterChannel.lines();
+	installFatalExitDump(() => session.notices);
 
 	// CC tool rows via the official renderer channel (pi >= 1.0.1): pi
 	// consults the resolver per ToolExecutionComponent construction; next()
 	// chains the remaining resolvers, the registered tool, then pi's
 	// builtin renderer table.
-	let toolSchemas = new Map<string, import("./lib/tool-summary.ts").ToolParamSchema>();
-	const refreshToolSchemas = (): void => {
-		try {
-			const next = new Map<string, import("./lib/tool-summary.ts").ToolParamSchema>();
-			for (const tool of pi.getAllTools()) {
-				if (tool?.name && tool.parameters) next.set(tool.name, tool.parameters as import("./lib/tool-summary.ts").ToolParamSchema);
-			}
-			toolSchemas = next;
-		} catch {
-		}
-	};
-	const schemaFor = (name: string): import("./lib/tool-summary.ts").ToolParamSchema | undefined => toolSchemas.get(name);
+	const schemaFor = (name: string): import("./lib/tool-summary.ts").ToolParamSchema | undefined => session.schemaFor(name);
+
 	if (typeof pi.registerToolRenderer !== "function") {
 		// On pi 0.x the extension still loads (git installs don't enforce
 		// peers) — say why the tool rows stay stock.
@@ -357,10 +311,7 @@ export default function (pi: ExtensionAPI) {
 			return { handled: true };
 		});
 	});
-	pi.on("session_start", async (_event, ctx) => {
-		session.onSessionStart(ctx);
-		if (session.isEnabled()) refreshToolSchemas(); // P1-1 R2 — TUI sessions only
-	});
+	pi.on("session_start", async (_event, ctx) => session.onSessionStart(ctx));
 	pi.on("session_before_compact", async (_event, ctx) => session.onCompactionStart(ctx));
 	pi.on("session_compact", async (_event, ctx) => session.onCompactionEnd(ctx));
 	pi.on("session_compact_failed", async () => session.onCompactionFailed());
@@ -370,15 +321,13 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_settled", async (_event, ctx) => session.onRunSettled(ctx));
 	pi.on("session_tree", async (_event, ctx) => session.onUsagePoint("session_tree", ctx));
 	pi.on("session_shutdown", async (_event, ctx) => session.shutdown(ctx));
-	pi.on("mcp_servers_change", async () => {
-		if (session.isEnabled()) refreshToolSchemas();
-	});
+	pi.on("mcp_servers_change", async () => session.onMcpServersChange());
 
 	const toggleReplica = (ctx: { ui: { notify(m: string, t: "info"): void } }) => {
 		const enabled = session.toggle(ctx);
 		let unreadHint = "";
 		if (!enabled) {
-			const un = noticeCenter.unread();
+			const un = session.notices.unread();
 			const n = un.errors + un.warnings;
 			if (n > 0) unreadHint = ` — ${n} unread notices: /notice`;
 		}
@@ -395,7 +344,7 @@ export default function (pi: ExtensionAPI) {
 			statuslineOn: sl.enabled,
 			statuslineBadge: sl.badge,
 			statuslineCommand: sl.command,
-			noticeMode: noticeCenter.mode(),
+			noticeMode: session.notices.mode(),
 		};
 	};
 
@@ -436,8 +385,7 @@ export default function (pi: ExtensionAPI) {
 				const pick = await ctx.ui.select("Notices mode", sub.map((i) => i.label));
 				const mode = sub.find((i) => i.label === pick)?.arg;
 				if (mode === "compact" || mode === "quiet" || mode === "off") {
-					savePrefs({ notices: { mode } }, prefsPath);
-					noticeCenter.setMode(mode);
+					session.setNoticeMode(mode);
 					ctx.ui.notify(`Notices mode: ${mode}`, "info");
 				}
 			} else if (action === "reroll-verb") {
@@ -507,14 +455,13 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const cmd = args.trim();
 			if (cmd === "clear") {
-				noticeCenter.clear();
+				session.notices.clear();
 				ctx.ui.notify("Notices buffer cleared", "info");
 				return;
 			}
 			if (cmd === "mode compact" || cmd === "mode quiet" || cmd === "mode off") {
 				const mode = cmd.slice(5) as NoticeMode;
-				savePrefs({ notices: { mode } }, prefsPath);
-				noticeCenter.setMode(mode);
+				session.setNoticeMode(mode);
 				ctx.ui.notify(`Notices mode: ${mode}`, "info");
 				return;
 			}
@@ -522,13 +469,13 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify("Usage: /notice [clear | mode compact|quiet|off]", "info");
 				return;
 			}
-			if (noticeCenter.snapshot().length === 0) {
+			if (session.notices.snapshot().length === 0) {
 				ctx.ui.notify("No notices captured in this pi process", "info");
 				return;
 			}
-			pi.appendEntry("cc-tui/notices", buildNoticeSnapshot(noticeCenter, Date.now()));
-			noticeCenter.markRead();
-			repaint();
+			pi.appendEntry("cc-tui/notices", buildNoticeSnapshot(session.notices, Date.now()));
+			session.notices.markRead();
+			session.requestRender();
 		},
 	});
 

@@ -14,7 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import factory from "../extensions/claude-code-tui.ts";
 // Marker names live on the real pi component prototypes (spec 8.3 adapters).
-import { UserMessageComponent, CompactionSummaryMessageComponent } from "@earendil-works/pi-coding-agent";
+import { InteractiveMode, UserMessageComponent, CompactionSummaryMessageComponent } from "@earendil-works/pi-coding-agent";
+import { sharedNoticeCenter } from "../extensions/lib/cc-notices.ts";
 import {
 	SUBAGENT_PRESENTATION_PROTOCOL_VERSION,
 	SUBAGENT_PRESENTATION_READY_EVENT,
@@ -212,6 +213,30 @@ const setup = (mode: "tui" | "rpc" = "tui", branch: unknown[] = []): Harness => 
 
 const countCalls = (rec: RecordedUi, method: string, key?: string): number =>
 	rec.calls.filter((c) => c.method === method && (key === undefined || c.key === key)).length;
+
+// ---------------------------------------------------------------------------
+// E-N — notice taps are wired by the session's collaborators, not the entry
+
+test("E-N: after enable, InteractiveMode.showError/showWarning reach the notice center", async () => {
+	const h = setup();
+	const center = sharedNoticeCenter();
+	const prevMode = center.mode();
+	center.clear();
+	center.setMode("quiet"); // quiet path: the original host method never runs
+	try {
+		await h.pi.fire("session_start", h.ctx);
+		const host = { ui: { requestRender: () => {} } };
+		InteractiveMode.prototype.showError.call(host, "boom from E-N");
+		InteractiveMode.prototype.showWarning.call(host, "warn from E-N");
+		assert.equal(center.unread().errors, 1, "showError captured while enabled");
+		assert.equal(center.unread().warnings, 1, "showWarning captured while enabled");
+		assert.ok(center.snapshot().some((r) => r.message.includes("boom from E-N")), "message recorded");
+	} finally {
+		center.clear();
+		center.setMode(prevMode);
+		h.dispose();
+	}
+});
 
 // ---------------------------------------------------------------------------
 // E1 — non-TUI guard (TUI-03)

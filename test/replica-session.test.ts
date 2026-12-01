@@ -15,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { ReplicaSession, type ReplicaSessionDeps, type UiSlots } from "../extensions/lib/replica-session.ts";
 import type { StatuslineRunner } from "../extensions/lib/statusline.ts";
+import { createNoticeCenter } from "../extensions/lib/cc-notices.ts";
 
 interface Recording {
 	events: string[];
@@ -126,7 +127,8 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 			},
 			close: () => depEvents.push("bus:close"),
 		},
-		obsAdapter: { resetSeenFromBranch: () => depEvents.push("obs:scan") },
+		obsAdapter: { adapter: {}, resetSeenFromBranch: () => depEvents.push("obs:scan") },
+		noticeCenter: createNoticeCenter({ now: () => 0, columns: () => 80 }),
 		bridge: {
 			start: (id) => depEvents.push(`bridge:start:${id}`),
 			stop: () => depEvents.push("bridge:stop"),

@@ -1,4 +1,8 @@
 
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import { BUILTIN_SEVEN, type ChannelPhase } from "./takeover-rules.ts";
@@ -26,8 +30,12 @@ import { DEFAULT_STATUSLINE_SCRIPT } from "./statusline-default-script.ts";
 import { buildCompletionLine, effortBadgeSymbol, formatDuration, formatModelLabel, formatTokens } from "./format.ts";
 import { PiStartupHeader, type HeaderDataGetters } from "./pi-startup-header.ts";
 import { UsageTracker, selectDisplayUsage, type DisplayUsage, type UsageObservationPoint } from "./status-snapshot.ts";
-import type { CoreBusClient, CoreUsageLike } from "./core-bus.ts";
-import { loadPrefs, resolveStatusLinePrefs, savePrefs, type StatusLinePrefs } from "./prefs.ts";
+import { createCoreBusClient, createFooterChannel, type CoreBusClient, type CoreFooterChannel, type CoreUsageLike } from "./core-bus.ts";
+import { createNotificationAdapter } from "./pm-capability.ts";
+import { noticeChip as noticeChipText, sharedNoticeCenter, type NoticeCenter, type NoticeMode } from "./cc-notices.ts";
+import type { ObsAdapter } from "./obs-savings.ts";
+import type { ToolParamSchema } from "./tool-summary.ts";
+import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs, type StatusLinePrefs } from "./prefs.ts";
 import { SPINNER_TICK_MS, glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
 
 export interface UiSlots {
@@ -53,7 +61,7 @@ export type UiSlotsOf = (ctx: unknown) => UiSlots;
 
 export interface SessionPiSubset {
 	getCommands(): Array<{ name: string }>;
-	getAllTools(): Array<{ name: string; sourceInfo?: { source?: string } }>;
+	getAllTools(): Array<{ name: string; parameters?: unknown; sourceInfo?: { source?: string } }>;
 	getThinkingLevel?(): string;
 }
 
@@ -70,11 +78,12 @@ export interface SessionPatches {
 export interface ReplicaSessionDeps {
 	pi: SessionPiSubset;
 	uiOf: UiSlotsOf;
-	coreBus: CoreBusClient;
-	obsAdapter: { resetSeenFromBranch(branch: readonly unknown[]): void };
+	coreBus?: CoreBusClient;
+	obsAdapter: ObsAdapter;
 	bridge: SessionBridge;
 	patches: SessionPatches;
 	prefsPath: string;
+	noticeCenter?: NoticeCenter;
 	noticeChip?: (theme: { fg(c: string, s: string): string; bold(s: string): string }) => string;
 	statuslineFactory?: (command: string) => StatuslineRunner;
 	inProcessStatuslineFactory?: () => StatuslineSource;
@@ -118,6 +127,10 @@ const TURN_COMPLETION_VERBS = [
 const randomOf = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
 
 export class ReplicaSession {
+	private readonly coreBus: CoreBusClient;
+	private readonly footerChannel: CoreFooterChannel;
+	private readonly noticeCenter: NoticeCenter;
+	private toolSchemas = new Map<string, ToolParamSchema>();
 	private sessionState: SessionState = "inactive";
 	private enabled = false;
 	private channelPhase: ChannelPhase = readPhaseSnapshot() ?? "never-active";
@@ -162,6 +175,19 @@ export class ReplicaSession {
 			readCoreUsage: () => null,
 			...deps,
 		};
+		this.footerChannel = createFooterChannel(() => this.requestRender());
+		this.noticeCenter = deps.noticeCenter ?? sharedNoticeCenter();
+		if (deps.noticeCenter === undefined) this.noticeCenter.setMode(resolveNoticeMode(loadPrefs(deps.prefsPath).notices?.mode));
+		this.coreBus =
+			deps.coreBus ??
+			createCoreBusClient({
+				adapters: [
+					createNotificationAdapter((msg: string, level: string) => this.displayNotification(msg, level)),
+					this.deps.obsAdapter.adapter,
+					this.footerChannel.adapter,
+					{ onAttach: () => this.onBusSnapshot(), onSnapshot: () => this.onBusSnapshot() },
+				],
+			});
 		const initial = loadPrefs(deps.prefsPath);
 		this.toolRowsPref = initial.toolRows === true || initial.toolRows === false ? initial.toolRows : undefined;
 		this.statusLinePrefs = resolveStatusLinePrefs(initial.statusLine);
@@ -214,6 +240,34 @@ export class ReplicaSession {
 			this.dockTui?.requestRender();
 		} catch {
 		}
+	}
+
+	get notices(): NoticeCenter {
+		return this.noticeCenter;
+	}
+
+	setNoticeMode(mode: NoticeMode): void {
+		savePrefs({ notices: { mode } }, this.deps.prefsPath);
+		this.noticeCenter.setMode(mode);
+	}
+
+	schemaFor(name: string): ToolParamSchema | undefined {
+		return this.toolSchemas.get(name);
+	}
+
+	refreshToolSchemas(): void {
+		try {
+			const next = new Map<string, ToolParamSchema>();
+			for (const tool of this.deps.pi.getAllTools()) {
+				if (tool?.name && tool.parameters) next.set(tool.name, tool.parameters as ToolParamSchema);
+			}
+			this.toolSchemas = next;
+		} catch {
+		}
+	}
+
+	onMcpServersChange(): void {
+		if (this.enabled) this.refreshToolSchemas();
 	}
 
 	enable(ctx: unknown): void {
@@ -269,7 +323,7 @@ export class ReplicaSession {
 	private setup(ui: UiSlots): void {
 		this.enabled = true;
 		this.sessionState = "enabling";
-		this.deps.coreBus.activate();
+		this.coreBus.activate();
 		this.cacheAccentAnsi(ui);
 		const model = ui.model;
 		this.currentModelName = model?.name || model?.id || "";
@@ -310,7 +364,7 @@ export class ReplicaSession {
 			this.footerRequeueTimer = null;
 		}
 		this.slot(ui, "subagent-bridge", () => this.deps.bridge.stop());
-		this.slot(ui, "core-bus-client", () => this.deps.coreBus.close());
+		this.slot(ui, "core-bus-client", () => this.coreBus.close());
 		this.slot(ui, "statusline", () => this.teardownStatusline());
 		this.slot(ui, "run-state", () => this.runState.halt());
 		this.slot(ui, "editor", () => {
@@ -347,8 +401,9 @@ export class ReplicaSession {
 		if (ui.mode !== "tui") return;
 		this.observeUsage(ui);
 		this.enable(ctx);
+		if (this.enabled) this.refreshToolSchemas();
 		this.slot(ui, "obs-branch-scan", () => this.deps.obsAdapter.resetSeenFromBranch(ui.branch?.() ?? []));
-		this.slot(ui, "core-bus-retry", () => void this.deps.coreBus.retry());
+		this.slot(ui, "core-bus-retry", () => void this.coreBus.retry());
 	}
 
 	onUsagePoint(point: UsageObservationPoint, ctx: unknown): void {
@@ -422,8 +477,6 @@ export class ReplicaSession {
 		} catch {
 		}
 	};
-
-	coreFooterLines: () => readonly string[] = () => [];
 
 	toggle(ctx: unknown): boolean {
 		if (this.enabled) {
@@ -558,7 +611,7 @@ export class ReplicaSession {
 			ui.setHiddenThinkingLabel?.(`✻ Thinking… (${thinkingToggleHint()} to expand)`);
 		} catch {
 		}
-		if (!this.thinkingTipShown && !(this.deps.thinkingPrefExplicit?.() ?? true)) {
+		if (!this.thinkingTipShown && !(this.deps.thinkingPrefExplicit ? this.deps.thinkingPrefExplicit() : this.readThinkingPrefExplicit())) {
 			this.thinkingTipShown = true;
 			ui.notify(`Tip: ${thinkingToggleHint()} toggles collapsed thinking blocks (saved to settings.json)`, "info");
 		}
@@ -590,7 +643,7 @@ export class ReplicaSession {
 
 	private statusRows(width: number, theme: { fg(c: string, s: string): string; bold(s: string): string }, tui: unknown): string[] {
 		this.dockTui = tui as { requestRender: (force?: boolean) => void } | null;
-		this.deps.coreBus.retry();
+		this.coreBus.retry();
 		const modelName = this.currentModelName || "no model";
 		const sep = theme.fg("dim", "│");
 
@@ -672,12 +725,12 @@ export class ReplicaSession {
 	}
 
 	private footerRows(width: number, theme: { fg(c: string, s: string): string; bold(s: string): string }, includeHints: boolean): string[] {
-		this.deps.coreBus.retry();
+		this.coreBus.retry();
 		if (width !== this.statuslineWidth) {
 			this.statuslineWidth = width;
 			this.refreshStatusline();
 		}
-		const coreFooter = this.coreFooterLines().map((line) => theme.fg("dim", line));
+		const coreFooter = this.footerChannel.lines().map((line) => theme.fg("dim", line));
 		return composeFooterLines({
 			statuslineOn: this.statusLinePrefs.enabled,
 			badgeOn: this.statusLinePrefs.badge,
@@ -704,7 +757,13 @@ export class ReplicaSession {
 	}
 
 	private footerLineText(theme: { fg(c: string, s: string): string }, width: number): string {
-		const chip = this.deps.noticeChip?.(theme as never) ?? "";
+		const chip =
+			this.deps.noticeChip
+				? this.deps.noticeChip(theme as never)
+				: noticeChipText(
+						theme as never,
+						this.noticeCenter.mode() === "quiet" ? this.noticeCenter.unread() : { errors: 0, warnings: 0 },
+					);
 		// pi-permission-modes publishes its live mode into this env var on
 		// every setMode, so reading it at render time always reflects the
 		// current mode.
@@ -869,6 +928,17 @@ export class ReplicaSession {
 				setEditorAccentOpen(this.accentOpenAnsi);
 			}
 		} catch {
+		}
+	}
+
+	private readThinkingPrefExplicit(): boolean {
+		const settingsPath = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
+		try {
+			if (!existsSync(settingsPath)) return false;
+			const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { hideThinkingBlock?: unknown };
+			return typeof settings.hideThinkingBlock === "boolean";
+		} catch {
+			return true; // unreadable settings: stay quiet rather than nag
 		}
 	}
 }
