@@ -152,6 +152,8 @@ Writes go through `savePrefs`: read disk → spread → merge → write tmp → 
 - **Per-frame cost**: render only reads caches (UsageTracker snapshot, runner's completed rows); width change is the only per-frame check. The blink timer toggles only while focused; all timers are `unref()`ed; `requestRender` calls are non-forced to preserve pi's line-diff cache.
 - **Context staleness**: a `session_start` ctx goes stale after session replacement → the theme is read lazily/per frame; the accent ANSI sequence is cached once as a string at enable time (`setEditorAccentOpen`).
 
+- **Degrade replay in the prototype adapter**: when a wrapper body throws, `PrototypeMethodAdapter` replays the saved original with the live arguments (render paths must not throw, only fall back) → any original call with side effects must be the LAST step of a body, or the failure path runs it twice (a double chat append). The one exemption is `cc-skill-order.ts`, which must reorder what the original appended; it keeps the same invariant by swallowing the original's own failure and making every post-original step total.
+
 ## 9. Theme
 
 `themes/claude-code.json` follows the pi theme schema: `vars` defines the Claude dark palette (accent = sage `#8ABEB7`, userMsgBg, diff color pairs, …), and `colors` maps pi's semantic colors (accent/border/toolOutput/mdHeading/…) onto the vars. The editor cursor and autocomplete derive their ANSI sequences from the theme accent (fg→bg conversion), so the cursor follows the accent if the theme changes.

@@ -1,6 +1,3 @@
-// CC SkillTool UI renders a skill use as the plain tool row "⏺ Skill(name)";
-// this patch reshapes pi's [skill] box into that family. Expansion stays
-// native — the global ctrl+o walk calls setExpanded(bool) untouched.
 import { keyText, SkillInvocationMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { createWidthCache, gutterWrapRows } from "./cc-rows.ts";
@@ -27,7 +24,6 @@ interface SkillInvocationProto {
 	__ccSkillRowPatched?: boolean;
 }
 
-/** Centralized lifecycle (spec 8.3): same rules as the compaction row. */
 const skillRowAdapter = new PrototypeMethodAdapter({
 	proto: SkillInvocationMessageComponent.prototype,
 	method: "updateDisplay",
@@ -73,7 +69,6 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 				},
 			});
 		}
-		// Native structure: the content is added ONCE, wrapped in the region.
 		self.addChild(new MouseRegion(content, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
 			self.setExpanded(!self.expanded);
@@ -82,12 +77,11 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 	},
 });
 
-/** Apply (first call) or refresh the getter (re-enable / reload). */
+// CC renders a skill use as the plain ⏺ Skill(name) row; expansion stays native (the ctrl+o walk calls setExpanded).
 export function patchSkillRow(getFg: () => ThemeFg | null): void {
 	skillRowAdapter.apply(getFg);
 }
 
-/** Withdraw — only while our wrapper is still the installed method. */
 export function restoreSkillRow(): void {
 	skillRowAdapter.restore();
 }

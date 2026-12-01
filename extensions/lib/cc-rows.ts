@@ -1,6 +1,3 @@
-// Render output must stay byte-identical — test/cc-rows.golden.test.ts is
-// the equivalence net for render changes.
-
 import { keyText, renderDiff } from "@earendil-works/pi-coding-agent";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,9 +5,7 @@ import { resolve } from "node:path";
 import { formatCcFileSize } from "./format.ts";
 import { summarizeArgs } from "./tool-summary.ts";
 
-/** Expand keybinding with a hard fallback (plan B4): keyText yields "" for
- *  unregistered bindings (e.g. outside a host session), which rendered a
- *  bare "( to expand)" — "ctrl+o" is pi's default tools-expand binding. */
+// keyText yields "" outside a host session; "ctrl+o" is pi's default tools-expand binding.
 const expandKeyHint = (): string => keyText("app.tools.expand") || "ctrl+o";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
@@ -31,12 +26,7 @@ export const textOfResult = (result: unknown): string => {
 		.join("\n");
 };
 
-/**
- * The image block of a pi `read` result, when the file was an image. pi
- * sniffs magic bytes (not the extension) and attaches the block beside a
- * one-line text note (`Read image file [image/png]`), so the text alone says
- * nothing — the block is the structural signal the read row keys on.
- */
+// pi sniffs magic bytes (not the extension) and attaches the image block beside a one-line note.
 export const imageBlockOf = (result: unknown): { type: "image" } | undefined => {
 	const content = (result as { content?: unknown } | null | undefined)?.content;
 	if (!Array.isArray(content)) return undefined;
@@ -45,13 +35,7 @@ export const imageBlockOf = (result: unknown): { type: "image" } | undefined => 
 		| undefined;
 };
 
-/**
- * The slice of pi's ToolRenderContext (not exported from the package root)
- * that the read-image size needs. `state` is the tool row's shared renderer
- * state: the one-stat memo lives there, so the repeated updateDisplay calls
- * of a row (args deltas, result arrival, expand toggle) never hit the disk
- * again. Missing `state` (older pi) → no size, no stat.
- */
+// Slice of pi's ToolRenderContext (not exported from the package root); older pi has no `state`.
 export interface ToolRenderContextLike {
 	readonly args?: unknown;
 	readonly cwd?: string;
@@ -60,13 +44,7 @@ export interface ToolRenderContextLike {
 
 const IMAGE_BYTES_KEY = "ccReadImageBytes";
 
-/**
- * On-disk size of the image `read` just loaded — CC's `output.file.originalSize`
- * has no pi counterpart in `details` (the image block carries the resized
- * base64). One statSync per tool row, memoized in the row's renderer state.
- * A failed stat (file gone, or a unicode-variant path pi resolved but this
- * plain resolve cannot) memoizes as null and renders without a size.
- */
+// pi's details carry no original size (CC has output.file.originalSize) and the image block is resized base64, hence the stat; a failed stat memoizes as null.
 export const readImageBytes = (ctx: ToolRenderContextLike | undefined): number | undefined => {
 	const state = ctx?.state;
 	if (!state) return undefined;
@@ -77,7 +55,6 @@ export const readImageBytes = (ctx: ToolRenderContextLike | undefined): number |
 	const raw = (ctx.args as { path?: unknown } | null | undefined)?.path;
 	let bytes: number | null = null;
 	if (typeof raw === "string" && raw !== "") {
-		// Same resolution as the read call: ~ against home, else relative to cwd.
 		const expanded = raw === "~" || raw.startsWith("~/") ? `${homedir()}${raw.slice(1)}` : raw;
 		try {
 			bytes = statSync(resolve(ctx.cwd ?? process.cwd(), expanded)).size;
@@ -94,8 +71,7 @@ export interface CCTheme {
 	bold(s: string): string;
 }
 
-/** CC call-row clamp (BashTool/UI.tsx:26-27 semantics): never let a call
- * argument line exceed one visual line — 160 chars, ellipsis, whole tail cut. */
+// CC call-row clamp (BashTool/UI.tsx): one visual line — 160 chars, ellipsis, whole tail cut.
 export const CLAMP_CALL_ARGS_CHARS = 160;
 export const clampCallSummary = (text: string): string =>
 	text.length > CLAMP_CALL_ARGS_CHARS ? `${text.slice(0, CLAMP_CALL_ARGS_CHARS - 1)}…` : text;
@@ -121,17 +97,11 @@ export const builtinCallArgs: Record<string, (a: Record<string, unknown>) => str
 	ls: (a) => strArg(a.path) || ".",
 	write: (a) => strArg(a.path),
 	edit: (a) => strArg(a.path),
-	// ── core: memory / recall — composed shapes the generic cannot build.
 	session_recall: (a) => [shortText(a.query, 40), a.since ? `since ${strArg(a.since)}` : ""].filter(Boolean).join(" · "),
 	memory_consolidate: (a) => {
 		const ops = a.operations as unknown[] | undefined;
 		return ops?.length ? `${ops.length} ops` : shortText(a.reason, 40);
 	},
-	// TR D2 (spec 2026-10-02-core-tool-renderers): the raw JSON id/offset pair
-	// is unreadable in the CC row — collapse to `obs_4b1d7b39 · +15.5KB`
-	// (id truncated to 16 chars; byte offset humanized to KB, "start" at 0).
-	// Single home for this rule: both wiring paths (registered overrides and
-	// the force-mode prototype patch) route through callArgsFor.
 	obs_recall: (a) => {
 		const id = typeof a.id === "string" && a.id ? (a.id.length <= 16 ? a.id : a.id.slice(0, 16)) : "obs_?";
 		const off = typeof a.offset === "number" && a.offset > 0 ? `+${(a.offset / 1024).toFixed(1)}KB` : "start";
@@ -141,30 +111,11 @@ export const builtinCallArgs: Record<string, (a: Record<string, unknown>) => str
 	return builtins;
 })();
 
-/**
- * Display-only tool names (model side never changes). obs_recall is the
- * observation pack's recall tool — the pack's own renderer calls it
- * "Recall Observation", so CC rows keep that name when they take over
- * (force mode); a bare `obs_recall` says nothing to a human.
- */
 const DISPLAY_TOOL_NAMES: Record<string, string> = {
 	obs_recall: "Recall Observation",
 };
 
 export const displayToolName = (name: string): string => DISPLAY_TOOL_NAMES[name] ?? name;
-
-// obs_recall display shaping (spec: display layer only)
-//
-// The pack's result text is a model protocol: a paging header the provider
-// needs and a human doesn't. The original pack renderer rebuilt the visible
-// rows from `details`; the CC row renders one human header in the original
-// format. Source priority (spec P1-1 R3): the STRUCTURED `details` fields
-// when they are complete (id non-empty string; offset/bytes/lines/
-// nextOffset finite non-negative; eof boolean), else the two protocol lines
-// parsed from the TEXT. Protocol lines are removed only when they actually
-// match the known patterns — a details-bearing result whose text lacks them
-// keeps its body verbatim; a partial-details/error result never gets a
-// fabricated paging header.
 
 const OBS_HEADER_LINE = /^\[obs_recall id=(obs_[0-9a-f]+) offset=(-?\d+) next_offset=(-?\d+) eof=(true|false)\]$/;
 const OBS_CHUNK_LINE = /^\[chunk_bytes=(\d+) chunk_lines=(\d+); use next_offset to continue\]$/;
@@ -185,14 +136,12 @@ function recallOffsetLabel(offset: number): string {
 	return offset > 0 ? `+${humanBytesDisplay(offset)}` : "start";
 }
 
-/** One human header line in the original pack format (single home). */
 function humanRecallHeader(v: { bytes: number; lines: number; offset: number; nextOffset: number; eof: boolean }): string {
 	return v.eof
 		? `${humanBytesDisplay(v.bytes)} · ${v.lines} lines · ${recallOffsetLabel(v.offset)}→${recallOffsetLabel(v.nextOffset)} · end ✓`
 		: `${humanBytesDisplay(v.bytes)} · ${v.lines} lines · ${recallOffsetLabel(v.offset)}→+${humanBytesDisplay(v.nextOffset)} · more ▸`;
 }
 
-/** Validated structural view of core's obs_recall `details` (or null). */
 function parseObsDetails(details: unknown): { bytes: number; lines: number; offset: number; nextOffset: number; eof: boolean } | null {
 	if (details == null || typeof details !== "object") return null;
 	const d = details as Record<string, unknown>;
@@ -209,18 +158,12 @@ function parseObsDetails(details: unknown): { bytes: number; lines: number; offs
 }
 
 export interface ObsRecallDisplayView {
-	/** Human header line (original pack format), or null when the text is not a shaped recall page. */
 	header: string | null;
-	/** Display text: header + body when shaped, the original text otherwise. */
 	text: string;
 }
 
-/** Shape an obs_recall result for display: protocol header → one human line. */
 export const obsRecallDisplayView = (result: unknown): ObsRecallDisplayView => {
 	const raw = textOfResult(result);
-	// R3: details first — structured fields win when complete. The text body
-	// keeps everything except lines that verifiably match the protocol
-	// patterns (never a blind "drop the first two lines").
 	const structured = parseObsDetails((result as { details?: unknown } | null | undefined)?.details);
 	if (structured !== null) {
 		const header = humanRecallHeader(structured);
@@ -248,15 +191,6 @@ export const obsRecallDisplayView = (result: unknown): ObsRecallDisplayView => {
 	return { header, text: `${header}\n${body}` };
 };
 
-/**
- * Pseudo tool row for a packing event (user-directed design 2026-10-06):
- * when the OBS-09-SITES bus reports first-replacements, render the event
- * as ONE CC-style tool call row in the conversation tail (an aboveEditor
- * widget) — "⏺ Observation Packed(...)" + one detail line. Old tool rows
- * stay untouched (their components predate the publish anyway), nothing is
- * injected into the session transcript, and the row clears when the user
- * sends their next message.
- */
 export interface PackedEventSite {
 	readonly tool: string;
 	readonly id: string;
@@ -286,37 +220,23 @@ export const callArgsFor = (
 	if (name === "subagent") return subagentCallSummary((args ?? {}) as Record<string, unknown>);
 	const summarize = builtinCallArgs[name];
 	if (summarize) return summarize((args ?? {}) as Record<string, unknown>);
-	// Generic schema-driven summary (spec P1-1 R2): a recognizable top-level
-	// string param summarizes the row without a per-name branch. Empty args
-	// and nothing-usable fall through to the bounded JSON dump.
 	const generic = summarizeArgs(args, schemaFor?.(name));
 	if (generic !== "") return clampCallSummary(generic);
 	return clampCallSummary(JSON.stringify(args ?? {}));
 };
 
-// CC AgentTool/UI.tsx:411 — headline = agent type + human description:
-// `delegate · <task>` / `2×scout · <t1> · <t2> · +1` / `workflow <file>` /
-// `<action> <target>`. Mode words ("call", raw lane keys) stay out.
+// CC AgentTool/UI.tsx:411 — headline = agent type + human description; mode words stay out.
 const shortLane = (key: string): string => key.split(".").pop() || key;
 
 const excerptLine = (text: string, max: number): string => {
 	let clean = text.replace(/\s+/g, " ").trim();
-	// Long absolute paths eat the headline budget with machine-specific
-	// noise (/Users/x/y/proj → …/proj). Three+ segments only, so dates
-	// like 2026/09/27 survive.
 	clean = clean.replace(/(?:\/[\w@.-]+){3,}/g, (m) => `…/${m.split("/").filter(Boolean).pop()}`);
 	clean = clean.replace(/~\/[\w@.-]+/g, (m) => `…/${m.slice(2)}`);
-	// Leading directive labels ("READ-ONLY:", "只读：") carry no identifying info.
 	clean = clean.replace(/^(READ[- ]?ONLY|只读)\s*[:：]?\s*/i, "");
 	if (!clean) return "";
 	return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
-// Display-only lane extraction (key/agent/task string fields) from
-// runs.all([...]) / runs.run("k", {...}) object literals. Dynamic ${...}
-// templates are stripped first; backtick tasks match nothing and fall back
-// to the lane key. Exact parity with pi-subagents' parser is not required —
-// this is a headline summary, not execution metadata.
 const lanesOfWorkflow = (script: string): Array<{ key: string; agent: string; task: string }> => {
 	const lanes: Array<{ key: string; agent: string; task: string }> = [];
 	const flat = script.replace(/\$\{[^{}]*\}/g, " ");
@@ -332,15 +252,7 @@ const lanesOfWorkflow = (script: string): Array<{ key: string; agent: string; ta
 	return lanes;
 };
 
-/**
- * pi-subagents ≥ 0.90 lets the model nest the subagent fields inside one `args`
- * container; the extension lifts them before executing (subagent-options.ts
- * liftArgsFields), so the call row summarizes the lifted shape: `args.*` first,
- * then the remaining top-level fields, which win. Top-level duplicates the
- * model left blank (`true` / `"true"` / null / `"null"` / `{}`) are dropped
- * first. A workflow call keeps `args` as script data — never lifted — and
- * neither does a call carrying `options.script`.
- */
+// pi-subagents >= 0.90 lets the model nest the fields in one `args` container and lifts them before executing; the row summarizes the lifted shape.
 export const liftSubagentArgs = (args: Record<string, unknown>): Record<string, unknown> => {
 	const inner = args.args;
 	const plain = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -391,12 +303,9 @@ export const subagentCallSummary = (rawArgs: Record<string, unknown>): string =>
 	return JSON.stringify(args);
 };
 
-// CC-style hint for pi's thinking-collapse binding (app.thinking.toggle):
-// keyText yields "" outside a host session, hence the fallback.
 export const thinkingToggleHint = (): string => keyText("app.thinking.toggle") || "ctrl+t";
 
-// CC ToolUseLoader.tsx: the running dot is dim and blinks; resolved dots
-// take the success/error theme tokens.
+// CC ToolUseLoader.tsx: the running dot is dim and blinks; resolved dots take the success/error tokens.
 export type CCDotStatus = "running" | "success" | "error";
 const DOT_COLOR: Record<CCDotStatus, string> = {
 	running: "dim",
@@ -409,13 +318,10 @@ export const dotStatus = (rctx?: { isError?: boolean; isPartial?: boolean }): CC
 	return "running";
 };
 
-// Blink clock: read inside render() so the blink rides the existing
-// per-frame re-render ticks (no timer).
 export const blinkGlyph = (status: CCDotStatus, now: number): string =>
 	status === "running" && Math.floor(now / 600) % 2 === 1 ? " " : "⏺";
 
-// `badge` (e.g. "(MCP)") renders dim between the name and the args paren,
-// reproducing CC's MCP userFacingName suffix (`server - tool (MCP)`).
+// The badge renders dim between name and args, as CC's MCP userFacingName suffix (`server - tool (MCP)`).
 export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDotStatus, now?: number, badge?: string) => ({
 	invalidate() {},
 	render(width: number): string[] {
@@ -428,7 +334,6 @@ export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDot
 	},
 });
 
-/** Preserve the fused tool's then_run badge when its call renderer is replaced. */
 export const ccThenRunCall = (theme: CCTheme, call: ReturnType<typeof ccCall>, command: unknown): ReturnType<typeof ccCall> => {
 	if (typeof command !== "string" || command.trim() === "") return call;
 	return {
@@ -437,46 +342,21 @@ export const ccThenRunCall = (theme: CCTheme, call: ReturnType<typeof ccCall>, c
 		},
 		render(width: number): string[] {
 			const badge = truncateToWidth(command, Math.max(1, width - 4), "…");
+
 			// Theme.fg reads instance state; keep its receiver attached.
 			return [...call.render(width), `  ${theme.fg("dim", `↳ then_run: ${badge}`)}`];
 		},
 	};
 };
 
-// `⎿  output` result rows: dim gutter, output wrapped and aligned under the
-// gutter, collapsed preview with expand hint, red on error. Collapse is
-// capped at MAX_RESULT_ROWS PHYSICAL rows: a single minified JSON line can
-// wrap into dozens of terminal rows, so counting logical lines is not enough.
 export const MAX_RESULT_ROWS = 3;
 
-/**
- * MCP tool display name (SPEC 0.99-adapt MCP-01 → 2026-10-07 P1-1 R4):
- * the FIVE-shape display mirror of core's `lib/mcp-shape.ts`
- * `canonicalizeMcpShape` (replicated, not imported — the authority stays in
- * core; keep the two in sync via the shared-sample test against the real
- * core module):
- *   native1  `mcp__server__tool` / `mcp_server__tool`
- *   native2  `mcp__server_tool`  / `mcp_server_tool`
- *   proxy    tool name "mcp" with the real tool in `args.tool`
- *   direct   bare `server_tool` when the server id is on core's
- *            PI_CORE_MCP_DIRECT_SERVERS allowlist (same env var, same
- *            comma-split + trim + lowercase rules)
- *   bare     `mcp_*` with no separator left to split has no server/tool
- *            pair to display → null (core canonicalizes it; display does
- *            not claim it)
- * Renders as `server - tool` — the core of CC's MCP userFacingName; the
- * dim `(MCP)` badge is added by the call row (ccCall badge). Non-MCP →
- * null. R5: without `args` a bare proxy name "mcp" is NOT claimed — the
- * takeover matrix treats it as a normal third-party tool (auto-yield keeps
- * its own renderer); renderCall formats the badge only once the real
- * target is visible in args.
- */
+// Display mirror of core's `canonicalizeMcpShape` (lib/mcp-shape.ts), kept in sync by the shared-sample test:
+// native1/native2/proxy/direct/bare shapes → `server - tool`, non-MCP → null; the dim `(MCP)` badge is added by the call row.
 const MCP_NAME = /^(?:mcp__|mcp_)([A-Za-z0-9_-]+)__(.+)$/;
 const MCP_NAME_FALLBACK = /^(?:mcp__|mcp_)([A-Za-z0-9_-]+)_(.+)$/;
 const DIRECT_NAME = /^([a-z][a-z0-9]*)_[a-z][a-z0-9_]*$/i;
 
-/** Core's PI_CORE_MCP_DIRECT_SERVERS allowlist as a lowercase set.
- * Cached by the raw env string — this read sits on the render hot path. */
 const EMPTY_SERVERS: ReadonlySet<string> = new Set();
 let directServersCache: { raw: string; set: ReadonlySet<string> } | null = null;
 const directKnownServers = (): ReadonlySet<string> => {
@@ -494,7 +374,6 @@ const directKnownServers = (): ReadonlySet<string> => {
 };
 
 export const mcpDisplayName = (name: string, args?: unknown): string | null => {
-	// proxy: the tool name IS "mcp" and the real tool sits in args.tool.
 	const proxyTarget =
 		name === "mcp" && args != null && typeof args === "object" && !Array.isArray(args)
 			? (args as Record<string, unknown>).tool
@@ -502,9 +381,6 @@ export const mcpDisplayName = (name: string, args?: unknown): string | null => {
 	const raw = name === "mcp" && typeof proxyTarget === "string" && proxyTarget !== "" ? proxyTarget : name;
 	const m = MCP_NAME.exec(raw) ?? MCP_NAME_FALLBACK.exec(raw);
 	if (m) return `${m[1]} - ${m[2]}`;
-	// direct naming (exa_search): only when the leading server id is on the
-	// configured known-servers list — otherwise any foo_bar extension tool
-	// would be misclaimed.
 	const direct = DIRECT_NAME.exec(raw);
 	if (direct && directKnownServers().has(direct[1]!.toLowerCase())) {
 		return `${direct[1]} - ${raw.slice(direct[1]!.length + 1)}`;
@@ -512,7 +388,6 @@ export const mcpDisplayName = (name: string, args?: unknown): string | null => {
 	return null;
 };
 
-/** Generic `key=value` argument summary for MCP tools (values JSON-shortened). */
 export const mcpArgsSummary = (args: unknown): string => {
 	if (args == null || typeof args !== "object" || Array.isArray(args)) return "";
 	const pairs = Object.entries(args as Record<string, unknown>)
@@ -521,17 +396,7 @@ export const mcpArgsSummary = (args: unknown): string => {
 	return pairs.length > 80 ? `${pairs.slice(0, 77)}…` : pairs;
 };
 
-// pi's render() reuses the component tree updateDisplay built, and every
-// updateDisplay constructs a fresh result envelope — a reference-keyed memo
-// never hits (spec/notes/8.4-result-memo-evaluation.md). Rebuilding here
-// matches the host's own wholesale rebuild; ccResult's width cache below
-// absorbs resize rewraps.
-
-// Gutter-wrap layout (shared by the ccResult family and the skill row)
-// One implementation of the CC expansion shape: wrap pre-painted logical
-// lines at (width - 5), lay them out with a single pre-painted ⎿ gutter on
-// the first physical row and a 5-space continuation indent on the rest.
-
+// pi's render() reuses the tree updateDisplay built, and every updateDisplay constructs a fresh result envelope, so a reference-keyed memo never hits; the width cache absorbs resize rewraps.
 export const GUTTER_CONT = "     ";
 
 export const gutterWrapRows = (logicalLines: readonly string[], width: number, gutter: string): string[] => {
@@ -541,9 +406,6 @@ export const gutterWrapRows = (logicalLines: readonly string[], width: number, g
 	return physical.map((l, i) => `${i === 0 ? gutter : GUTTER_CONT}${l}`);
 };
 
-/** Wrap-once cache keyed by width (plan A6): render() runs every frame and
- * wrapping a large output costs one ANSI-aware wrap per logical line; a
- * width change (terminal resize) recomputes. */
 export const createWidthCache = (): {
 	clear(): void;
 	serve(width: number, compute: (width: number) => string[]): string[];
@@ -586,8 +448,6 @@ export const ccResult = (
 		const paint = (s: string) => (isError ? theme.fg("error", s) : theme.fg("toolOutput", s));
 		const expandHint = theme.fg("dim", `(${expandKeyHint()} to expand)`);
 
-		// Wraps pre-colored logical lines into physical rows and, unless expanded,
-		// caps the block at MAX_RESULT_ROWS rows total (expand hint included).
 		const emit = (logicalLines: string[]): string[] => {
 			const physical = gutterWrapRows(logicalLines, width, gutter);
 			if (options.expanded || physical.length <= MAX_RESULT_ROWS) {
@@ -614,8 +474,8 @@ export const ccResult = (
 		}
 
 		if (name === "read" && !options.expanded) {
-			// CC FileReadTool/UI.tsx:80-88 — an image read is one `Read image (2.3MB)`
-			// row with no expand hint; the size is the on-disk file (readImageBytes).
+
+			// CC FileReadTool/UI.tsx:80-88 — an image read is one `Read image (2.3MB)` row with no expand hint.
 			if (imageBlockOf(result)) {
 				const bytes = imageBytes?.();
 				const label = bytes === undefined ? "Read image" : `Read image (${formatCcFileSize(bytes)})`;

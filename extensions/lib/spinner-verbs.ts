@@ -1,6 +1,4 @@
-// The 187-verb list is byte-aligned with CC src/constants/spinnerVerbs.ts
-// (verified by diff; "Clauding" → "Piing"). CC picks once per run via
-// lodash sample() and never rotates mid-run.
+// Byte-aligned with CC's spinnerVerbs.ts ("Clauding" → "Piing").
 export const SPINNER_VERBS = [
 	"Accomplishing", "Actioning", "Actualizing", "Architecting", "Baking", "Beaming",
 	"Beboppin'", "Befuddling", "Billowing", "Blanching", "Bloviating", "Boogieing",
@@ -39,13 +37,11 @@ export const SPINNER_VERBS = [
 	"Whisking", "Wibbling", "Working", "Wrangling", "Zesting", "Zigzagging",
 ];
 
-/** High-frequency classics (w=3). */
 export const SPINNER_STAPLES: ReadonlySet<string> = new Set([
 	"Baking", "Brewing", "Cooking", "Crafting",
 	"Pondering", "Percolating", "Marinating", "Vibing",
 ]);
 
-/** Rare brand easter eggs (w=0.25) — the pi counterpart of CC's Clauding. */
 export const SPINNER_EGGS: readonly string[] = ["Piing"];
 
 const STAPLE_WEIGHT = 3;
@@ -58,8 +54,6 @@ const verbWeight = (v: string): number => {
 	return REGULAR_WEIGHT;
 };
 
-/** Weighted verb pick: staples ~3x, eggs ~1/4x, everything else uniform.
- * `rng` is injectable so tests can pin the draw deterministically. */
 export function weightedVerbSample(rng: () => number = Math.random): string {
 	const total = SPINNER_VERBS.reduce((sum, v) => sum + verbWeight(v), 0);
 	let roll = rng() * total;

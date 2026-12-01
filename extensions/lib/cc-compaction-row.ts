@@ -17,9 +17,6 @@ interface CompactionProto {
 	__ccRowsPatched?: boolean;
 }
 
-/** Centralized lifecycle (spec 8.3): original saved, getter refreshed per
- * apply, shape-checked per call, degraded to the original on any failure,
- * restored only while we still own the method. */
 const compactionRowAdapter = new PrototypeMethodAdapter({
 	proto: CompactionSummaryMessageComponent.prototype,
 	method: "updateDisplay",
@@ -56,24 +53,15 @@ const compactionRowAdapter = new PrototypeMethodAdapter({
 	},
 });
 
-/** Apply (first call) or refresh the getter (re-enable / reload). */
 export function patchCompactionRow(getFg: () => ThemeFg | null): void {
 	compactionRowAdapter.apply(getFg);
 }
 
-/** Withdraw — only while our wrapper is still the installed method. */
 export function restoreCompactionRow(): void {
 	compactionRowAdapter.restore();
 }
 
-/**
- * Silence pi's native "Compacting context..." indicator row by locating the
- * live CompactionStatusIndicator instance in the TUI component tree and
- * overriding its instance render to zero height. The class itself is not
- * exported (deep-path imports would patch a second, unused module
- * instance), but TUI/Container children are public, and pi clears the
- * indicator itself when compaction ends — the override dies with it.
- */
+// The indicator class is not exported and a deep-path import would patch a second, unused jiti instance, so the live instance is located in the TUI tree; pi clears it itself when compaction ends.
 export function silenceNativeCompactionIndicator(root: unknown): boolean {
 	const stack: unknown[] = [root];
 	while (stack.length > 0) {

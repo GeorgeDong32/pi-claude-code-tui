@@ -155,6 +155,8 @@ memo（plan A6）：resolver 每次调用恰好对应一个组件构造（pi 不
 - **每帧成本**：render 只读缓存（UsageTracker 快照、runner 已完成行）；宽度变化是每帧唯一的检测点。blink 定时器仅 focused 翻转，全部 `unref()`，`requestRender` 非强制以保住 pi 的行 diff 缓存。
 - **ctx 时效性**：`session_start` 的 ctx 在 session 替换后失效 → theme 一律惰性/每帧读取，accent ANSI 序列在 enable 时缓存一份字符串（`setEditorAccentOpen`）。
 
+- **prototype adapter 的 degrade 重放**：`PrototypeMethodAdapter` 的包装在 body 抛错时会用实参重放原方法（render 路径不可抛，只能回退）→ 任何带副作用的 original 调用必须是 body 的最后一步，否则失败路径会双份执行（如聊天重复 append）。唯一例外 `cc-skill-order.ts`：它必须在 original 之后重排产物，靠「original 自身失败也吞掉 + original 之后所有步骤整体不抛」维持同一不变量。
+
 ## 9. 主题
 
 `themes/claude-code.json` 遵循 pi theme schema：`vars` 定义 Claude 暗色板（accent = `#8ABEB7` sage、userMsgBg、diff 色对等），`colors` 把 pi 语义色（accent/border/toolOutput/mdHeading/…）映射到 vars。编辑器光标与补全面板从 theme accent 派生 ANSI 序列（fg→bg 换算），保证换主题时光标跟随 accent。

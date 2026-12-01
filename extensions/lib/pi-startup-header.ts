@@ -4,20 +4,12 @@ import { readEffortLevel } from "./host-status.ts";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { formatCwd } from "./format.ts";
 
-/**
- * Live data getters for the startup header (spec P0-1 TUI-05, decision N4):
- * the header must never read a captured ctx inside render — ctx goes stale
- * after session replace/reload and any access throws uncaught (AGENTS trap
- * 3). The entry supplies modelLabel (maintained by enable/model_select) and
- * a cwd snapshot; render falls back to the last-good frame when any getter
- * or the theme fails.
- */
+// Never read a captured ctx inside render: pi's ctx goes stale after session replace/reload and any access throws uncaught.
 export interface HeaderDataGetters {
 	modelLabel(): string;
 	cwd(): string;
 }
 
-/** Minimal theme surface the header paints with (duck-typed host Theme). */
 export interface HeaderTheme {
 	fg(color: string, s: string): string;
 	bold(s: string): string;
@@ -188,26 +180,19 @@ function twoColumn(
 	rightWidth: number,
 	paint: (text: string) => string,
 ): string {
-	// Tips sidebar truncates with an ellipsis; logo half does not.
 	return `${padRight(left, leftWidth)} ${paint("│")} ${padRight(right, rightWidth, "…")}`;
 }
 
 export class PiStartupHeader implements Component {
 	private frame = 0;
 	private readonly timer: NodeJS.Timeout;
-	/** Cached once so logo animation frames don't reshuffle tip commands. */
 	private readonly tipCommands: string[];
 
-	// Explicit fields (no TS parameter properties): node's type-stripping
-	// runner cannot parse `private readonly x` constructor params, and the
-	// pure half of this module is unit-tested via node --test.
+	// Explicit fields, not constructor parameter properties: node's type-stripping runner cannot parse them.
 	private readonly pi: ExtensionAPI;
 	private readonly tui: TUI;
-	/** Theme handed to the setHeader factory by the host (fresh per factory call). */
 	private readonly theme: HeaderTheme;
-	/** Live model/cwd getters — never a captured ctx (P0-1 TUI-05). */
 	private readonly getters: HeaderDataGetters;
-	/** Last frame that rendered without throwing, for render() fallback. */
 	private lastGood: string[] = [];
 
 	constructor(pi: ExtensionAPI, tui: TUI, theme: HeaderTheme, getters: HeaderDataGetters) {
@@ -232,12 +217,9 @@ export class PiStartupHeader implements Component {
 		this.timer.unref?.();
 	}
 
+	// pi-tui invokes render() in a stack where a throw is uncatchable: degrade to the last-good frame or a plain-text row.
 	render(width: number): string[] {
-		// AGENTS trap 1: render must never throw. Every injected dependency
-		// (theme, getters) is read inside this try — a stale/broken one
-		// degrades to the last-good frame truncated to the CURRENT width
-		// (a wider stale frame would corrupt the layout), or to a safe
-		// plain-text row when no good frame exists yet.
+
 		try {
 			this.lastGood = this.renderFrame(width);
 			return this.lastGood;
@@ -271,7 +253,6 @@ export class PiStartupHeader implements Component {
 			center(dim(cwd), leftWidth),
 		];
 
-		// /use-default-tui + 3 random real pi commands (picked once in constructor).
 		const tipDivider = paint("─".repeat(Math.max(8, Math.min(rightWidth, 22))));
 		const [cmd0 = "", cmd1 = "", cmd2 = "", cmd3 = ""] = this.tipCommands;
 		const tipLines = [
@@ -305,25 +286,15 @@ export class PiStartupHeader implements Component {
 	}
 }
 
-
-/**
- * Logo half is the hero (Claude Code style): it takes most of the width and
- * grows on wide terminals so the mark stays centered in a large left area.
- * Tips are a narrow right sidebar that truncates with an ellipsis.
- */
-/** Narrowest left column that still fits the animated logo (8×3 cells). */
+// Narrowest left column that still fits the animated logo (8×3 cells).
 export const MIN_LEFT_WIDTH = 28;
-/** Narrowest tips sidebar; below this, tips are hidden. */
-export const MIN_TIPS_WIDTH = 16;
-/** Cap tips so they never steal the logo half on wide terminals. */
-export const MAX_TIPS_WIDTH = 28;
-const COLUMN_GAP = 3; // ` ${divider} `
 
-/**
- * Built-in interactive slash command names (from pi's BUILTIN_SLASH_COMMANDS).
- * `pi.getCommands()` only returns extension/prompt/skill commands, so we keep
- * this list to surface real host commands in tips.
- */
+export const MIN_TIPS_WIDTH = 16;
+
+export const MAX_TIPS_WIDTH = 28;
+const COLUMN_GAP = 3;
+
+// pi.getCommands() only returns extension/prompt/skill commands; pi's built-in interactive ones are listed here.
 export const PI_BUILTIN_SLASH_COMMAND_NAMES = [
 	"settings",
 	"model",
@@ -349,18 +320,13 @@ export const PI_BUILTIN_SLASH_COMMAND_NAMES = [
 	"quit",
 ] as const;
 
-/**
- * Build tip lines: always include `fixed` (default `/use-default-tui`), then
- * `count` random picks from the available command pool.
- * Returns slash-prefixed names, e.g. `["/use-default-tui", "/model", ...]`.
- */
 export function pickSlashCommandTips(
 	availableNames: readonly string[],
 	options: {
 		fixed?: readonly string[];
 		count?: number;
 		exclude?: readonly string[];
-		/** Injected RNG in [0, 1) for tests. */
+
 		random?: () => number;
 	} = {},
 ): string[] {
@@ -369,7 +335,6 @@ export function pickSlashCommandTips(
 	const exclude = new Set<string>([
 		...(options.exclude ?? []),
 		...fixed,
-		// Don't advertise re-enabling this package look in the tips list.
 		"use-claude-code-tui",
 	]);
 	const random = options.random ?? Math.random;
@@ -378,7 +343,6 @@ export function pickSlashCommandTips(
 		(name) => !exclude.has(name),
 	);
 
-	// Partial Fisher–Yates for `count` samples without bias.
 	for (let i = pool.length - 1; i > 0; i--) {
 		const j = Math.floor(random() * (i + 1));
 		const tmp = pool[i]!;
@@ -390,7 +354,6 @@ export function pickSlashCommandTips(
 	return [...fixed, ...picked].map((name) => (name.startsWith("/") ? name : `/${name}`));
 }
 
-/** Collect host builtins + session commands from `pi.getCommands()`. */
 export function collectPiCommandNames(sessionCommands: readonly { name: string }[]): string[] {
 	const names = new Set<string>(PI_BUILTIN_SLASH_COMMAND_NAMES);
 	for (const command of sessionCommands) {
@@ -411,13 +374,6 @@ export function padRight(text: string, width: number, ellipsis = ""): string {
 	return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
 }
 
-/**
- * Layout widths for the startup header body (Claude Code proportions).
- *
- * - Tips sidebar ≈ 28% of width, clamped to [MIN_TIPS_WIDTH, MAX_TIPS_WIDTH].
- * - Left (logo) gets the rest and stays the wider half.
- * - Narrow: hide tips and give the left column the full inner width.
- */
 export function headerColumnWidths(
 	innerWidth: number,
 	minTipsWidth = MIN_TIPS_WIDTH,

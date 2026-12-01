@@ -1,15 +1,10 @@
-// Render-time PULL of core bg-shell's live task registry — a well-known
-// `Symbol.for` global that survives /reload. Registry absent or misshapen
-// → 0 (fail-open; a missing core must never break the footer).
-
-/** Duck-typed mirror of bg-shell's registry surface (tasks map + state). */
 export interface BgShellRegistryLike {
 	tasks?: Map<string, { state?: string }>;
 }
 
 const REGISTRY_KEY = Symbol.for("cc-core.bg-shell.registry");
 
-/** Number of bg-shell tasks currently running; 0 when core is absent. */
+// core bg-shell publishes its live task registry on a Symbol.for global that survives /reload; a missing core must not break the footer.
 export function runningBgShells(): number {
 	const holder = (globalThis as unknown as Record<symbol, unknown>)[REGISTRY_KEY] as
 		| BgShellRegistryLike
@@ -23,10 +18,7 @@ export function runningBgShells(): number {
 	return running;
 }
 
-/**
- * CC `pillLabel` parity for the local_bash case: `1 shell` / `N shells`.
- * Empty string when there is nothing to show (CC renders no pill at 0).
- */
+// CC pillLabel parity: "1 shell" / "N shells", nothing at 0.
 export function bgShellPillText(count: number): string {
 	if (count <= 0) return "";
 	return count === 1 ? "1 shell" : `${count} shells`;

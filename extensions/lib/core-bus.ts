@@ -1,53 +1,14 @@
-/**
- * Core-bus client: ONE subscription owner for every core bus channel this
- * package consumes (notifications tail queue, observation-pack sites,
- * display.footer). The consumer modules provide thin adapters over this
- * client.
- *
- * Load order — BOTH directions occur (core-first and cctui-first in real
- * settings.json); this client handles either:
- *   activate()  capture the handoff baseline (bus identity, notification
- *               max id, existing site keys) → declare presence → attach.
- *               Idempotent: a repeated activate never re-truncates the
- *               baseline (C9).
- *   retry()     O(1) health check on the hot path (render frames): fixed
- *               property reads + one identity comparison, no allocation
- *               while attached to an unchanged bus. Re-attaches when the
- *               bus identity changed (reload / late load).
- *   close()     idempotent teardown — unsubscribe, detach adapters, and
- *               withdraw ONLY the presence object this client published
- *               (a newer instance's keys survive an old close).
- *
- * Identity (B2): prefer the snapshot's `instance` token (core P1-1+); fall
- * back to the `onChange` register closure — core's bus reuses one register
- * closure per instance across publishes, so function identity is a stable
- * per-bus key on old cores. v1 snapshots (no onChange) are not
- * identifiable → not subscribed.
- *
- * Handoff cursor (B3): the notification cursor starts at the max id seen at
- * PRESENCE DECLARATION when attaching to the same bus (items the fallback
- * already displayed before our declaration are not replayed), and at 0
- * after a bus change (a fresh bus's queue was never shown — our live
- * presence suppressed both core's forward and its fallback).
- *
- * Limits kept honest (no fake ACK protocol): the core tail queue is capped
- * at 20 with no acknowledgement — items pushed out before attach are gone;
- * the observation channel keeps only the LATEST batch — earlier batches
- * overwritten in the window before attach cannot be recovered.
- */
-
-
 export interface CoreSnapshotLike {
 	version?: number;
 	revision?: number;
-	/** Future core P1-1: explicit per-bus identity token. */
+
 	instance?: unknown;
-	/** v2+ data-carried subscription point. */
+
 	onChange?: (fn: () => void) => () => void;
 	notifications?: readonly unknown[];
 	observation?: { sites?: unknown };
 	display?: { footer?: readonly unknown[] };
-	/** P2-4 (XPKG-08): structured usage channel on the modes projection. */
+
 	modes?: { usage?: unknown };
 }
 
@@ -58,7 +19,6 @@ export interface ObsSiteLike {
 	readonly toolCallId?: string;
 }
 
-/** Sites key: JSON tuple — collision-free, unlike concatenated colon strings. */
 export const obsSiteKey = (site: ObsSiteLike): string =>
 	JSON.stringify([site.tool, site.id, site.toolCallId ?? null, site.avoidedTokens]);
 
@@ -70,11 +30,7 @@ const LEGACY_PRESENCE_KEY = "__ccTuiActive";
 export const snapshotOf = (store: Record<string, unknown>): CoreSnapshotLike | undefined =>
 	store[SNAPSHOT_KEY] as CoreSnapshotLike | undefined;
 
-/**
- * Stable identity of the bus behind a snapshot: the explicit `instance`
- * token when present, else the register closure (stable per bus instance).
- * null = v1 / not identifiable → do not subscribe.
- */
+// core reuses one register closure per bus instance, so the closure identifies the bus.
 const INSTANCE_TYPES = new Set(["string", "number", "bigint", "symbol"]);
 
 export const busIdentityOf = (snapshot: CoreSnapshotLike | undefined): unknown => {
@@ -86,7 +42,6 @@ export const busIdentityOf = (snapshot: CoreSnapshotLike | undefined): unknown =
 	return typeof snapshot.onChange === "function" ? snapshot.onChange : null;
 };
 
-/** Max notification id in the (bounded) tail queue, 0 when absent/invalid. */
 export const maxNotificationIdOf = (snapshot: CoreSnapshotLike | undefined): number => {
 	const queue = snapshot?.notifications;
 	if (!Array.isArray(queue) || queue.length === 0) return 0;
@@ -94,7 +49,6 @@ export const maxNotificationIdOf = (snapshot: CoreSnapshotLike | undefined): num
 	return typeof last?.id === "number" && Number.isFinite(last.id) ? last.id : 0;
 };
 
-/** Shape-checked read of the observation sites channel. */
 export const obsSitesOf = (snapshot: CoreSnapshotLike | undefined): ObsSiteLike[] => {
 	const sites = snapshot?.observation?.sites;
 	if (!Array.isArray(sites)) return [];
@@ -108,8 +62,6 @@ export const obsSitesOf = (snapshot: CoreSnapshotLike | undefined): ObsSiteLike[
 	return parsed;
 };
 
-
-/** Duck-typed mirror of CoreSnapshot.modes.usage (cumulative numbers). */
 export interface CoreUsageLike {
 	input: number;
 	output: number;
@@ -124,14 +76,8 @@ export interface CoreUsageLike {
 
 const finiteNonNeg = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
-/**
- * Read + validate the structured usage channel. Returns the SNAPSHOT'S OWN
- * object (reference-stable per publish — lets the session detect changes by
- * identity) or null when the channel is absent/invalid. A TRUE ZERO in any
- * field is valid data, not "missing" — only non-finite/negative values or a
- * missing channel fall back. tps is valid only when > 0 (core publishes it
- * only for a live rate).
- */
+// Returns the snapshot's own object: core keeps it reference-stable per publish, which is how the session detects changes.
+// A true 0 in any field is valid data, never "missing".
 export function readCoreUsage(store: Record<string, unknown> = globalThis as never): CoreUsageLike | null {
 	const usage = (store[CORE_SNAPSHOT_KEY] as CoreSnapshotLike | undefined)?.modes as
 		| (Record<string, unknown> & { usage?: unknown })
@@ -152,24 +98,23 @@ export function readCoreUsage(store: Record<string, unknown> = globalThis as nev
 	return result;
 }
 
-
 export interface CoreBusHandoff {
-	/** Identity of the bus the client attached to. */
+
 	busId: unknown;
-	/** The attached bus is the one the presence was declared on. */
+
 	sameBusAsPresence: boolean;
-	/** Notification cursor start for a same-bus attach (B3). */
+
 	presenceMaxNotifyId: number;
-	/** Site keys already visible at presence declaration (history baseline). */
+
 	obsBaselineKeys: ReadonlySet<string>;
 }
 
 export interface CoreBusAdapter {
-	/** Attached (or re-attached after a bus change): consume the CURRENT snapshot now. */
+
 	onAttach?(snapshot: CoreSnapshotLike, handoff: CoreBusHandoff): void;
-	/** A publish on the attached bus. */
+
 	onSnapshot?(snapshot: CoreSnapshotLike): void;
-	/** Detached (bus changed or close): drop per-bus state. */
+
 	onDetach?(): void;
 }
 
@@ -180,15 +125,18 @@ export interface CoreBusClient {
 }
 
 export interface CoreBusClientOptions {
-	/** Global store carrying the bus snapshot (default globalThis). */
+
 	store?: Record<string, unknown>;
 	adapters?: CoreBusAdapter[];
 }
 
+// Core limits we cannot reshape: the notification tail queue is capped at 20 with no
+// acknowledgement — items pushed out before attach are gone; the observation channel
+// keeps only the LATEST batch.
 export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBusClient {
 	const store = options.store ?? (globalThis as unknown as Record<string, unknown>);
 	const adapters = [...(options.adapters ?? [])];
-	// Adapter/subscription failures must never reach the host event path.
+
 	const safe = (fn: () => void): void => {
 		try {
 			fn();
@@ -207,11 +155,8 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 	let presenceObject: Record<string, unknown> | null = null;
 
 	const declarePresence = (): void => {
-		// The capability shape core negotiates on (ui/notify.ts + fallback):
-		// active + notificationsConsumer stop core's direct forward and its
-		// fallback display; the queue is ours to consume. The object itself
-		// is the ownership token — close() withdraws it only while it is
-		// still OURS on the store.
+
+		// core negotiates on this capability shape: active + notificationsConsumer stop its direct forward and fallback display.
 		presenceObject = { version: 1, active: true, notificationsConsumer: true };
 		store[PRESENCE_KEY] = presenceObject;
 		store[LEGACY_PRESENCE_KEY] = true;
@@ -230,8 +175,7 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 		activate(): void {
 			if (active) return;
 			active = true;
-			// Handoff baseline — captured at PRESENCE DECLARATION, never
-			// re-truncated by later activates (C9).
+
 			const snapshot = snapshotOf(store);
 			presenceBusId = busIdentityOf(snapshot);
 			presenceMaxNotifyId = maxNotificationIdOf(snapshot);
@@ -244,15 +188,14 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 			if (!active) return false;
 			const snapshot = snapshotOf(store);
 			const id = busIdentityOf(snapshot);
-			if (id === null || !snapshot) return false; // v1 / no bus yet — a later retry point re-attempts
-			if (unsubscribe && id === attachedBusId) return true; // fast path: attached & unchanged
-			if (unsubscribe) detach(); // bus replaced: invalidate the old generation first
+			if (id === null || !snapshot) return false;
+			if (unsubscribe && id === attachedBusId) return true;
+			if (unsubscribe) detach();
 			const register = snapshot.onChange;
 			if (typeof register !== "function") return false;
 			const gen = ++generation;
 			const listener = (): void => {
-				// Late callbacks from an older bus/generation deliver nothing
-				// and must never read a snapshot belonging to a new session.
+
 				if (gen !== generation || !active) return;
 				const live = snapshotOf(store);
 				if (!live || busIdentityOf(live) !== attachedBusId) {
@@ -262,8 +205,7 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 				for (const adapter of adapters) safe(() => adapter.onSnapshot?.(live));
 			};
 			attachedBusId = id;
-			// Subscribe failures must never reach the host (P0-2 §4.1): stay
-			// detached, invalidate the generation, remain retryable.
+
 			try {
 				unsubscribe = register(listener);
 			} catch {
@@ -272,9 +214,8 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 				generation++;
 				return false;
 			}
-			// onChange does NOT replay the current state — consume it now so
-			// the handoff window (presence → attach) is not lost to the next
-			// unrelated publish.
+
+			// onChange does not replay the current state.
 			const handoff: CoreBusHandoff = {
 				busId: attachedBusId,
 				sameBusAsPresence: presenceBusId !== undefined && presenceBusId !== null && id === presenceBusId,
@@ -286,9 +227,9 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 		},
 
 		close(): void {
-			if (!active && !unsubscribe && !presenceObject) return; // idempotent
+			if (!active && !unsubscribe && !presenceObject) return;
 			active = false;
-			detach(); // generation++ → every late callback is now inert
+			detach();
 			if (presenceObject !== null && store[PRESENCE_KEY] === presenceObject) {
 				delete store[PRESENCE_KEY];
 				delete store[LEGACY_PRESENCE_KEY];
@@ -302,20 +243,12 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 	return client;
 }
 
-
 export interface CoreFooterChannel {
 	adapter: CoreBusAdapter;
-	/** Validated footer lines from the current bus (empty when absent). */
+
 	lines(): string[];
 }
 
-/**
- * Read-only cache of the core-published `display.footer` rows (economy
- * module downgrade notes). Non-string entries are filtered; a detach or a
- * new bus without the field CLEARS the cache — stale text from an old bus
- * must never render. Content changes trigger the injected render request
- * (event-driven; never a timer).
- */
 export function createFooterChannel(requestRender: () => void): CoreFooterChannel {
 	let lines: string[] = [];
 	const update = (raw: unknown): void => {

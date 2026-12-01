@@ -1,20 +1,4 @@
-/**
- * Subagent presentation seam — consumer-side mirror of the pi-subagents v1
- * presentation protocol (spec/2026-10-05-cc-tui-subagent-presentation.md §5).
- *
- * This module deliberately mirrors the upstream contract instead of importing
- * it: the runtime install path is not an import surface, jiti module identity
- * is not shared across extensions, and a versioned wire protocol deserves a
- * version-gated mirror on each side (the repo convention for pi internals,
- * cf. pm-capability.ts). When upstream publishes typed entry points, this
- * mirror can shrink to a re-export.
- *
- * Red line: nothing here executes tools, touches schemas, or reads model-
- * visible content. The seam carries read-only display frames in and text
- * layout facts out.
- */
-
-/** Exact major version; mismatches are "unsupported", never best-effort. */
+// Exact major version; a mismatch is "unsupported", never best-effort.
 export const SUBAGENT_PRESENTATION_PROTOCOL_VERSION = 1;
 
 export const SUBAGENT_PRESENTATION_READY_EVENT = "pi-subagents:presentation:v1:ready";
@@ -25,13 +9,11 @@ export const SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT = "pi-subagents:presentation
 
 export type SubagentPresentationSurface = "fleet" | "async";
 
-/** Minimal structural mirror of the pi event bus as the seam needs it. */
 export interface SubagentPresentationEventBus {
 	emit(channel: string, data: unknown): void;
 	on(channel: string, handler: (data: unknown) => void): () => void;
 }
 
-/** Theme the drawing may assume. Drawing must tolerate missing keys. */
 export interface SubagentPresentationTheme {
 	fg: (name: string, text: string) => string;
 	bold?: (text: string) => string;
@@ -156,7 +138,6 @@ export interface SubagentPresentationFleetFrame extends SubagentPresentationFram
 	summary: SubagentPresentationFleetSummary;
 }
 
-/** Collapsed-summary material for the native fleet roster (CC ignores). */
 export interface SubagentPresentationFleetSummary {
 	activeLeafAgents: number;
 	anyExternal: boolean;
@@ -165,7 +146,6 @@ export interface SubagentPresentationFleetSummary {
 	hasWorkflowWrapper: boolean;
 	panes: { total: number; attention: number };
 }
-
 
 export interface SubagentPresentationAsyncCounts {
 	running: number;
@@ -238,7 +218,6 @@ export interface SubagentPresentationDrawResult {
 
 export type SubagentPresentationFleetDraw = (frame: SubagentPresentationFleetFrame) => SubagentPresentationDrawResult;
 export type SubagentPresentationAsyncDraw = (frame: SubagentPresentationAsyncFrame) => SubagentPresentationDrawResult;
-/** Per-surface draw signatures, keyed by surface. */
 export type SubagentPresentationSurfaces = Partial<{
 	fleet: SubagentPresentationFleetDraw;
 	async: SubagentPresentationAsyncDraw;
@@ -282,11 +261,7 @@ export interface SubagentPresentationDiagnosticPayload {
 
 const REPLY_CHANNEL_PREFIX = "pi-subagents:presentation:v1:reply:";
 
-/**
- * Register drawing adapters with the pi-subagents presentation host. The
- * handshake is bounded (no permanent retry timers); a miss resolves
- * "not-ready" so the caller can fall back to native and stay diagnostic.
- */
+// Bounded handshake with the pi-subagents host; a miss resolves "not-ready" so the caller falls back to native.
 export async function registerSubagentPresentation(options: {
 	events: SubagentPresentationEventBus;
 	identity: string;
@@ -328,7 +303,6 @@ export async function registerSubagentPresentation(options: {
 	});
 }
 
-/** Probe for a live presentation host; null when nobody answers in time. */
 export async function probeSubagentPresentation(options: {
 	events: SubagentPresentationEventBus;
 	timeoutMs?: number;
@@ -354,7 +328,6 @@ export async function probeSubagentPresentation(options: {
 	});
 }
 
-
 export type SubagentPresentationBridgeStatus =
 	| "off"
 	| "registering"
@@ -364,27 +337,16 @@ export type SubagentPresentationBridgeStatus =
 
 export interface SubagentPresentationBridgeOptions {
 	events: SubagentPresentationEventBus;
-	/** Drawing per surface this bridge registers. */
 	surfaces: SubagentPresentationSurfaces;
 	identity?: string;
-	/** Diagnostics surfacing (upstream already dedupes per session+reason). */
+
 	onDiagnostic?: (payload: SubagentPresentationDiagnosticPayload) => void;
 	onStatusChange?: (status: SubagentPresentationBridgeStatus) => void;
-	/** Bounded handshake waits only — never a permanent retry timer. */
+
 	handshakeTimeoutMs?: number;
 }
 
-/**
- * Owns the CC side of the presentation seam: probe at session start,
- * register once a host answers, re-register when a host becomes ready later
- * (load order independence), and withdraw cleanly on stop. Withdraw and
- * re-registration are idempotent; stale handles from an older runtime are
- * generation-guarded upstream and never withdrawn twice here.
- *
- * The bridge holds no theme, no ctx, and no timers beyond the bounded
- * handshake — frames carry the current theme per draw, so nothing captured
- * here can go stale.
- */
+// Stale handles from an older runtime are generation-guarded upstream.
 export class SubagentPresentationBridge {
 	private readonly options: SubagentPresentationBridgeOptions;
 	private handle: SubagentPresentationRegistrationHandle | undefined;
@@ -400,9 +362,6 @@ export class SubagentPresentationBridge {
 				this.setStatus("unsupported");
 				return;
 			}
-			// A host became (or re-became) ready: (re)register whenever the
-			// bridge is not explicitly stopped — including after a probe miss
-			// (host loaded later than the probe window).
 			if (this.state !== "off") void this.register(ready);
 		}));
 		this.unsubscribers.push(options.events.on(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, (payload) => {
@@ -411,14 +370,12 @@ export class SubagentPresentationBridge {
 		}));
 	}
 
-	/** Session activation point (enable / session_start). */
 	start(session: string | null): void {
 		this.session = session;
 		this.setStatus("registering");
 		void this.probeAndRegister();
 	}
 
-	/** Withdraw point (disable / session_shutdown). Idempotent. */
 	stop(): void {
 		this.withdraw();
 		this.session = null;
@@ -450,8 +407,7 @@ export class SubagentPresentationBridge {
 	}
 
 	private async register(ready: SubagentPresentationReadyPayload): Promise<void> {
-		// Only register surfaces the host actually offers; the full bottom-bar
-		// capability needs both, partial availability still displays.
+
 		const surfaces = Object.fromEntries(Object.entries(this.options.surfaces).filter(([surface]) => ready.surfaces.includes(surface as SubagentPresentationSurface)));
 		if (!Object.keys(surfaces).length) {
 			this.setStatus("unsupported");
@@ -465,16 +421,12 @@ export class SubagentPresentationBridge {
 			runtimeGeneration: ready.runtimeGeneration,
 			timeoutMs: this.options.handshakeTimeoutMs ?? 250,
 		});
-		// Ignore responses that arrive after an explicit stop(); any other
-		// late arrival (probe + ready overlap, no-host recovery) is valid.
 		if (this.state === "off") return;
 		if (result.status === "activated" || result.status === "replaced") {
 			this.withdraw();
 			this.handle = result.handle;
 			this.setStatus("active");
 		} else if (result.status === "not-ready") {
-			// Session/generation raced (host restarted between probe and
-			// register). The next ready broadcast re-registers.
 			this.withdraw();
 			this.setStatus("registering");
 		} else {
@@ -486,7 +438,6 @@ export class SubagentPresentationBridge {
 		try {
 			this.handle?.dispose();
 		} catch {
-			// A stale handle from a replaced runtime: nothing to restore.
 		}
 		this.handle = undefined;
 	}

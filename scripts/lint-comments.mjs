@@ -9,27 +9,10 @@ const ROOT = join(import.meta.dirname, "..");
 const SCANDIRS = ["extensions", "scripts"];
 const SKIP_PATH = [/\.test\.ts$/, /\/tests?\//, /\/test\//, /\/node_modules\//, /\/spec\//, /\/docs\//];
 
-// Entries: { file, includes } — a comment containing `includes` (substring,
-// whitespace-normalized) in that file is exempt. Every entry is a date stamp
-// inside a REVIEW-kept external claim or a kept invariant doc.
-const ALLOW = [
-{ file: "extensions/claude-code-tui.ts", includes: "2026-10-03" },
-	{ file: "extensions/claude-code-tui.ts", includes: "2026-10-13" },
-	{ file: "extensions/claude-code-tui.ts", includes: "2026-10-22" },
-	{ file: "extensions/claude-code-tui.ts", includes: "2026-11-03" },
-	{ file: "extensions/lib/cc-api-error-row.ts", includes: "2026-10-13" },
-	{ file: "extensions/lib/cc-rows.ts", includes: "2026-10-02" },
-	{ file: "extensions/lib/cc-rows.ts", includes: "2026-10-06" },
-	{ file: "extensions/lib/cc-rows.ts", includes: "2026-10-07" },
-	{ file: "extensions/lib/cc-skill-order.ts", includes: "2026-10-22" },
-	{ file: "extensions/lib/cc-status-line.ts", includes: "2026-10-13" },
-	{ file: "extensions/lib/cc-subagent-rows.ts", includes: "2026-10-05" },
-	{ file: "extensions/lib/prefs.ts", includes: "2026-10-13" },
-	{ file: "extensions/lib/replica-session.ts", includes: "2026-10-13" },
-	{ file: "extensions/lib/replica-session.ts", includes: "2026-11-03" },
-	{ file: "extensions/lib/subagent-presentation.ts", includes: "2026-10-05" },
-	{ file: "extensions/lib/takeover-rules.ts", includes: "2026-11-03" },
-];
+// Entries: { file, includes } — a comment containing `includes` (whitespace-normalized)
+// in that file is exempt. Empty since the no-comments sweep; add an entry only
+// for a REVIEW-kept external claim that must carry a date.
+const ALLOW = [];
 
 const RULES = [
 	{ name: "suppression", re: /@ts-ignore|@ts-expect-error|eslint-disable|biome-ignore/ },

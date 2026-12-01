@@ -4,7 +4,7 @@ export interface ToolParamSchema {
 	required?: readonly unknown[];
 }
 
-/** Preference order mirrors how core tools name their headline argument. */
+// Preference order mirrors how core tools name their headline argument.
 const PREFERRED_FIELDS = [
 	"objective",
 	"query",
@@ -23,7 +23,6 @@ const PREFERRED_FIELDS = [
 
 const SUMMARY_MAX_CHARS = 60;
 
-/** Whitespace-collapsed, single-line, ellipsized excerpt of a string value. */
 export const summaryExcerpt = (value: unknown, max = SUMMARY_MAX_CHARS): string => {
 	if (typeof value !== "string") return "";
 	const t = value.replace(/\s+/g, " ").trim();
@@ -33,16 +32,11 @@ export const summaryExcerpt = (value: unknown, max = SUMMARY_MAX_CHARS): string 
 const isDeclaredString = (prop: unknown): boolean =>
 	prop != null && typeof prop === "object" && (prop as { type?: unknown }).type === "string";
 
-/**
- * Summarize call args by schema. Returns "" when nothing usable is found —
- * distinct from a genuinely empty args object, which also summarizes to ""
- * (an empty row, never a JSON dump; see callArgsFor).
- */
 export const summarizeArgs = (args: unknown, schema?: ToolParamSchema): string => {
 	if (args == null || typeof args !== "object" || Array.isArray(args)) return "";
 	const record = args as Record<string, unknown>;
-	if (Object.keys(record).length === 0) return ""; // empty params → empty summary
-	if (schema == null || typeof schema !== "object") return ""; // caller falls back to JSON
+	if (Object.keys(record).length === 0) return "";
+	if (schema == null || typeof schema !== "object") return "";
 
 	const props = schema.properties;
 	if (props != null && typeof props === "object") {

@@ -1,17 +1,13 @@
-// SP2 (docs/STATUSLINE-PERF-PLAN.md): zero-fork source for the DEFAULT
-// statusline command — same JSON straight into the pure renderer, no fork.
-// hasPersistentError() is always false (fail-open: keep the last good lines).
-
 import { renderDefaultStatusline } from "./statusline-renderer.ts";
 import { createGitSegmentProvider, type GitSegmentProvider } from "./git-segment-provider.ts";
 import type { StatuslineSource } from "./statusline.ts";
 
 export interface InProcessStatuslineOptions {
-	/** Working directory for the dir/git segments (default: process.cwd()). */
+
 	cwd?: string;
-	/** HOME for the ~/ prefix substitution (default: process.env.HOME; tests pin it). */
+
 	home?: string;
-	/** Git segment source (tests inject; default: real provider with 10s dirty TTL). */
+
 	gitProvider?: GitSegmentProvider;
 }
 
@@ -34,6 +30,7 @@ export class InProcessStatusline implements StatuslineSource {
 				onSegmentChange: () => {
 					if (this.disposed) return;
 					this.rerender();
+					// pi-tui requestRender is idempotent and deferred: firing it inside a render path coalesces into the same frame.
 					this.onUpdate?.();
 				},
 			});
@@ -45,9 +42,7 @@ export class InProcessStatusline implements StatuslineSource {
 		this.lastWidth = width;
 		this.git.poke(this.cwd);
 		this.rerender();
-		// requestRender is idempotent and deferred by pi-tui — firing it
-		// synchronously inside a render path (width change → footer requeue)
-		// coalesces into the same frame (review n3).
+
 		this.onUpdate?.();
 	}
 
@@ -79,7 +74,6 @@ export class InProcessStatusline implements StatuslineSource {
 			});
 			this.lines = [line];
 		} catch {
-			// keep the last good lines — fail-open
 		}
 	}
 }

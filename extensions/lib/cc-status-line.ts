@@ -3,24 +3,18 @@ import { formatCost, formatTokens } from "./format.ts";
 
 export interface StatusRightInput {
 	model: string;
-	/** Thinking effort appended to the model label (omitted when off). */
+
 	effort?: string;
 	used: number;
 	contextWindow: number;
 	cost: number;
-	/**
-	 * P1-2 step 2: preselected percentage (already clamped/rounded by
-	 * selectDisplayUsage) — used verbatim when present; otherwise the
-	 * historical used/contextWindow math runs. `used: 0` with a pct shows
-	 * the percentage without the (used/win) paren (the source lacks tokens).
-	 */
+
 	pct?: number | null;
 	muted: (s: string) => string;
 	dim: (s: string) => string;
 	sep: string;
 }
 
-/** Right-aligned `model·effort │ Ctx p% (used/win) │ cost` group. */
 export const buildStatusRightGroup = (i: StatusRightInput): string => {
 	const modelLabel = i.effort ? `${i.model}·${i.effort}` : i.model;
 	const rightParts = [i.muted(modelLabel)];
@@ -38,11 +32,6 @@ export const buildStatusRightGroup = (i: StatusRightInput): string => {
 	return rightParts.join(i.sep);
 };
 
-/**
- * Left/right status row: right-aligned when both fit (min 2-space gap),
- * plain left truncation when the right group is empty, and a 2-space
- * squeeze (truncated) when they cannot fit side by side.
- */
 export const statusRowLayout = (left: string, right: string, width: number): string[] => {
 	const leftW = visibleWidth(left);
 	if (right === "") return [truncateToWidth(left, width)];
@@ -54,14 +43,6 @@ export const statusRowLayout = (left: string, right: string, width: number): str
 	return [truncateToWidth(`${left}  ${right}`, width)];
 };
 
-/**
- * Right-pinned one-row join (spec 2026-10-13-cc-notices DEC-N7/S2): the
- * RIGHT side wins — unlike statusRowLayout, an overflowing left side is
- * truncated to `width − right − 2` while the right side stays whole. The
- * right side is only touched when the row cannot even fit it alone. This
- * is the layout for the quiet-mode notices chip: the fallback signal must
- * survive narrow terminals, so it can never be the truncated side.
- */
 export const pinnedRightLayout = (left: string, right: string, width: number): string => {
 	const rightW = visibleWidth(right);
 	if (right === "") return truncateToWidth(left, width);
@@ -77,13 +58,6 @@ export interface PmModeMetaLike {
 	label: string;
 }
 
-/**
- * Footer mode chip, e.g. `◐ plan mode on (shift+tab to cycle)`.
- * `mode` is the merged mode key (bus snapshot mode, env-var fallback);
- * `meta` is core's MODE_META projection (absent on older cores — bare mode
- * key + local paint is the fallback). `paintFor` maps mode → color paint
- * (entry's PM_MODE_PAINT); `gray` renders the cycle hint.
- */
 export const permissionModeLabel = (
 	mode: string | undefined,
 	meta: Readonly<Record<string, PmModeMetaLike>> | undefined,
@@ -98,19 +72,10 @@ export const permissionModeLabel = (
 	return `${paint(`${icon} ${label} on`)}${gray(" (shift+tab to cycle)")}`;
 };
 
-/** A full core money segment, e.g. `$0.012` / `$1.50` / `$0` (decimals incl. 0). */
 const MONEY_SEGMENT = /^\$\d+(?:\.\d+)?$/;
-/** A full core context segment, e.g. `3% ctx` / `0% ctx`. */
+
 const CTX_SEGMENT = /^\d+(?:\.\d+)?% ctx$/;
 
-/**
- * Remove the cost and ctx% segments from a core workingStats string so the
- * number is not shown twice (U1: the cctui right group / statusline script
- * row owns it). ONLY complete numeric segments are dropped — by " · " split,
- * full-segment match — so unknown text the user's core version may add
- * survives, and a loose `$` prefix can never eat prose. Everything else
- * (↑ / ↓ / R cache / ⚡ tok/s) is kept: cctui has no replacement for those.
- */
 export const stripDuplicateStats = (pmStats: string): string =>
 	pmStats
 		.split(" · ")

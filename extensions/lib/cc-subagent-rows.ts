@@ -1,15 +1,3 @@
-/**
- * CC subagent presentation drawing — the pure rendering side of the
- * presentation seam (spec/2026-10-05-cc-tui-subagent-presentation.md §4/§6).
- *
- * Consumes read-only presentation frames (mirrored in
- * subagent-presentation.ts) and produces text lines plus per-row layout
- * facts. No IO, no pi runtime, no task state: the upstream owner keeps
- * state, windowing, selection, and coverage; this module only decides how
- * pixels look. Width math goes through pi-tui's visible-width helpers so
- * CJK/emoji/ANSI/APC measure like the rest of the CC look.
- */
-
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type {
 	SubagentPresentationAgentRow,
@@ -23,11 +11,6 @@ import type {
 	SubagentPresentationWorkflowPhaseRow,
 } from "./subagent-presentation.ts";
 
-/**
- * Agent identity → semantic theme color. FNV-1a over the identity string,
- * hashed into a palette of theme color names that read on dark and light.
- * Same mapping the accepted fork surface used, now owned here.
- */
 const IDENTITY_COLORS = [
 	"mdLink",
 	"mdHeading",
@@ -56,7 +39,6 @@ export function subagentIdentityColor(identity: string): (typeof IDENTITY_COLORS
 	return IDENTITY_COLORS[(hash >>> 0) % IDENTITY_COLORS.length]!;
 }
 
-/** "8.1k" / "1.2M" — compact token counts for the right column. */
 export function compactTokenCount(value: number): string {
 	return value >= 1_000_000
 		? `${(value / 1_000_000).toFixed(1)}M`
@@ -65,7 +47,6 @@ export function compactTokenCount(value: number): string {
 			: `${Math.max(0, Math.round(value))}`;
 }
 
-/** "16s" — fleet elapsed, rounded, never negative. */
 export function formatFleetElapsed(ms: number): string {
 	return `${Math.max(0, Math.round(ms / 1000))}s`;
 }
@@ -77,12 +58,10 @@ function formatFleetTokens(count: number, window?: number, windowCount = 1): str
 		: `↓ ${compact(count)} tokens`;
 }
 
-/** Tree branch rows: indent + connector + single space, glyph right after. */
 function treeBranch(depth: number, branch: string): string {
 	return `${"    ".repeat(depth)}${branch} `;
 }
 
-/** The selection arrow takes over the glyph cell in place — a CC-style cursor. */
 function rowGlyph(selected: boolean, glyph: string, theme: SubagentPresentationTheme): string {
 	return selected ? theme.fg("accent", ">") : glyph;
 }
@@ -236,13 +215,6 @@ function drawNestedRow(row: SubagentPresentationNestedRow, width: number, theme:
 	return { line: truncateToWidth(unclipped, width), unclipped };
 }
 
-/**
- * The CC fleet roster drawing. Produces the accepted CC look (solid main
- * marker, hollow agents, explicit tree branches, compact token·time right
- * column, selection arrow in place) and reports layout facts — including
- * per-row truncation — from the same pass the upstream coverage decision
- * consumes.
- */
 export function drawCcFleetFrame(frame: SubagentPresentationFleetFrame): SubagentPresentationDrawResult {
 	const theme = frame.theme;
 	const lines: string[] = [];
@@ -290,7 +262,6 @@ export function drawCcFleetFrame(frame: SubagentPresentationFleetFrame): Subagen
 	return { lines, layout };
 }
 
-
 function ccAsyncGlyph(state: string, theme: SubagentPresentationTheme): string {
 	if (state === "running") return theme.fg("accent", "●");
 	if (state === "queued" || state === "pending") return theme.fg("muted", "◦");
@@ -314,13 +285,6 @@ function ccAsyncCountsLine(counts: SubagentPresentationAsyncCounts, theme: Subag
 	return `${glyph} ${theme.fg("muted", "subagents")} ${theme.fg("dim", `(${parts.join(", ") || `${counts.total} total`})`)}`;
 }
 
-/**
- * The CC async surface drawing: the same visual language as the fleet roster —
- * status glyphs, dim detail rows, tree connectors, and the compact counts
- * line when collapsed. Detail rows arrive as pre-composed text material
- * (§5.2) from the owner's projection; layout facts follow the seam contract
- * (one entry per frame row, matching the owner's frameRowsOf accounting).
- */
 export function drawCcAsyncFrame(frame: SubagentPresentationAsyncFrame): SubagentPresentationDrawResult {
 	const theme = frame.theme;
 	const lines: string[] = [];
@@ -343,8 +307,6 @@ export function drawCcAsyncFrame(frame: SubagentPresentationAsyncFrame): Subagen
 		const branch = last ? "└─" : "├─";
 		const continuation = last ? "   " : "│  ";
 		if (head.titleLine !== undefined) {
-			// Single-job layout: CC glyph + name header, then the detail rows
-			// under the CC ⎿ gutter (no tree connectors).
 			push(section.rowKey, `${ccAsyncGlyph(head.state, theme)} ${head.name}${head.stats ? ` ${theme.fg("dim", `· ${stripAnsiTail(head.stats)}`)}` : ""}`);
 			if (head.summaryLine !== undefined) push(`${section.rowKey}:summary`, `${ccAsyncGlyph(head.state, theme)} ${theme.fg("muted", head.activity ?? head.state)}`);
 		} else {

@@ -1,14 +1,3 @@
-/**
- * cc-notices: compact pi's native showError/showWarning notice blocks into
- * one-liners and keep the full text retrievable via the /notice CustomEntry
- * snapshot. All exported functions are pure/injected and never throw.
- *
- * DEC map — N2 modes (compact default), N3 budget/compaction, N5
- * process-wide singleton on globalThis, N6 snapshot shape (16k truncation,
- * no altered/viewed persisted), N7 chip text, N9 fatal-exit stderr dump,
- * N11 fail-open taps (install only when both host methods exist), N12 the
- * coverage boundary (direct chatContainer writers stay native).
- */
 import { writeSync } from "node:fs";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { gutterWrapRows, type CCTheme } from "./cc-rows.ts";
@@ -32,10 +21,7 @@ export interface NoticeUnread {
 }
 
 export interface NoticeCenter {
-	/** Record + decide the native display: same string (passthrough), a
-	 * compact one-liner, or null (quiet — the caller must not invoke the
-	 * original). `padX` is the host Text's horizontal padding (DEC-N3
-	 * budget). Never throws; internal failure fails open to passthrough. */
+
 	intercept(level: NoticeLevel, message: string, padX?: number): string | null;
 	unread(): NoticeUnread;
 	snapshot(): readonly NoticeRecord[];
@@ -51,13 +37,7 @@ export interface NoticeCenterDeps {
 	capacity?: number;
 }
 
-
-/** Routed pointer: when the raw message carries its own actionable command
- * (pi's MCP warning ends with `Run /mcp to fix.`), route the tail pointer
- * there instead of the generic /notice — CC embeds such pointers in the
- * message text (`Use /mcp to authenticate.`, MCPReconnect.tsx) so the
- * suggested next step is the fixer, not the log. Last match wins; /notice
- * itself is never a routing target. */
+// pi's MCP warning ends with "Run /mcp to fix."; a command embedded in the message outranks the generic /notice pointer.
 export function extractActionPointer(message: string): string | null {
 	let found: string | null = null;
 	for (const m of message.matchAll(/\b(?:run|use)\s+(\/[a-zA-Z][\w:-]*)/gi)) {
@@ -67,17 +47,11 @@ export function extractActionPointer(message: string): string | null {
 }
 
 const BUDGET_FLOOR = 40;
-/** DEC-N6: cap a snapshot message so session files cannot grow unbounded. */
+
 export const SNAPSHOT_MESSAGE_LIMIT = 16_000;
 
 const levelPrefix = (level: NoticeLevel): string => (level === "error" ? "Error: " : "Warning: ");
 
-/** Pure compaction (DEC-N3). `null` = passthrough: single physical line
- * that fits the budget (empty/whitespace included). Otherwise the first
- * non-empty line, whitespace-collapsed, truncated with an ellipsis and a
- * tail pointer appended — the message's own action command when it has
- * one (`extractActionPointer`), else the generic /notice. Widths via
- * pi-tui (CJK + ANSI safe). */
 export function compactNotice(message: string, budget: number, pointer: string = "/notice"): string | null {
 	const b = Math.max(BUDGET_FLOOR, budget);
 	const ptr = ` · ${pointer}`;
@@ -91,7 +65,6 @@ export function compactNotice(message: string, budget: number, pointer: string =
 	const collapsed = firstLine.replace(/\s+/g, " ");
 	return `${truncateToWidth(collapsed, Math.max(1, b - visibleWidth(ptr)), "…")}${ptr}`;
 }
-
 
 const DEFAULT_CAPACITY = 50;
 
@@ -145,14 +118,13 @@ export function createNoticeCenter(deps: NoticeCenterDeps): NoticeCenter {
 					}
 				}
 				if (occurrenceAltered) {
-					// S7: a fresh occurrence has not been seen yet — reset on
-					// merge too, or repeat notices never count as unread.
+
 					rec.altered = true;
 					rec.viewed = false;
 				}
 				return display;
 			} catch {
-				return message; // fail-open: native full text
+				return message;
 			}
 		},
 		unread() {
@@ -187,10 +159,7 @@ const EXIT_DUMP_SLOT = Symbol.for("pi-claude-code-tui/notices-exit-dump");
 
 type NoticeSlot = { v: 1; center: NoticeCenter };
 
-/** Process-wide singleton (DEC-N5): jiti `moduleCache: false` gives /reload
- * a second module instance, but the adapter marker hand-off only refreshes
- * the theme getter — body closures keep reading this shared object, so old
- * and new instances share one buffer. */
+// Lives on globalThis: jiti's moduleCache:false hands /reload a second module instance whose bodies must see the same buffer.
 export function sharedNoticeCenter(): NoticeCenter {
 	const g = globalThis as Record<symbol, unknown>;
 	const slot = g[NOTICE_SLOT] as NoticeSlot | undefined;
@@ -205,7 +174,6 @@ export function sharedNoticeCenter(): NoticeCenter {
 	return center;
 }
 
-
 export interface NoticeSnapshotItem {
 	level: NoticeLevel;
 	message: string;
@@ -218,9 +186,6 @@ export interface NoticeSnapshot {
 	notices: NoticeSnapshotItem[];
 }
 
-/** Shape the entry payload (DEC-N6): only the fields the renderer needs —
- * `altered`/`viewed` are view state and are not persisted. Messages longer
- * than 16k chars are truncated and marked. */
 export function buildNoticeSnapshot(center: NoticeCenter, takenAt: number): NoticeSnapshot {
 	const notices: NoticeSnapshotItem[] = center.snapshot().map((r) => ({
 		level: r.level,
@@ -258,10 +223,6 @@ const isSnapshotItem = (v: unknown): v is NoticeSnapshotItem =>
 	&& typeof (v as NoticeSnapshotItem).at === "number"
 	&& typeof (v as NoticeSnapshotItem).count === "number";
 
-/** Rows for the `cc-tui/notices` CustomEntry. Collapsed = ONE row (head +
- * latest summary + expand hint); expanded = head + one guttered block per
- * notice (dim HH:MM:SS, level color, `×N` when count > 1). Malformed data
- * → `[]`; never throws (AGENTS trap 1). */
 export function noticeEntryRows(
 	theme: CCTheme,
 	data: unknown,
@@ -302,8 +263,6 @@ export function noticeEntryRows(
 	}
 }
 
-
-/** `""` when nothing is unread; error color beats warning color. */
 export function noticeChip(theme: CCTheme, unread: NoticeUnread): string {
 	const total = unread.errors + unread.warnings;
 	if (total <= 0) return "";
@@ -313,15 +272,10 @@ export function noticeChip(theme: CCTheme, unread: NoticeUnread): string {
 	);
 }
 
-
-/** The global ctrl+o is the primary expansion channel; clicking (fullscreen
- * only) flips a LOCAL override keyed by the stable entry object. When the
- * global state later diverges from the state the override was recorded at,
- * the override voids (S6 — never fight the global toggle). */
 export interface NoticeExpansionTracker {
-	/** Current effective expansion for an entry at the given global state. */
+
 	effective(entry: object, atGlobal: boolean): boolean;
-	/** Flip the local override; returns the new effective value. */
+
 	toggle(entry: object, atGlobal: boolean): boolean;
 }
 
@@ -341,15 +295,11 @@ export function createNoticeExpansionTracker(): NoticeExpansionTracker {
 	};
 }
 
-
 export interface NoticeTapDeps {
 	center: () => NoticeCenter;
 	repaint: () => void;
 }
 
-/** The host's own repaint (S1): the suppressed original no longer calls
- * requestRender, so the chip needs one. `host.ui.requestRender()` — the
- * same call the native method tail makes (:3791) — before any fallback. */
 const requestHostRender = (host: Record<string, unknown>): boolean => {
 	try {
 		const ui = host.ui as { requestRender?: unknown } | undefined;
@@ -363,10 +313,6 @@ const requestHostRender = (host: Record<string, unknown>): boolean => {
 	return false;
 };
 
-/** Two PrototypeMethodAdapters over showError/showWarning. Install only
- * when both methods exist on the proto (DEC-N11 — the entry checks); the
- * body reads host state, never writes it, and calls the original LAST
- * (DEC-N4: the degrade path replays it). */
 export function createNoticeTaps(
 	proto: object,
 	deps: NoticeTapDeps,
@@ -380,7 +326,7 @@ export function createNoticeTaps(
 			body: (host, _fg, original, args) => {
 				const raw = args[0];
 				if (typeof raw !== "string") {
-					original?.apply(host, [...args]); // defensive passthrough (S9)
+					original?.apply(host, [...args]);
 					return;
 				}
 				const padX =
@@ -389,7 +335,7 @@ export function createNoticeTaps(
 						: 1;
 				const display = deps.center().intercept(level, raw, padX);
 				if (display === null) {
-					// quiet: the original never runs; repaint for the chip.
+
 					if (!requestHostRender(host)) {
 						try {
 							deps.repaint();
@@ -399,7 +345,7 @@ export function createNoticeTaps(
 					}
 					return;
 				}
-				original?.apply(host, display === raw ? [...args] : [display, ...args.slice(1)]); // LAST step (DEC-N4)
+				original?.apply(host, display === raw ? [...args] : [display, ...args.slice(1)]);
 			},
 		});
 	const errorTap = mk("error", "showError", "__ccNoticesError");
@@ -417,18 +363,9 @@ export function createNoticeTaps(
 	};
 }
 
-
-/** Strip SGR + APC sequences so the dump is plain text on any pipe. */
 const stripForDump = (s: string): string =>
 	s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b_[^\x07]*\x07/g, "");
 
-/**
- * Dump unread full texts to stderr when the process exits non-zero: after
- * `handleFatalRuntimeError` the transcript is gone, so compact/quiet would
- * otherwise swallow the text entirely. Registered once per process; the
- * write is synchronous (`exit` callbacks cannot rely on async pipe I/O),
- * failures swallowed. `code === 0` stays silent.
- */
 export function installFatalExitDump(
 	center: () => NoticeCenter,
 	write: (s: string) => void = (s) => {
@@ -441,7 +378,7 @@ export function installFatalExitDump(
 	on: (fn: (code: number) => void) => void = (fn) => process.once("exit", fn),
 ): void {
 	const g = globalThis as Record<symbol, unknown>;
-	if (g[EXIT_DUMP_SLOT] === true) return; // once per process (reload-safe)
+	if (g[EXIT_DUMP_SLOT] === true) return;
 	g[EXIT_DUMP_SLOT] = true;
 	on((code) => {
 		try {

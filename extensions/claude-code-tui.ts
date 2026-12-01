@@ -61,15 +61,9 @@ const gray = (s: string) => `\x1b[38;2;153;153;153m${s}\x1b[39m`;
 export default function (pi: ExtensionAPI) {
 	const prefsPath = defaultPrefsPath();
 
-	// cc-notices (spec 2026-10-13): process-wide center + DEC-N11 guard
-	// Mode loads once; afterwards only /notice mode … changes it. The
-	// fatal-exit dump is registered once per process (DEC-N9).
 	const noticeCenter = sharedNoticeCenter();
 	noticeCenter.setMode(resolveNoticeMode(loadPrefs(prefsPath).notices?.mode));
 	installFatalExitDump(() => noticeCenter);
-	// `repaint` is bound to the session's requestRender right after the
-	// session exists; before that the taps' quiet fallback is a no-op —
-	// harmless: startup notices repaint via the host's own ui anyway (S1).
 	const noticeTaps =
 		typeof InteractiveMode?.prototype?.showError === "function"
 			&& typeof InteractiveMode?.prototype?.showWarning === "function"
@@ -84,7 +78,6 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	// Thinking-block preference probe (tip gate; session owns the tip)
 	const settingsPath = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 	const thinkingPrefExplicit = (): boolean => {
 		try {
@@ -96,10 +89,6 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// --- P0-2: one core-bus client for the three channels (notifications /
-	// obs sites / display.footer); the session activates/closes it. The
-	// notification sink and repaint hook are bound to the session right
-	// after it exists (holders keep the adapters stable). ---
 	const obsAdapter = createObsAdapter((sites: readonly ObsSavingsSite[]) => {
 		pi.appendEntry("cc-tui/observation-packed", { sites });
 	});
@@ -107,8 +96,6 @@ export default function (pi: ExtensionAPI) {
 	let repaint: () => void = () => {};
 	const coreFooterChannel = createFooterChannel(() => repaint());
 
-	// --- Subagent presentation bridge (spec P3): the CC fleet drawing over
-	// pi-subagents' presentation seam; degraded to native on any failure. ---
 	const subagentBridge = new SubagentPresentationBridge({
 		events: pi.events,
 		surfaces: { fleet: drawCcFleetFrame, async: drawCcAsyncFrame },
@@ -117,9 +104,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// Compact CC-style user bars: pi's rebuild() adds a Markdown child built
-	// with paddingY=1 (a blank row above and below the bar). Wrapper-style
-	// patch zeroes the child's paddingY after the native rebuild runs.
+	// pi's rebuild() adds a Markdown child with paddingY=1 (a blank row
+	// above and below the bar); the patch zeroes it after the native run.
 	const userBarAdapter = new PrototypeMethodAdapter({
 		proto: UserMessageComponent.prototype,
 		method: "rebuild",
@@ -133,11 +119,10 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// --- CC-style skill invocation ORDER (spec 2026-10-22): user bubble
-	// (full typed "/skill:name args") BEFORE the ⏺ Skill(name) row. pi
-	// renders skill-first with an args-only bubble (and none at all without
-	// args). DEC-N11 guard mirrors the notice taps (the method is private in
-	// pi's d.ts, so the guard reads it through a typed view). ---
+	// CC-style order: user bubble (typed "/skill:name args") BEFORE the
+	// ⏺ Skill(name) row — pi natively renders skill-first with an
+	// args-only bubble. addMessageToChat is private in pi's d.ts, so the
+	// guard reads it through a typed view.
 	const interactiveModeProto = (InteractiveMode as unknown as {
 		prototype?: { addMessageToChat?: unknown };
 	}).prototype;
@@ -151,7 +136,6 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	// P2-1: the session owns every mutable state + lifecycle.
 	const uiOf = (ctx: unknown): UiSlots => {
 		const c = ctx as ExtensionContext & {
 			sessionManager?: { getSessionId?: () => string; getBranch?: () => unknown[] };
@@ -186,9 +170,6 @@ export default function (pi: ExtensionAPI) {
 			createNotificationAdapter((m, l) => notifySink(m, l)),
 			obsAdapter.adapter,
 			coreFooterChannel.adapter,
-			// P1-2 step 2: core publishes a new usage object AFTER this
-			// session's own message_end refresh point in cctui-first order —
-			// the bus snapshot hook re-refreshes the statusline input.
 			{ onAttach: () => session.onBusSnapshot(), onSnapshot: () => session.onBusSnapshot() },
 		],
 	});
@@ -224,21 +205,14 @@ export default function (pi: ExtensionAPI) {
 		thinkingPrefExplicit,
 		pickRunVerb: weightedVerbSample,
 	});
-	// Bind the sinks to the session (UiSlots stay current across session
-	// switches; the footer repaint rides the session's dock).
 	notifySink = session.displayNotification;
 	repaint = () => session.requestRender();
 	session.coreFooterLines = () => coreFooterChannel.lines();
 
-	// CC tool rows via the official renderer channel (pi >= 1.0.1)
-	// One resolver replaces the two pre-1.0 mechanisms. pi consults it per
-	// ToolExecutionComponent construction, passing next() = what the remaining
-	// resolvers, the registered tool, then pi's builtin renderer table would
-	// use. Merging keeps every slot we don't own at its next() value; execute
-	// is never touched (pure display layer). Spec: 2026-10-03-migration.
-	// P1-1 R2: name → parameter schema cache for the generic summaries;
-	// refreshed at session_start / enable / mcp_servers_change — the resolver
-	// and renderers only READ it.
+	// CC tool rows via the official renderer channel (pi >= 1.0.1): pi
+	// consults the resolver per ToolExecutionComponent construction; next()
+	// chains the remaining resolvers, the registered tool, then pi's
+	// builtin renderer table.
 	let toolSchemas = new Map<string, import("./lib/tool-summary.ts").ToolParamSchema>();
 	const refreshToolSchemas = (): void => {
 		try {
@@ -248,14 +222,12 @@ export default function (pi: ExtensionAPI) {
 			}
 			toolSchemas = next;
 		} catch {
-			// getAllTools unavailable (early load window) — keep the last cache
 		}
 	};
 	const schemaFor = (name: string): import("./lib/tool-summary.ts").ToolParamSchema | undefined => toolSchemas.get(name);
 	if (typeof pi.registerToolRenderer !== "function") {
-		// Loud guard, no silent optional-chain no-op (spec DEC-02): on pi 0.x
-		// the extension still loads (git installs don't enforce peers), so say
-		// why the tool rows stay stock. Register-time only, never per render.
+		// On pi 0.x the extension still loads (git installs don't enforce
+		// peers) — say why the tool rows stay stock.
 		console.warn("[claude-tui] pi >= 1.0.1 required for CC tool rows (registerToolRenderer missing) — tool rows stay stock");
 	} else {
 		pi.registerToolRenderer((toolName, next) => {
@@ -272,16 +244,13 @@ export default function (pi: ExtensionAPI) {
 				toolName,
 			});
 			if (!plan) {
-				// DEC-S3 (spec 2026-11-03): 仅切换窗口的 auto 让路置指纹标志
-				// （off/never-active 不置 —— 防假通报；setup 补打，per-process-once）。
 				if (decision.phase === "window" && decision.toolRowsEnabled && !decision.forced) {
 					session.flagSuspiciousYield();
 				}
 				return orig;
 			}
-			// Call factory — MCP badge / builtin seven / third-party + then_run
-			// (TR D2/D3). P1-1 R4/R5: the proxy shape resolves only once args
-			// are visible here (the resolver itself never sees args).
+			// The resolver never sees args — the proxy shape resolves only
+			// once args are visible here.
 			const callFactory = (args: unknown, theme: unknown, rctx?: { isError?: boolean; isPartial?: boolean }) => {
 				const mcpName = mcpDisplayName(toolName, args);
 				const call = ccCall(
@@ -293,18 +262,13 @@ export default function (pi: ExtensionAPI) {
 					// CC's userFacingName suffix (`server - tool (MCP)`).
 					mcpName ? "(MCP)" : undefined,
 				);
-				// TR D3: fused write/edit calls carry then_run — in force mode
-				// the core's own call badge is replaced by the CC row, so the
-				// badge is re-stated here as a dim second row.
 				const cmd = (args as { then_run?: { command?: string } } | null | undefined)?.then_run?.command;
 				return ccThenRunCall(theme as CCTheme, call, cmd);
 			};
-			// Result factory: direct CC renderer (spec 8.4). obs_recall results
-			// are shaped first (details-first, P1-1 R3); renderResult has NO
-			// args parameter of its own, so proxy MCP result titles fall back to
-			// the bare tool name — never a module-level "last args" guess. The
-			// 4th argument is pi's full ToolRenderContext (args/cwd/state ride on
-			// it for the read-image size).
+			// renderResult has no args parameter of its own — proxy MCP result
+			// titles fall back to the bare tool name, never a module-level
+			// "last args" guess. The 4th argument is pi's full
+			// ToolRenderContext (args/cwd/state ride on it).
 			const resultFactory = (
 				result: unknown,
 				options: { expanded?: boolean },
@@ -339,9 +303,8 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 
-	// bg-shell task-status pseudo tool row (BG-ENTRY-03): core appends the
-	// display-only entry, THIS package renders it (core registers no renderer
-	// — first-wins lookup would shadow us). Renderers never throw.
+	// Core appends the display-only bg-shell task entry but registers no
+	// renderer of its own — this package renders it.
 	pi.registerEntryRenderer<import("./lib/bg-task-row.ts").BgTaskEventData>("cc-core-bg-shell-task", (entry, _options, theme) => ({
 		invalidate() {},
 		render(width: number): string[] {
@@ -355,8 +318,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	}));
 
-	// OBS-09-SITES packed entries: display-only CustomEntry rendered in the
-	// conversation flow (registered at load; renderers never throw).
 	pi.registerEntryRenderer<{ sites: ObsSavingsSite[] }>("cc-tui/observation-packed", (entry, _options, theme) => ({
 		invalidate() {},
 		render(width: number): string[] {
@@ -370,14 +331,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	}));
 
-	// cc-tui/notices snapshots (spec 2026-10-13 DEC-N6): one-row collapse,
-	// guttered full-text expansion. Global ctrl+o is the main channel (the
-	// host rebuilds this renderer with a new `expanded`); clicking is a
-	// fullscreen-only auxiliary that flips a local override keyed by the
-	// stable entry object — a later global toggle (atGlobal mismatch)
-	// invalidates it (DEC-N6 / S6). `expanded` is resolved PER RENDER (the
-	// override must survive a repaint without a rebuild), so the click also
-	// clears the width cache. Render never throws (AGENTS trap 1).
+	// Global ctrl+o makes the host rebuild this renderer with a new
+	// `expanded`; clicking is a fullscreen-only auxiliary.
 	const noticeExpansion = createNoticeExpansionTracker();
 	pi.registerEntryRenderer<{ v: 1 }>("cc-tui/notices", (entry, options, theme) => {
 		const globalExpanded = options.expanded === true;
@@ -402,7 +357,6 @@ export default function (pi: ExtensionAPI) {
 			return { handled: true };
 		});
 	});
-	// Event routing (handlers stay thin; the session owns behavior)
 	pi.on("session_start", async (_event, ctx) => {
 		session.onSessionStart(ctx);
 		if (session.isEnabled()) refreshToolSchemas(); // P1-1 R2 — TUI sessions only
@@ -420,11 +374,8 @@ export default function (pi: ExtensionAPI) {
 		if (session.isEnabled()) refreshToolSchemas();
 	});
 
-	// Commands (state changes live in the session)
 	const toggleReplica = (ctx: { ui: { notify(m: string, t: "info"): void } }) => {
 		const enabled = session.toggle(ctx);
-		// DEC-N7/N11: off removes the cc-footer (and the quiet chip with
-		// it) — unread notices must not vanish silently.
 		let unreadHint = "";
 		if (!enabled) {
 			const un = noticeCenter.unread();
@@ -448,9 +399,6 @@ export default function (pi: ExtensionAPI) {
 		};
 	};
 
-	// Effort-style config window: select loop until Esc; every arm routes
-	// through the existing session setters so persisted prefs stay consistent
-	// with the individual /claude-* commands.
 	const openSettingsMenu = async (ctx: {
 		ui: {
 			select(t: string, o: string[]): Promise<string | undefined>;
@@ -519,10 +467,8 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify("Usage: /claude-tui [on|off|toggle]", "info");
 				return;
 			}
-			// Bare command: effort-style settings window when a picker exists;
-			// keep the legacy bare-toggle as the non-interactive fallback. RPC
-			// ctx reports hasUI + select but waits on extension_ui_request with
-			// no timeout — gate on the real TUI mode.
+			// RPC ctx reports hasUI + select but waits on extension_ui_request
+			// with no timeout — gate on the real TUI mode.
 			if (!ctx.hasUI || ctx.mode !== "tui" || typeof ctx.ui.select !== "function") {
 				toggleReplica(ctx);
 				return;
@@ -556,8 +502,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// cc-notices viewer (spec 2026-10-13 §2.2-5): snapshot → CustomEntry;
-	// mode persists via savePrefs (read-modify-write, sibling keys kept).
 	pi.registerCommand("notice", {
 		description: "Notices log: view captured errors/warnings | clear | mode compact|quiet|off",
 		handler: async (args, ctx) => {
@@ -582,14 +526,12 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify("No notices captured in this pi process", "info");
 				return;
 			}
-			// Non-empty even when everything is already read: the user asked.
 			pi.appendEntry("cc-tui/notices", buildNoticeSnapshot(noticeCenter, Date.now()));
 			noticeCenter.markRead();
 			repaint();
 		},
 	});
 
-	// Plan SL4: CC-compatible statusline (external script; JSON on stdin).
 	pi.registerCommand("claude-statusline", {
 		description: "Statusline: on | off | badge on|off | set <command>",
 		handler: async (args, ctx) => {
@@ -602,8 +544,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// Assistant/user markdown styling lives in lib/cc-markdown.ts; this
-	// transformer only routes by message type.
 	pi.registerMarkdownTransformer((markdown, { messageType, availableWidth }) => {
 		if (messageType === "assistant") return assistantWhiteText(markdown);
 		if (messageType !== "user") return markdown;

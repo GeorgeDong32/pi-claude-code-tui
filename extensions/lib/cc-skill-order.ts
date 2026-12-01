@@ -1,41 +1,12 @@
-/**
- * CC-style skill invocation ORDER (spec 2026-10-22).
- *
- * pi renders an expanded skill (`/skill:name args`) as: skill row FIRST,
- * then an args-only user bubble — the typed "/skill:name" prefix disappears
- * and the tool row reads ABOVE the user's message (and with no args, no
- * bubble at all: the typed command leaves no trace). Claude Code keeps the
- * user bubble first with the FULL typed text, then the Skill row
- * (SkillTool/UI.tsx):
- *
- *   ❯ /skill:diagnosing-bugs 测试
- *
- *   ⏺ Skill(diagnosing-bugs) (ctrl+o to expand)
- *
- * Wrapper patch on InteractiveMode.addMessageToChat — the single choke
- * point for both initial history render and incremental message_start
- * appends. After the original runs, THIS call's appended slice
- * children[before..after) is reordered:
- *
- *   with args: [lead?, skill, spacer, user] → [lead?, user("/skill:name args"), spacer, skill]
- *   no args:   [lead?, skill]               → [lead?, user("/skill:name"), spacer(1), skill]
- *
- * (the no-args bubble is synthesized — pi renders no user bubble there.)
- *
- * Display layer only: the transcript entry keeps pi's expanded skill-block
- * text; the model never sees a difference. Multi-skill expansion semantics
- * (leading /skill: only) are pi core and stay untouched.
- */
 import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Spacer } from "@earendil-works/pi-tui";
 import { PrototypeMethodAdapter } from "./pi-proto-adapter.ts";
 
-// Duck shapes only — jiti's moduleCache:false can hand us a second module
-// instance where instanceof fails (AGENTS trap 4).
+// Duck-typed: jiti's moduleCache:false can hand over a second module instance, so instanceof fails.
 interface SkillInvocationNode {
 	skillBlock: { name: string; userMessage?: string };
 	setExpanded?: unknown;
-	/** Instance marker: this skill row already went through a reorder pass. */
+
 	__ccSkillOrderApplied?: boolean;
 }
 
@@ -44,7 +15,6 @@ interface UserMessageNode {
 	rebuild(): void;
 }
 
-/** Native SkillInvocationMessageComponent shape (skillBlock + setExpanded). */
 export function isSkillInvocationNode(node: unknown): node is SkillInvocationNode {
 	if (node === null || typeof node !== "object") return false;
 	const block = (node as { skillBlock?: unknown }).skillBlock;
@@ -56,7 +26,6 @@ export function isSkillInvocationNode(node: unknown): node is SkillInvocationNod
 	);
 }
 
-/** Native UserMessageComponent shape (text + rebuild). */
 export function isUserMessageNode(node: unknown): node is UserMessageNode {
 	if (node === null || typeof node !== "object") return false;
 	return (
@@ -65,23 +34,16 @@ export function isUserMessageNode(node: unknown): node is UserMessageNode {
 	);
 }
 
-/** Builds the no-args user bubble; null / throw = keep native layout. */
 export type UserBubbleFactory = (text: string) => UserMessageNode | null;
 
 interface SkillOrderDeps {
 	makeUserBubble?: UserBubbleFactory;
 }
 
-/**
- * Rewrite one appended slice. Returns the replacement rows, or null when the
- * slice is not a native skill append (leave children untouched). Never
- * throws outward beyond what callers already swallow.
- */
+// pi renders an expanded skill as [skill row, args-only user bubble]; with no args there is no bubble, so one is synthesized.
 function rewriteSkillSlice(slice: unknown[], deps: SkillOrderDeps): unknown[] | null {
 	const n = slice.length;
-	// with-args: [lead?, skill, x, user] — identity via user.text ===
-	// skillBlock.userMessage also makes a second pass over the same nodes a
-	// no-match (text already carries the /skill: prefix).
+
 	if (n >= 3) {
 		const user = slice[n - 1];
 		const skill = slice[n - 3];
@@ -91,18 +53,16 @@ function rewriteSkillSlice(slice: unknown[], deps: SkillOrderDeps): unknown[] | 
 				const previous = user.text;
 				user.text = `/skill:${skill.skillBlock.name} ${user.text}`;
 				try {
-					user.rebuild(); // flows through the userBar patch like native rebuilds
+					user.rebuild();
 				} catch {
-					user.text = previous; // keep render consistent with the stale children
+					user.text = previous;
 				}
 				skill.__ccSkillOrderApplied = true;
 				return [...slice.slice(0, n - 3), user, slice[n - 2], skill];
 			}
 		}
 	}
-	// no-args: [lead?, skill] — pi renders no user bubble at all; synthesize
-	// the CC one from the typed command shape. The instance marker guards
-	// against any pathological re-entry injecting a second bubble.
+
 	if (n >= 1) {
 		const skill = slice[n - 1];
 		if (
@@ -119,11 +79,6 @@ function rewriteSkillSlice(slice: unknown[], deps: SkillOrderDeps): unknown[] | 
 	return null;
 }
 
-/**
- * Reorder the slice this addMessageToChat call appended:
- * children[before..length). Returns true when the slice was rewritten.
- * Total: any internal failure leaves the native layout in place.
- */
 export function reorderAppendedSkillBlock(
 	children: unknown[],
 	before: number,
@@ -138,7 +93,7 @@ export function reorderAppendedSkillBlock(
 		children.splice(before, after - before, ...rewritten);
 		return true;
 	} catch {
-		return false; // native order stays
+		return false;
 	}
 }
 
@@ -147,11 +102,6 @@ export interface SkillOrderPatch {
 	restore(): void;
 }
 
-/**
- * Wrap InteractiveMode.prototype.addMessageToChat (DEC-N11: the entry
- * checks the method exists before calling this factory). See the module
- * header for the DEC-N4 exemption this body relies on.
- */
 export function createSkillOrderPatch(proto: object): SkillOrderPatch {
 	const adapter = new PrototypeMethodAdapter({
 		proto,
@@ -165,11 +115,10 @@ export function createSkillOrderPatch(proto: object): SkillOrderPatch {
 			try {
 				original?.apply(host, [...args]);
 			} catch {
-				// DEC-N4 exemption: swallow the native failure — the adapter's
-				// degrade path would replay the append (double chat append).
+
 				return;
 			}
-			// Total by construction: every post-original step swallows inside.
+
 			reorderAppendedSkillBlock(children, before, {
 				makeUserBubble: (text) => {
 					const host_ = host as {
@@ -189,7 +138,7 @@ export function createSkillOrderPatch(proto: object): SkillOrderPatch {
 							>[3],
 						) as unknown as UserMessageNode;
 					} catch {
-						return null; // keep native layout (skill row only)
+						return null;
 					}
 				},
 			});

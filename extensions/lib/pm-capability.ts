@@ -1,22 +1,13 @@
-/**
- * Consumer side of the permission-modes capability channel: pm publishes a
- * single typed, versioned object on globalThis.__piPermissionModes; the
- * legacy untyped keys (__pmWorkingStats string with a literal prefix, and
- * the env-var mode channel) remain as fallbacks for one compatibility
- * cycle.
- */
-
-/** Duck-typed mirror of pm's PmCapability. */
+// pm publishes a typed, versioned object on globalThis.__piPermissionModes; legacy untyped keys remain as fallbacks.
 export interface PmCapabilityLike {
 	version?: number;
 	active?: boolean;
 	mode?: string;
 	workingStats?: string | null;
-	/** DC1: mode presentation material single-sourced from core's MODE_META. */
+
 	meta?: Readonly<Record<string, { icon: string; label: string; role: string }>>;
 }
 
-/** Duck-typed mirror of one mode's presentation material. */
 export interface PmModeMeta {
 	icon: string;
 	label: string;
@@ -24,11 +15,12 @@ export interface PmModeMeta {
 }
 
 export interface PmStatus {
-	/** Stats segment without parentheses, e.g. "↑1.2k · ↓300 · $0.012". */
+
 	workingStats: string;
-	/** Current permission mode ("ask" | "plan" | "auto" | "bypass"), "" if unknown. */
+
 	mode: string;
-	/** Mode presentation material from the bus projection; absent on older cores. */
+
+	// Absent on older cores.
 	meta?: Readonly<Record<string, PmModeMeta>>;
 }
 
@@ -41,7 +33,6 @@ function isVersioned(value: PmCapabilityLike | undefined): value is PmCapability
 	return value?.version !== undefined && value.version >= 1;
 }
 
-/** Duck-typed mirror of the bus snapshot's modes channel (primary source). */
 interface SnapshotLike {
 	version?: number;
 	modes?: {
@@ -56,16 +47,7 @@ function readLegacyStats(globalStore: Record<string, unknown>): string {
 	return typeof legacy === "string" && legacy.length > 0 ? legacy.replace(/^\(/, "").replace(/\)$/, "") : "";
 }
 
-/**
- * Read pm's published status with the full fallback chain — a PURE read:
- * no subscription side effects. Since P0-2 the subscription lifecycle
- * lives in lib/core-bus.ts (activate/retry/close); this read never hides
- * an attach.
- */
 export function readPmStatus(globalStore: Record<string, unknown> = globalThis as never): PmStatus {
-	// DC5: the bus snapshot itself is the primary source (v1+; always-full
-	// stats under DC5 cores). The legacy projection below stays for older
-	// core builds until the version-gated removal window closes.
 	const snap = globalStore[SNAPSHOT_KEY] as SnapshotLike | undefined;
 	if (snap?.version !== undefined && snap.version >= 1 && snap.modes) {
 		const m = snap.modes;
@@ -93,43 +75,24 @@ export function readPmStatus(globalStore: Record<string, unknown> = globalThis a
 			...(capability.meta ? { meta: capability.meta } : {}),
 		};
 	}
-	// Older pm builds: legacy untyped keys.
 	const legacy = globalStore[LEGACY_STATS_KEY];
 	const workingStats =
 		typeof legacy === "string" && legacy.length > 0 ? legacy.replace(/^\(/, "").replace(/\)$/, "") : "";
 	return { workingStats, mode: process.env[PM_MODE_ENV]?.trim() ?? "" };
 }
 
-/** Publish this extension's presence for pm's suppression probe (B7).
- * Spec P0-2: subscription-managed presence lives in lib/core-bus.ts
- * (createCoreBusClient handles declare/withdraw with ownership); this
- * helper remains for direct probe scenarios only. */
+// With notificationsConsumer set, core stops its direct ctx.ui.notify forward (older cores keep the forward).
 export function publishCcTuiCapability(globalStore: Record<string, unknown> = globalThis as never): void {
-	// DC5b: notificationsConsumer declares that this build consumes the
-	// core bus's notification tail queue itself — core then stops its
-	// direct ctx.ui.notify forward for us (version negotiation, no
-	// double display; older cores keep the forward).
+
 	globalStore.__piCcTui = { version: 1, active: true, notificationsConsumer: true };
-	// Legacy key (one compatibility cycle for older pm builds).
 	globalStore.__ccTuiActive = true;
 }
-
-// DC5b: notification tail-queue adapter.
-// Diff the bounded tail queue by lastSeenId, starting from the handoff
-// cursor (max id at presence declaration on the same bus; 0 after a bus
-// change). Both load orders (cctui-first and core-first) are handled by
-// the core-bus client's retry points.
 
 import type { CoreBusAdapter, CoreBusHandoff, CoreSnapshotLike } from "./core-bus.ts";
 
 type NotificationItem = { id: number; level: string; msg: string };
 
-/**
- * Consume the core notification tail queue through a core-bus client.
- * Display failures advance the cursor anyway (one attempt per item, no
- * blocking, no replay loop) — the queue has no ACK, so this is "attempted",
- * not "shown".
- */
+// core's queue has no ACK: a display attempt is final and failures are not replayed.
 export function createNotificationAdapter(display: (msg: string, level: string) => void): CoreBusAdapter {
 	let cursor = 0;
 	const consume = (snapshot: CoreSnapshotLike | undefined): void => {
@@ -145,15 +108,11 @@ export function createNotificationAdapter(display: (msg: string, level: string) 
 			try {
 				display(item.msg, item.level);
 			} catch {
-				// Stale sink: drop this one rather than replay-loop.
 			}
 		}
 	};
 	return {
 		onAttach(snapshot: CoreSnapshotLike, handoff: CoreBusHandoff) {
-			// B3: same bus → continue from the declaration cursor (the
-			// fallback already showed earlier items); new bus → its queue
-			// was never displayed (our presence suppressed both paths).
 			cursor = handoff.sameBusAsPresence ? handoff.presenceMaxNotifyId : 0;
 			consume(snapshot);
 		},

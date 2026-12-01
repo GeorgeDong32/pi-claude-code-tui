@@ -36,7 +36,7 @@ No build step, no lint. Development uses pnpm (`packageManager` pins 10.x; do no
 7. `~/.pi/agent/claude-tui.json` is a shared file: write only through `savePrefs()` (read-modify-write + atomic replace).
 8. Use `visibleWidth` / `truncateToWidth` for width math; hand-rolled ANSI stripping must handle APC sequences.
 9. `unref()` every timer; blink only while the editor is focused; non-forced `requestRender()`.
-10. In a notice tap the original call must be the last step, and the tap only rewrites the display string handed to the host; this package's own feedback uses info-level `notify` only. The single exemption is documented at the top of `lib/pi-proto-adapter.ts`.
+10. In a notice tap the original call must be the last step, and the tap only rewrites the display string handed to the host; this package's own feedback uses info-level `notify` only. The single exemption and its reason are in docs/ARCHITECTURE.en.md §8.
 11. Never reuse these environment switches: `CC_TUI_TOOL_ROWS`, `PERMISSION_MODES_INHERITED_MODE`, `OVERRIDE_TERM_WIDTH`.
 
 ## Commits and docs

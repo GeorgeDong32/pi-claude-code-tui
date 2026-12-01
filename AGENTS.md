@@ -36,7 +36,7 @@ node scripts/bench-statusline.mjs           # 改了 statusline 就跑一下
 7. `~/.pi/agent/claude-tui.json` 是共享文件，写入只走 `savePrefs()` 的 read-modify-write + 原子替换。
 8. 宽度计算用 `visibleWidth` / `truncateToWidth`；自写 ANSI 剥离记得 APC 序列。
 9. 定时器 `unref()`；blink 只在编辑器 focused 时翻转；非强制 `requestRender()`。
-10. notice tap 的 original 调用必须是最后一步，tap 只改传给宿主的显示字符串；本包内部反馈只用 info 级 `notify`。唯一豁免见 `lib/pi-proto-adapter.ts` 头注释。
+10. notice tap 的 original 调用必须是最后一步，tap 只改传给宿主的显示字符串；本包内部反馈只用 info 级 `notify`。唯一豁免及其原因见 docs/ARCHITECTURE.md §8。
 11. 环境开关不要挪用：`CC_TUI_TOOL_ROWS`、`PERMISSION_MODES_INHERITED_MODE`、`OVERRIDE_TERM_WIDTH`。
 
 ## 提交与文档
