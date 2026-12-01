@@ -3,23 +3,12 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { MouseRegion } from "@earendil-works/pi-tui";
 import {
 	
-	ccCall,
-	ccThenRunCall,
-	mcpArgsSummary,
-	mcpDisplayName,
-	callArgsFor,
+	createCcToolResolver,
 	createWidthCache,
-	dotStatus,
 	type CCTheme,
-	ccResult,
-	displayToolName,
-	obsRecallDisplayView,
 	packedEventRows,
-	readImageBytes,
-	type ToolRenderContextLike,
 } from "./lib/cc-rows.ts";
 import { bgTaskRows } from "./lib/bg-task-row.ts";
-import { isBuiltinToolName, planResolverTakeover } from "./lib/takeover-rules.ts";
 import { assistantWhiteText, userMessageBar } from "./lib/cc-markdown.ts";
 import { patchCompactionRow, restoreCompactionRow } from "./lib/cc-compaction-row.ts";
 import { patchApiErrorRow, restoreApiErrorRow } from "./lib/cc-api-error-row.ts";
@@ -171,84 +160,18 @@ export default function (pi: ExtensionAPI) {
 	// consults the resolver per ToolExecutionComponent construction; next()
 	// chains the remaining resolvers, the registered tool, then pi's
 	// builtin renderer table.
-	const schemaFor = (name: string): import("./lib/tool-summary.ts").ToolParamSchema | undefined => session.schemaFor(name);
-
 	if (typeof pi.registerToolRenderer !== "function") {
 		// On pi 0.x the extension still loads (git installs don't enforce
 		// peers) — say why the tool rows stay stock.
 		console.warn("[claude-tui] pi >= 1.0.1 required for CC tool rows (registerToolRenderer missing) — tool rows stay stock");
 	} else {
-		pi.registerToolRenderer((toolName, next) => {
-			const orig = next();
-			const decision = session.toolRowsDecisionInput();
-			const plan = planResolverTakeover({
-				phase: decision.phase,
-				toolRowsEnabled: decision.toolRowsEnabled,
-				forced: decision.forced,
-				isMcp: mcpDisplayName(toolName) !== null,
-				isBuiltin: isBuiltinToolName(toolName),
-				hasOrigCall: Boolean(orig?.renderCall),
-				hasOrigResult: Boolean(orig?.renderResult),
-				toolName,
-			});
-			if (!plan) {
-				if (decision.phase === "window" && decision.toolRowsEnabled && !decision.forced) {
-					session.flagSuspiciousYield();
-				}
-				return orig;
-			}
-			// The resolver never sees args — the proxy shape resolves only
-			// once args are visible here.
-			const callFactory = (args: unknown, theme: unknown, rctx?: { isError?: boolean; isPartial?: boolean }) => {
-				const mcpName = mcpDisplayName(toolName, args);
-				const call = ccCall(
-					theme as CCTheme,
-					mcpName ?? displayToolName(toolName),
-					mcpName ? mcpArgsSummary(args) : callArgsFor(toolName, args, schemaFor),
-					dotStatus(rctx),
-					undefined,
-					// CC's userFacingName suffix (`server - tool (MCP)`).
-					mcpName ? "(MCP)" : undefined,
-				);
-				const cmd = (args as { then_run?: { command?: string } } | null | undefined)?.then_run?.command;
-				return ccThenRunCall(theme as CCTheme, call, cmd);
-			};
-			// renderResult has no args parameter of its own — proxy MCP result
-			// titles fall back to the bare tool name, never a module-level
-			// "last args" guess. The 4th argument is pi's full
-			// ToolRenderContext (args/cwd/state ride on it).
-			const resultFactory = (
-				result: unknown,
-				options: { expanded?: boolean },
-				theme: unknown,
-				rctx: ToolRenderContextLike & { isError?: boolean },
-			) => {
-				let displayResult: unknown = result;
-				if (toolName === "obs_recall") {
-					const view = obsRecallDisplayView(result);
-					if (view.header !== null) {
-						const content = (result as { content?: unknown[] } | null | undefined)?.content;
-						const kept = Array.isArray(content)
-							? content.filter((block) => !(block != null && typeof block === "object" && (block as { type?: string }).type === "text"))
-							: [];
-						displayResult = { ...(result as object), content: [{ type: "text", text: view.text }, ...kept] };
-					}
-				}
-				return ccResult(
-					theme as CCTheme,
-					mcpDisplayName(toolName) ?? displayToolName(toolName),
-					displayResult,
-					options,
-					Boolean(rctx?.isError),
-					() => readImageBytes(rctx),
-				);
-			};
-			return {
-				renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
-				renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
-				renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,
-			};
-		});
+		pi.registerToolRenderer(
+			createCcToolResolver({
+				decision: () => session.toolRowsDecisionInput(),
+				schemaFor: (name) => session.schemaFor(name),
+				onSuspiciousYield: () => session.flagSuspiciousYield(),
+			}),
+		);
 	}
 
 	// Core appends the display-only bg-shell task entry but registers no

@@ -3,6 +3,8 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { formatCcFileSize } from "./format.ts";
+import { isBuiltinToolName, planResolverTakeover, type ChannelPhase } from "./takeover-rules.ts";
+import type { ToolParamSchema } from "./tool-summary.ts";
 import { summarizeArgs } from "./tool-summary.ts";
 
 // keyText yields "" outside a host session; "ctrl+o" is pi's default tools-expand binding.
@@ -493,3 +495,89 @@ export const ccResult = (
 		return emit(lines.map(paint));
 	}
 };
+
+export interface CcToolResolverDeps {
+	decision(): { phase: ChannelPhase; toolRowsEnabled: boolean; forced: boolean };
+	schemaFor(name: string): ToolParamSchema | undefined;
+	onSuspiciousYield(): void;
+}
+
+type ResolverRenderer = { renderShell?: unknown; renderCall?: unknown; renderResult?: unknown };
+
+// The one resolver pi consults per ToolExecutionComponent construction (pi >= 1.0.1);
+// next() chains the remaining resolvers, the registered tool, then pi's builtin table.
+export function createCcToolResolver<R extends ResolverRenderer>(
+	deps: CcToolResolverDeps,
+): (toolName: string, next: () => R | undefined) => R | undefined {
+	return (toolName, next) => {
+		const orig = next();
+		const decision = deps.decision();
+		const plan = planResolverTakeover({
+			phase: decision.phase,
+			toolRowsEnabled: decision.toolRowsEnabled,
+			forced: decision.forced,
+			isMcp: mcpDisplayName(toolName) !== null,
+			isBuiltin: isBuiltinToolName(toolName),
+			hasOrigCall: Boolean(orig?.renderCall),
+			hasOrigResult: Boolean(orig?.renderResult),
+			toolName,
+		});
+		if (!plan) {
+			if (decision.phase === "window" && decision.toolRowsEnabled && !decision.forced) {
+				deps.onSuspiciousYield();
+			}
+			return orig;
+		}
+		// The resolver never sees args — the proxy shape resolves only
+		// once args are visible here.
+		const callFactory = (args: unknown, theme: unknown, rctx?: { isError?: boolean; isPartial?: boolean }) => {
+			const mcpName = mcpDisplayName(toolName, args);
+			const call = ccCall(
+				theme as CCTheme,
+				mcpName ?? displayToolName(toolName),
+				mcpName ? mcpArgsSummary(args) : callArgsFor(toolName, args, deps.schemaFor),
+				dotStatus(rctx),
+				undefined,
+				// CC's userFacingName suffix (`server - tool (MCP)`).
+				mcpName ? "(MCP)" : undefined,
+			);
+			const cmd = (args as { then_run?: { command?: string } } | null | undefined)?.then_run?.command;
+			return ccThenRunCall(theme as CCTheme, call, cmd);
+		};
+		// renderResult has no args parameter of its own — proxy MCP result
+		// titles fall back to the bare tool name, never a module-level
+		// "last args" guess. The 4th argument is pi's full
+		// ToolRenderContext (args/cwd/state ride on it).
+		const resultFactory = (
+			result: unknown,
+			options: { expanded?: boolean },
+			theme: unknown,
+			rctx: ToolRenderContextLike & { isError?: boolean },
+		) => {
+			let displayResult: unknown = result;
+			if (toolName === "obs_recall") {
+				const view = obsRecallDisplayView(result);
+				if (view.header !== null) {
+					const content = (result as { content?: unknown[] } | null | undefined)?.content;
+					const kept = Array.isArray(content)
+						? content.filter((block) => !(block != null && typeof block === "object" && (block as { type?: string }).type === "text"))
+						: [];
+					displayResult = { ...(result as object), content: [{ type: "text", text: view.text }, ...kept] };
+				}
+			}
+			return ccResult(
+				theme as CCTheme,
+				mcpDisplayName(toolName) ?? displayToolName(toolName),
+				displayResult,
+				options,
+				Boolean(rctx?.isError),
+				() => readImageBytes(rctx),
+			);
+		};
+		return {
+			renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
+			renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
+			renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,
+		} as R;
+	};
+}
