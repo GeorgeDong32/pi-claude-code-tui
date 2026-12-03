@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.11.3 (2026-12-04)
+
+### Changed — pi 1.8.0 compatibility (devDeps)
+- devDeps `^1.7.0` → `^1.8.0`（pi-coding-agent / pi-tui；pi-ai `^1.6.0` → `^1.8.0` 随之）。**零适配**：dist diff 确认 seam 不变（`tool-execution.js`、`assistant-message.js`、compaction、theme、`read.js` / `core/tools/index.js`、pi-tui `tui-main-screen.js`）；`core/extensions/types.d.ts` 只新增 `pi.appendUsage()`（subagent 用量入账，本包未用）；`InteractiveMode` 的 140 行变更集中在终端丢失处理（`handleTerminalLost`：记录 `terminal_lost` crash、dispose runtime、exit 129）与 /resume 树导航，不触及 showError / showWarning / addMessageToChat 三个 tap；pi-tui editor 把 shift+backspace / shift+delete 并入默认 keybinding（行为等价），markdown 新增 blockquote 文本样式上下文，keys 丢弃 C1 控制码。本包的致命退出 dump 挂在 `process.once("exit")`，与 pi 私有方法改名无关，写死终端已有 try/catch 兜底。typecheck + 451 项测试全绿；statusline in-process bench p95 0.005ms。
+
+### Changed — internals（渲染输出零变化）
+- 架构深化：`ReplicaSession` 成为唯一构造根（core-bus client / footer channel / notice center / schema 缓存自建）；`host-status.ts` 单一 read model 取代 5 处宿主状态读取；工具行 resolver 组装回 `cc-rows`；渲染纯化（`StatusFrame` + `renderStatusRow` / `renderFooterRows`，渲染路径的副作用钉在 session 的两个薄包装）；新增 `cc-style.ts` 样式表，`format.ts` 收口四条 token/cost 规则；statusline 一族只留 `StatuslineSource` seam。入口 `default()` 491 → 271 行，lib 模块 34 → 33，golden 字节不变。
+- `/claude-tui` 设置面板里切换 replica 时，提示与命令行一致地带上未读 notice 数（`— N unread notices: /notice`）。
+
 ## 1.11.2 (2026-11-28)
 
 ### Fixed (rows — subagent `args` container)
