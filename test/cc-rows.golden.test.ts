@@ -518,9 +518,11 @@ test("R-T4: native double/single underscore shapes unchanged (regression)", () =
 });
 
 test("R-T4 cross-check: display mirror agrees with the REAL core mcp-shape on shared samples", async (t) => {
-	let core: typeof import("../../pi-claude-code-core/lib/mcp-shape.ts");
+	// Built from parts so tsc does not resolve the sibling statically (CI has no checkout).
+	const spec = ["..", "..", "pi-claude-code-core", "lib", "mcp-shape.ts"].join("/");
+	let core: { knownServersSetFromEnv(): Set<string>; canonicalizeMcpShape(name: string, args: Record<string, unknown>, known: Set<string>): unknown };
 	try {
-		core = (await import("../../pi-claude-code-core/lib/mcp-shape.ts")) as typeof core;
+		core = await import(spec);
 	} catch {
 		// Sibling checkout absent (isolated CI): the mirror's own table tests
 		// above still pin the five shapes.
