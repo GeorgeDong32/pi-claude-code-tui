@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed — repo guardrails become checks; agent docs shrink (no user-facing change)
+- `pnpm run check` 新增 `scripts/lint-source.mjs`（7 条源码级规则：tab 缩进、`extensions/` 禁 `import.meta`/`__dirname`、`keyText()` 只在 `cc-style.ts`、文件写入只在 `prefs.ts`、定时器必须 `unref()`、pi 包只从根导入、入口无模块级状态）；`tsconfig` 改 `nodenext`，相对导入漏写 `.ts` 成为编译错误；GitHub Actions 在 push/PR 跑同一套门禁。
+- `AGENTS.md` 5014 → 3176 字节，只留检查抓不住的运行时护栏与判断性约定；`docs/ARCHITECTURE*.md` 去掉复述代码的导出/测试列与事件树（≈24.8 KB → 13–14 KB）；`docs/manual-verification.md` 只留人工清单，已执行记录移到 `docs/archive/`。
+- 默认 statusline 的进程内 scheduler 在创建定时器处即 `unref()`（行为不变）；golden 测试对 sibling `pi-claude-code-core` 的交叉检查改为运行时可选（无 sibling 时 CI 也能 typecheck）。
+
 ## 1.11.3 (2026-12-04)
 
 ### Changed — pi 1.8.0 compatibility (devDeps)
