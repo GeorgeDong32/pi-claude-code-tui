@@ -18,7 +18,7 @@ const readPhaseSnapshot = (): ChannelPhase | undefined =>
 const writePhaseSnapshot = (phase: ChannelPhase): void => {
 	(globalThis as unknown as PhaseSnapshotHolder)[PHASE_SNAPSHOT_KEY] = { phase };
 };
-import { thinkingToggleHint } from "./cc-rows.ts";
+import { thinkingToggleHint } from "./cc-style.ts";
 import { renderFooterRows as renderFooterFrame, renderStatusRow as renderStatusFrame, type StatusFrame, type StatusTheme } from "./cc-status-line.ts";
 import { readHostState, type HostState, type HostStateInput } from "./host-status.ts";
 import { RunStateMachine } from "./run-state.ts";

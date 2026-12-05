@@ -28,9 +28,9 @@ import {
 	strArg,
 	subagentCallSummary,
 	textOfResult,
-	thinkingToggleHint,
 	type CCTheme,
 } from "../extensions/lib/cc-rows.ts";
+import { thinkingToggleHint } from "../extensions/lib/cc-style.ts";
 
 const identity: CCTheme = { fg: (_c, s) => s, bold: (s) => s };
 

@@ -1,4 +1,4 @@
-import { keyText, renderDiff } from "@earendil-works/pi-coding-agent";
+import { renderDiff } from "@earendil-works/pi-coding-agent";
 import { CC_WHITE, expandKeyHint, GUTTER, RESET } from "./cc-style.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -300,8 +300,6 @@ export const subagentCallSummary = (rawArgs: Record<string, unknown>): string =>
 	if (scriptPath) return `workflow ${scriptPath.split("/").pop() || scriptPath}`;
 	return JSON.stringify(args);
 };
-
-export const thinkingToggleHint = (): string => keyText("app.thinking.toggle") || "ctrl+t";
 
 // CC ToolUseLoader.tsx: the running dot is dim and blinks; resolved dots take the success/error tokens.
 export type CCDotStatus = "running" | "success" | "error";

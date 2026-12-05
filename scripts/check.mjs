@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Unified gate: comment-hygiene lint + typecheck. `pnpm run check` must be
-// exit-0.
+// Unified gate: two lints + typecheck. `pnpm run check` must be exit-0.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

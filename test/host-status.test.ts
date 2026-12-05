@@ -157,6 +157,23 @@ test("readHostState: composes every reader and keeps the core usage object by re
 	assert.deepEqual(state.coreFooter, ["core footer row"]);
 });
 
+test("readHostState is a pure read: it never subscribes and never writes", () => {
+	const calls: string[] = [];
+	const spy = (name: string) => () => {
+		calls.push(name);
+		return () => {};
+	};
+	const store = {
+		[CORE_SNAPSHOT_KEY]: { version: 2, onChange: spy("onChange"), modes: { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } } },
+	};
+	const pi = { getThinkingLevel: () => "high", events: { on: spy("events.on") }, appendEntry: spy("appendEntry") };
+	const input = { ...baseInput({ store }), pi };
+	const before = JSON.stringify(store);
+	readHostState(input);
+	assert.deepEqual(calls, [], "no subscription, no write, no append");
+	assert.equal(JSON.stringify(store), before, "store untouched");
+});
+
 test("readHostState: an empty resolved pm mode falls back to the inherited-mode env var on every tier", () => {
 	const saved = process.env[PM_MODE_ENV];
 	process.env[PM_MODE_ENV] = "auto";

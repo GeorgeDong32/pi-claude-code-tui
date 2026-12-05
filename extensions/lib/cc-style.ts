@@ -13,5 +13,6 @@ export const GUTTER = "  ⎿  ";
 
 export const gray = (s: string): string => `${CC_DIM}${s}${RESET}`;
 
-// keyText yields "" outside a host session; "ctrl+o" is pi's default tools-expand binding.
+// keyText yields "" outside a host session; each hint names pi's default binding as its fallback.
 export const expandKeyHint = (): string => keyText("app.tools.expand") || "ctrl+o";
+export const thinkingToggleHint = (): string => keyText("app.thinking.toggle") || "ctrl+t";

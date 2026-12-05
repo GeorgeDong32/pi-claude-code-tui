@@ -89,7 +89,11 @@ export interface RunnerScheduler {
 }
 
 const realScheduler: RunnerScheduler = {
-	setTimeout: (fn, ms) => setTimeout(fn, ms) as unknown as RunnerTimerHandle,
+	setTimeout: (fn, ms) => {
+		const handle = setTimeout(fn, ms) as unknown as RunnerTimerHandle;
+		handle.unref?.();
+		return handle;
+	},
 	clearTimeout: (handle) => {
 		if (handle) clearTimeout(handle as NodeJS.Timeout);
 	},
