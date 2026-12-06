@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 execFileSync(process.execPath, [join(repoRoot, "scripts", "lint-comments.mjs")], { stdio: "inherit" });
+execFileSync(process.execPath, [join(repoRoot, "scripts", "lint-source.mjs")], { stdio: "inherit" });
 
 try {
 	execFileSync(join(repoRoot, "node_modules", ".bin", "tsc"), ["--noEmit"], { stdio: "inherit" });
