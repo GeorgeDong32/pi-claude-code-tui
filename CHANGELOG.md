@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.5 (2026-12-07)
 
 ### Fixed
 - **窄终端 / 分屏不再崩 TUI**：工具行（含超长 MCP 工具名、`↳ then_run` 行）、工具结果的计数行与 `Read N lines` / `Read image` / `(no content)` 行、Skill 行现在都截断到行宽。之前只要行比终端宽，pi-tui 就会在下一帧抛 `Rendered line exceeds terminal width` 并停掉 TUI。20 列下 `... +2 lines (ctrl+o to expand)` 这一行现在被截到 20 格（原来超宽 13 格）。
