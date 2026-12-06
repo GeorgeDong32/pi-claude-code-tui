@@ -188,6 +188,16 @@ const rules = [
 			}));
 		},
 	},
+	{
+		id: "oracle-property-only",
+		scope: (f) => f.endsWith(".oracle.ts"),
+		check(_file, _text, { code }) {
+			return [...code.matchAll(/(?:\b(?:fc\.assert|fc\.check|fc\.pre|test|it|describe)|\.prop)\(/g)].map((m) => ({
+				offset: m.index,
+				message: `${m[0]} registers no oracle test: give the law its own oracleProperty({ … }) (stands in for @tanstack/eslint-plugin-oracles, which cannot parse TypeScript 7)`,
+			}));
+		},
+	},
 ];
 
 let violations = 0;

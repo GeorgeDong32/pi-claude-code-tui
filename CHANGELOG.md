@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added — oracle test harness (`@tanstack/oracles`)
+- `test/cc-status-line.oracle.ts`：第一条 oracle，拥有状态行/页脚布局的宽度契约（行宽不超、不抛、右侧存活、有空间就右对齐、挤压保序、无右侧不补空格、badge 有空间就靠右）；`pnpm run test:oracles` 跑它（CI 同），`pnpm run gaps` 做变异 gap check。依赖 `@tanstack/oracles`（preview）、`fast-check`、`vitest`，oracle 文件用独立的 `vitest.oracle.config.ts`，不并入 `node --test` 套件。
+
 ### Fixed
 - 自定义 statusline 脚本输出的行现在会被截断到行宽（带 `…`）：之前原样进入页脚，行比终端宽时（窗口缩窄、分屏、长分支名）pi-tui 会在下一帧抛 `Rendered line exceeds terminal width` 并停掉整个 TUI。
 

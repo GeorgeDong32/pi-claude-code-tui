@@ -34,15 +34,25 @@
     "@earendil-works/pi-ai": "^1.8.0",
     "@earendil-works/pi-coding-agent": "^1.8.0",
     "@earendil-works/pi-tui": "^1.8.0",
+    "@tanstack/oracles": "^0.0.1",
     "@types/node": "^22.20.2",
-    "typescript": "^7.0.2"
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "test:oracles": "vitest run --config vitest.oracle.config.ts",
+    "gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --source extensions/lib/cc-status-line.ts,extensions/lib/statusline.ts --seed 7"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.0.1"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "protobufjs"
+    ]
   }
 }
