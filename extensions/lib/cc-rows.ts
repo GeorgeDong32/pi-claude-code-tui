@@ -421,6 +421,14 @@ export const createWidthCache = (): {
 	};
 };
 
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+// The row count wrapTextWithAnsi gives a line, without building the rows for a line nobody sees.
+const hiddenRows = (line: string, wrapW: number): number => {
+	if (PRINTABLE_ASCII.test(line)) return line.length <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
+	return visibleWidth(line) <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
+};
+
 export const ccResult = (
 	theme: CCTheme,
 	name: string,
@@ -430,6 +438,8 @@ export const ccResult = (
 	imageBytes?: () => number | undefined,
 	) => {
 	const wrapCache = createWidthCache();
+	let prepared: { plain: string[]; diff: string[] } | null = null;
+	let painted: string[] | null = null;
 	return {
 		invalidate() {
 			wrapCache.clear();
@@ -439,35 +449,50 @@ export const ccResult = (
 		},
 	};
 
+	// Nothing here depends on the row width, so a resize re-wraps without re-reading or re-painting.
+	function prepare(): { plain: string[]; diff: string[] } {
+		if (prepared) return prepared;
+		const output = textOfResult(result).replace(/\n+$/, "");
+		const plain = output ? output.split("\n") : [];
+		const diff = name === "edit" ? (result as { details?: { diff?: string } }).details?.diff : undefined;
+		prepared = { plain, diff: diff ? renderDiff(diff).split("\n") : [] };
+		return prepared;
+	}
+
+	function paint(s: string): string {
+		return isError ? theme.fg("error", s) : theme.fg("toolOutput", s);
+	}
+
 	function renderRows(width: number): string[] {
 		const gutter = theme.fg("dim", GUTTER);
 		const cont = GUTTER_CONT;
-		const paint = (s: string) => (isError ? theme.fg("error", s) : theme.fg("toolOutput", s));
+		const { plain, diff } = prepare();
 		const expandHint = theme.fg("dim", `(${expandKeyHint()} to expand)`);
+		const withGutter = (rows: readonly string[]): string[] => rows.map((l, i) => `${i === 0 ? gutter : cont}${l}`);
 
-		const emit = (logicalLines: string[]): string[] => {
-			const physical = gutterWrapRows(logicalLines, width, gutter);
-			if (options.expanded || physical.length <= MAX_RESULT_ROWS) {
-				return physical;
+		const emit = (logicalLines: readonly string[]): string[] => {
+			const wrapW = Math.max(10, width - GUTTER_CONT.length);
+			const rows: string[] = [];
+			let hidden = 0;
+			for (const line of logicalLines) {
+				if (!options.expanded && rows.length > MAX_RESULT_ROWS) {
+					// Past the collapse point a line contributes its row count only.
+					hidden += hiddenRows(line, wrapW);
+					continue;
+				}
+				rows.push(...wrapTextWithAnsi(line, wrapW));
 			}
-			const shown = physical.slice(0, MAX_RESULT_ROWS - 1);
-			const rows = [...shown];
-			rows.push(`${cont}${theme.fg("dim", `... +${physical.length - shown.length} lines`)} ${expandHint}`);
-			return rows;
+			if (options.expanded || rows.length + hidden <= MAX_RESULT_ROWS) return withGutter(rows);
+			const shown = withGutter(rows.slice(0, MAX_RESULT_ROWS - 1));
+			return [...shown, `${cont}${theme.fg("dim", `... +${rows.length + hidden - shown.length} lines`)} ${expandHint}`];
 		};
 
-		const output = textOfResult(result).replace(/\n+$/, "");
-		const lines = output ? output.split("\n") : [];
-
 		if (isError) {
-			return emit((lines.length ? lines : ["Error"]).map((l) => theme.fg("error", l)));
+			return emit(plain.length ? plain.map(paint) : [theme.fg("error", "Error")]);
 		}
 
 		if (name === "edit") {
-			const diff = (result as { details?: { diff?: string } }).details?.diff;
-			const logical = [lines[0] || "Updated file"];
-			if (diff) logical.push(...renderDiff(diff).split("\n"));
-			return emit(logical);
+			return emit([plain[0] || "Updated file", ...diff]);
 		}
 
 		if (name === "read" && !options.expanded) {
@@ -479,15 +504,16 @@ export const ccResult = (
 				return [`${gutter}${theme.fg("toolOutput", label)}`];
 			}
 			return [
-				`${gutter}${theme.fg("toolOutput", `Read ${lines.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
+				`${gutter}${theme.fg("toolOutput", `Read ${plain.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
 			];
 		}
 
-		if (lines.length === 0) {
+		if (plain.length === 0) {
 			return [`${gutter}${theme.fg("toolOutput", "(no content)")}`];
 		}
 
-		return emit(lines.map(paint));
+		if (painted === null) painted = plain.map(paint);
+		return emit(painted);
 	}
 };
 
