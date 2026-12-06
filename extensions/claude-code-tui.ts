@@ -26,6 +26,7 @@ import {
 	createNoticeTaps,
 	installFatalExitDump,
 	noticeEntryRows,
+	sharedNoticeCenter,
 	type NoticeMode,
 } from "./lib/cc-notices.ts";
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
@@ -117,7 +118,8 @@ export default function (pi: ExtensionAPI) {
 		prefsPath,
 		pickRunVerb: weightedVerbSample,
 	});
-	installFatalExitDump(() => session.notices);
+	// A process-lifetime exit hook must not keep the first session alive: the center is a global singleton.
+	installFatalExitDump(sharedNoticeCenter);
 
 	// CC tool rows via the official renderer channel (pi >= 1.0.1): pi
 	// consults the resolver per ToolExecutionComponent construction; next()
