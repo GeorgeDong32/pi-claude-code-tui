@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.4 (2026-12-06)
 
 ### Added — oracle test harness (`@tanstack/oracles`)
 - `test/cc-status-line.oracle.ts`：第一条 oracle，拥有状态行/页脚布局的宽度契约（行宽不超、不抛、右侧存活、有空间就右对齐、挤压保序、无右侧不补空格、badge 有空间就靠右）；`pnpm run test:oracles` 跑它（CI 同），`pnpm run gaps` 做变异 gap check。依赖 `@tanstack/oracles`（preview）、`fast-check`、`vitest`，oracle 文件用独立的 `vitest.oracle.config.ts`，不并入 `node --test` 套件。
