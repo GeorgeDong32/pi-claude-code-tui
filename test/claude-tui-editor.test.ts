@@ -61,6 +61,7 @@ test("editor blink timer: at most one live timer, unref'd, released to zero", ()
 	withTrackedTimers((liveCount, handles) => {
 		const renderCount = { count: 0 };
 		const editor = makeEditor(renderCount);
+		editor.focused = true;
 		editor.render(80);
 		editor.render(80);
 		editor.render(80);
@@ -82,6 +83,7 @@ test("editor blink timer: 20 replace cycles leak nothing", () => {
 		for (let cycle = 0; cycle < 20; cycle++) {
 			const renderCount = { count: 0 };
 			const editor = makeEditor(renderCount);
+			editor.focused = true;
 			editor.render(80);
 			assert.equal(liveCount(), 1, `cycle ${cycle}: exactly one timer while live`);
 			editor.release(); // what the entry does before replacing
@@ -94,6 +96,7 @@ test("editor blink timer: release is idempotent", () => {
 	withTrackedTimers((liveCount) => {
 		const renderCount = { count: 0 };
 		const editor = makeEditor(renderCount);
+		editor.focused = true;
 		editor.render(80);
 		editor.release();
 		editor.release();
@@ -102,24 +105,24 @@ test("editor blink timer: release is idempotent", () => {
 	});
 });
 
-test("editor blink timer: ticks while unfocused never request renders", () => {
-	withTrackedTimers((_liveCount, handles) => {
-		const renderCount = { count: 0 };
-		const editor = makeEditor(renderCount);
+test("editor blink timer: follows focus — none while unfocused, one while focused, none after a blur", () => {
+	withTrackedTimers((liveCount, handles) => {
+		const editor = makeEditor({ count: 0 });
 		editor.render(80);
-		const handle = handles()[0];
-		assert.ok(handle);
-		// The editor starts unfocused in this harness (nothing focused it).
-		// Advance the interval by firing the underlying native timer's
-		// callback via a manual tick: emulate by waiting one real tick.
-		const before = renderCount.count;
-		return new Promise<void>((resolve) => {
-			originalSetInterval(() => {
-				assert.equal(renderCount.count, before, "unfocused ticks must not request renders");
-				editor.release();
-				resolve();
-			}, 600).unref?.();
-		});
+		assert.equal(liveCount(), 0, "an unfocused editor holds no blink timer: nothing wakes for it");
+		editor.focused = true;
+		editor.render(80);
+		editor.render(80);
+		assert.equal(liveCount(), 1, "focus starts exactly one timer");
+		assert.ok(handles()[0]?.unrefed);
+		editor.focused = false;
+		editor.render(80);
+		assert.equal(liveCount(), 0, "the first frame after a blur stops it");
+		editor.focused = true;
+		editor.render(80);
+		assert.equal(liveCount(), 1, "the first frame after a refocus restarts it");
+		editor.release();
+		assert.equal(liveCount(), 0);
 	});
 });
 

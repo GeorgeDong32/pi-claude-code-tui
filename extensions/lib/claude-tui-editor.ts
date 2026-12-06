@@ -155,10 +155,15 @@ export class CodexStyleEditor extends CustomEditor {
 	release(): void {
 		if (this.released) return;
 		this.released = true;
-		if (this.blinkTimer !== undefined) {
-			clearInterval(this.blinkTimer);
-			this.blinkTimer = undefined;
-		}
+		this.stopBlink();
+	}
+
+	// pi-tui writes `focused` as an own field of the instance, so a focus change is
+	// only visible to the editor on its next render.
+	private stopBlink(): void {
+		if (this.blinkTimer === undefined) return;
+		clearInterval(this.blinkTimer);
+		this.blinkTimer = undefined;
 		this.blinkOn = true;
 	}
 
@@ -174,7 +179,8 @@ export class CodexStyleEditor extends CustomEditor {
 	}
 
 	render(width: number): string[] {
-		this.ensureBlink();
+		if (this.focused) this.ensureBlink();
+		else this.stopBlink();
 		const open = this.cursorOpen();
 		const prompt = `${editorAccentOpen}❯\x1b[39m`;
 		const lines = super.render(width).map((line) => restyleEditorCursor(line, open, this.blinkOn));
