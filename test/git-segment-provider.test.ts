@@ -168,6 +168,29 @@ test("HEAD watcher: branch switch re-reads and fires onSegmentChange", async () 
 	}
 });
 
+test("HEAD watcher: disposing one provider keeps another provider's watcher on the same repo", async () => {
+	// fs.unwatchFile(path) without the listener removes every watcher of that path in the process.
+	const repo = makeRepo("watch-two-providers");
+	const first = createGitSegmentProvider({ watchIntervalMs: 20, spawnGit: () => Promise.resolve("## main\n") });
+	const changed: string[] = [];
+	const second = createGitSegmentProvider({
+		watchIntervalMs: 20,
+		spawnGit: () => Promise.resolve("## main\n"),
+		onSegmentChange: (cwd) => changed.push(cwd),
+	});
+	try {
+		assert.equal(first.segment(repo)?.branch, "main");
+		assert.equal(second.segment(repo)?.branch, "main");
+		first.dispose();
+		git(repo, "checkout", "-b", "after-dispose");
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(second.segment(repo)?.branch, "after-dispose", "the surviving provider still sees the HEAD change");
+		assert.ok(changed.length >= 1, "and still notifies");
+	} finally {
+		second.dispose();
+	}
+});
+
 // ---------------------------------------------------------------------------
 // Dirty layer (TTL / dedup / error backoff)
 

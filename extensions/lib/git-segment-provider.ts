@@ -40,7 +40,18 @@ interface RepoEntry {
 	watchedIndexPath: string;
 	watchedRefPath: string | null;
 	headMtimeMs: number | null;
+
+	// fs.unwatchFile(path) without its listener removes every watcher of that path in the process.
+	headListener: WatchListener;
+	indexListener: WatchListener;
+	refListener: WatchListener | null;
 }
+
+type WatchListener = (cur: Stats, prev: Stats) => void;
+
+const unwatch = (path: string, listener: WatchListener | null): void => {
+	if (listener) unwatchFile(path, listener);
+};
 
 const defaultSpawnGit = (cwd: string): Promise<string> =>
 	new Promise<string>((resolvePromise, reject) => {
@@ -185,6 +196,9 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 			watchedIndexPath: join(gitDir, "index"),
 			watchedRefPath: null,
 			headMtimeMs: null,
+			headListener: () => {},
+			indexListener: () => {},
+			refListener: null,
 		};
 		entry.headMtimeMs = mtimeOf(entry.watchedHeadPath);
 		entries.set(key, entry);
@@ -195,8 +209,9 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 	const watchBranchRef = (entry: RepoEntry, branch: string | null): void => {
 
 		if (entry.watchedRefPath) {
-			unwatchFile(entry.watchedRefPath);
+			unwatch(entry.watchedRefPath, entry.refListener);
 			entry.watchedRefPath = null;
+			entry.refListener = null;
 		}
 		if (!branch || branch === DETACHED_BRANCH_DISPLAY) {
 
@@ -209,17 +224,18 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 
 		// On an unborn branch the first commit creates the ref while HEAD stays byte-identical, so the ref file is watched too.
 		// watchFile with persistent:false never holds the host's event loop open.
-		watchFile(refPath, { interval: watchIntervalMs, persistent: false }, () => {
+		entry.refListener = () => {
 			const next = readHeadBranch(entry.gitDir, entry.commonDir);
 			if (next !== entry.branch) {
 				entry.branch = next;
 				deps.onSegmentChange?.(entry.cwd);
 			}
-		});
+		};
+		watchFile(refPath, { interval: watchIntervalMs, persistent: false }, entry.refListener);
 	};
 
 	const watchEntry = (entry: RepoEntry): void => {
-		watchFile(entry.watchedHeadPath, { interval: watchIntervalMs, persistent: false }, (cur) => {
+		entry.headListener = (cur) => {
 			const mtime = cur.mtimeMs;
 			if (mtime === entry.headMtimeMs) return;
 			entry.headMtimeMs = mtime;
@@ -232,11 +248,12 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 			} else {
 				watchBranchRef(entry, next);
 			}
-		});
-		watchFile(entry.watchedIndexPath, { interval: watchIntervalMs, persistent: false }, () => {
-
+		};
+		watchFile(entry.watchedHeadPath, { interval: watchIntervalMs, persistent: false }, entry.headListener);
+		entry.indexListener = () => {
 			entry.dirtyStale = true;
-		});
+		};
+		watchFile(entry.watchedIndexPath, { interval: watchIntervalMs, persistent: false }, entry.indexListener);
 		watchBranchRef(entry, entry.branch);
 	};
 
@@ -281,9 +298,9 @@ export function createGitSegmentProvider(deps: GitSegmentProviderDeps = {}): Git
 		dispose(): void {
 			providerDisposed = true;
 			for (const entry of entries.values()) {
-				unwatchFile(entry.watchedHeadPath);
-				unwatchFile(entry.watchedIndexPath);
-				if (entry.watchedRefPath) unwatchFile(entry.watchedRefPath);
+				unwatchFile(entry.watchedHeadPath, entry.headListener);
+				unwatchFile(entry.watchedIndexPath, entry.indexListener);
+				if (entry.watchedRefPath) unwatch(entry.watchedRefPath, entry.refListener);
 			}
 			entries.clear();
 		},
