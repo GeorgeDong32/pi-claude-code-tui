@@ -78,9 +78,25 @@ interface MutableNoticeRecord {
 	viewed: boolean;
 }
 
+// Length plus a 53-bit string hash: the whole message decides whether two notices are the same one.
+const mergeKey = (message: string): string => {
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < message.length; i++) {
+		const ch = message.charCodeAt(i);
+		h1 = Math.imul(h1 ^ ch, 2654435761);
+		h2 = Math.imul(h2 ^ ch, 1597334677);
+	}
+	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	return `${message.length}:${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+};
+
 export function createNoticeCenter(deps: NoticeCenterDeps): NoticeCenter {
 	const capacity = Math.max(1, deps.capacity ?? DEFAULT_CAPACITY);
 	const records: MutableNoticeRecord[] = [];
+	// Merge identity of each record: two messages that differ only past the cap are still two messages.
+	const mergeKeys: string[] = [];
 	let currentMode: NoticeMode = "compact";
 
 	const budgetFor = (level: NoticeLevel, padX: number, pointer: string): number =>
@@ -98,10 +114,14 @@ export function createNoticeCenter(deps: NoticeCenterDeps): NoticeCenter {
 				// The ring keeps up to `capacity` messages for the snapshot, which caps each one anyway.
 				const kept = message.length > SNAPSHOT_MESSAGE_LIMIT ? `${message.slice(0, SNAPSHOT_MESSAGE_LIMIT)}…(truncated)` : message;
 				const last = records.length > 0 ? records[records.length - 1] : undefined;
-				const merged = last !== undefined && last.level === level && last.message === kept;
+				const merged = last !== undefined && last.level === level && mergeKeys[mergeKeys.length - 1] === mergeKey(message);
 				if (!merged) {
 					records.push({ level, message: kept, at: now, count: 0, altered: false, viewed: true });
-					if (records.length > capacity) records.shift();
+					mergeKeys.push(mergeKey(message));
+					if (records.length > capacity) {
+						records.shift();
+						mergeKeys.shift();
+					}
 				}
 				const rec = records[records.length - 1]!;
 				rec.count += 1;
@@ -147,6 +167,7 @@ export function createNoticeCenter(deps: NoticeCenterDeps): NoticeCenter {
 		},
 		clear() {
 			records.length = 0;
+			mergeKeys.length = 0;
 		},
 		mode() {
 			return currentMode;

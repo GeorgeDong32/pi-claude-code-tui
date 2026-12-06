@@ -581,7 +581,11 @@ test("notice center: a huge message is capped where it is kept; its full text st
 	assert.ok(record, "one record");
 	assert.equal(record.message.length, SNAPSHOT_MESSAGE_LIMIT + "…(truncated)".length, "the kept copy is capped");
 	assert.equal(buildNoticeSnapshot(center, 6).notices[0]?.message, record.message, "the snapshot does not truncate twice");
-	const again = center.intercept("error", huge, 1);
-	void again;
+	center.intercept("error", huge, 1);
 	assert.equal(center.snapshot().length, 1, "the same huge message still merges into one record");
+	const otherTail = `${"x".repeat(SNAPSHOT_MESSAGE_LIMIT * 2)}\nRun /mcp to fix differently.`;
+	center.intercept("error", otherTail, 1);
+	const records = center.snapshot();
+	assert.equal(records.length, 2, "two huge messages that differ only past the cap are two records, as before the cap");
+	assert.equal(records[0]?.count, 2);
 });
