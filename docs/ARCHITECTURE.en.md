@@ -85,7 +85,7 @@ All switches live in `~/.pi/agent/claude-tui.json` (the path honors `PI_CODING_A
 
 - **jiti `moduleCache: false`**: the same component class may exist as several module instances → prototype patches must be idempotent and must use the classes pi exports, never deep imports.
 - **Render callbacks must not throw**: `render()` runs in a stack pi cannot catch. Every degraded path (no jq, script failure, corrupt prefs, missing theme) falls back silently.
-- **Per-frame cost**: render reads caches only (UsageTracker snapshot, completed runner rows); the width change is the one detection point per frame; the blink timer flips only while focused; `requestRender` is non-forced to keep pi's line-diff cache.
+- **Per-frame cost**: render reads caches only (UsageTracker snapshot, completed runner rows); the width change is the one detection point per frame; the blink timer exists only while focused (the first frame after a blur stops it, the first frame after a refocus restarts it); `requestRender` is non-forced to keep pi's line-diff cache.
 - **ctx lifetime**: the `session_start` ctx goes stale after a session replacement → theme is read lazily / per frame, the accent ANSI sequences are cached once at enable.
 - **Degrade replay in the prototype adapter**: when the wrapper body throws, `PrototypeMethodAdapter` replays the original with the actual arguments (the render path must not throw, only fall back) → any original call with side effects must be the last step of the body, or the failure path executes it twice (e.g. a chat append). The one exception is `cc-skill-order.ts`: it must rewrite message order before the original runs, so it accepts replay-on-failure semantics.
 

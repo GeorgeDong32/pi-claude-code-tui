@@ -85,7 +85,7 @@ runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_e
 
 - **jiti `moduleCache: false`**：同一个组件类可能出现多个模块实例 → prototype patch 必须幂等，且不能靠深路径 import 找类，只能用 pi 导出的类。
 - **渲染回调不能抛**：`render()` 在 pi 无法捕获的栈里执行。所有降级路径（无 jq、脚本失败、prefs 损坏、主题缺失）都静默回退。
-- **每帧成本**：render 只读缓存（UsageTracker 快照、runner 已完成行）；宽度变化是每帧唯一的检测点；blink 定时器仅 focused 翻转；`requestRender` 非强制以保住 pi 的行 diff 缓存。
+- **每帧成本**：render 只读缓存（UsageTracker 快照、runner 已完成行）；宽度变化是每帧唯一的检测点；blink 定时器仅在 focused 时存在（失焦后的第一帧停掉，重新聚焦的第一帧恢复）；`requestRender` 非强制以保住 pi 的行 diff 缓存。
 - **ctx 时效性**：`session_start` 的 ctx 在 session 替换后失效 → theme 一律惰性 / 每帧读取，accent ANSI 序列在 enable 时缓存一份字符串。
 - **prototype adapter 的 degrade 重放**：`PrototypeMethodAdapter` 的包装在 body 抛错时会用实参重放原方法（render 路径不可抛，只能回退）→ 任何带副作用的 original 调用必须是 body 的最后一步，否则失败路径会双份执行（如聊天重复 append）。唯一例外 `cc-skill-order.ts`：它必须在 original 之前改写消息顺序，所以接受失败时的重放语义。
 

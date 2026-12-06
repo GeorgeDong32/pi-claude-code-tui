@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **窄终端 / 分屏不再崩 TUI**：工具行（含超长 MCP 工具名、`↳ then_run` 行）、工具结果的计数行与 `Read N lines` / `Read image` / `(no content)` 行、Skill 行现在都截断到行宽。之前只要行比终端宽，pi-tui 就会在下一帧抛 `Rendered line exceeds terminal width` 并停掉 TUI。20 列下 `... +2 lines (ctrl+o to expand)` 这一行现在被截到 20 格（原来超宽 13 格）。
+- statusline 的用量不再停在倒数第二条消息：`message_end`（pi 此时还没把最终消息写进 branch）与 `agent_settled` 同一 tick 到达时，被合并掉的这次刷新会在 tick 结束后补一次，带着最终用量。
+- statusline 跟随会话目录（`ui.cwd`）：默认的进程内渲染、传给脚本的 `workspace.current_dir`、脚本进程的 cwd 之前都是 pi 进程的启动目录，而启动头显示的是会话目录。
+- 同一仓库有多个 statusline provider 时（如同仓不同目录的会话先后启用），销毁其中一个不再拆掉其余 provider 的 HEAD/index 监听（`fs.unwatchFile` 现在带 listener）。
+- pi-subagents 展示桥：host 异步应答时每次启动只注册一次（之前探针与常驻监听各注册一次）；握手途中停用，晚到的 host 句柄会被释放而不是漏在宿主里。
+- 偏好保存：每次保存用进程内唯一的临时文件，替换失败时删掉；多个 pi 进程同时保存不再争用同一个 `.tmp`。跨进程的最后写入者覆盖仍然存在（读-改-写无锁）。
+- 退出时的通知转储改为读全局通知中心，不再持有第一个会话（`/reload` 后旧会话可被回收）。
+- 编辑器失焦后的第一帧停掉 blink 定时器，重新聚焦的第一帧恢复（之前每 530ms 空转，只是不重绘）。
+- API 错误行主题的 `bold` 改成真正的粗体转义（之前把样式名当颜色名传给 `theme.fg`；该属性目前无人调用）。
+
+### Changed
+- 折叠的工具结果只对前几行做折行，其余行只计行数（计数与逐行折行逐字节一致，44,000 组随机输入对照过）：5000 行代码输出的首次渲染与每次 resize 从 ~1.5ms 降到 ~0.13ms；每行都需折行的输出耗时不变。
+
 ## 1.11.4 (2026-12-06)
 
 ### Added — oracle test harness (`@tanstack/oracles`)
