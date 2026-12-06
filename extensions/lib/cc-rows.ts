@@ -508,14 +508,16 @@ export const ccResult = (
 		const withGutter = (rows: readonly string[]): string[] => rows.map((l, i) => `${i === 0 ? gutter : cont}${l}`);
 
 		// Wraps the lines that will be shown and counts the rest. A count is taken on the painted line:
-		// the colour escapes change how wrapTextWithAnsi breaks it.
+		// the colour escapes change how wrapTextWithAnsi breaks it. A raw printable-ASCII line that fits is
+		// one row only when the paint adds no visible width.
 		const emit = (lines: Iterable<string>, paintLine: (line: string) => string): string[] => {
+			const paintIsWidthNeutral = visibleWidth(paintLine("x")) === 1;
 			const rows: string[] = [];
 			let hidden = 0;
 			for (const raw of lines) {
 				const line = paintLine(raw);
 				if (!options.expanded && rows.length > MAX_RESULT_ROWS) {
-					hidden += PRINTABLE_ASCII.test(raw) && raw.length <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
+					hidden += paintIsWidthNeutral && PRINTABLE_ASCII.test(raw) && raw.length <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
 					continue;
 				}
 				rows.push(...wrapTextWithAnsi(line, wrapW));

@@ -31,7 +31,7 @@ import {
 	textOfResult,
 	type CCTheme,
 } from "../extensions/lib/cc-rows.ts";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { thinkingToggleHint } from "../extensions/lib/cc-style.ts";
 
 const identity: CCTheme = { fg: (_c, s) => s, bold: (s) => s };
@@ -116,6 +116,21 @@ test("tool rows never exceed the row width (pi-tui's main screen throws on a wid
 		for (const width of widths) {
 			for (const row of renderer.render(width)) assert.ok(visibleWidth(row) <= width, `width ${width}: ${JSON.stringify(row)}`);
 		}
+	}
+});
+
+test("ccResult: the hidden-row count follows the painted line even when the paint adds visible width", () => {
+	// CCTheme is an interface: a theme may wrap text in visible markers. A raw line that fits is then
+	// not one row, so the count may only skip the wrap when the paint is width-neutral.
+	const wide: CCTheme = { fg: (c, s) => `[${c}]${s}[/${c}]`, bold: (s) => s };
+	const lines = Array.from({ length: 12 }, (_, i) => `${"word".repeat(6)} ${i}`);
+	const result = { content: [{ type: "text", text: lines.join("\n") }], isError: false };
+	for (const width of [20, 30, 41, 55, 80]) {
+		const wrapW = Math.max(10, width - 5);
+		const expectedHidden = lines.reduce((n, l) => n + wrapTextWithAnsi(wide.fg("toolOutput", l), wrapW).length, 0) - 2;
+		// The counter row is itself cut to the width, so only its number is compared.
+		const counter = ccResult(wide, "bash", result, {}, false).render(width).at(-1)!;
+		assert.equal(Number(/\.\.\. \+(\d+) /.exec(counter)?.[1]), expectedHidden, `width ${width}: ${JSON.stringify(counter)}`);
 	}
 });
 
