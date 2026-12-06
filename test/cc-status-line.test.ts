@@ -204,3 +204,10 @@ test("frame footer: the effort badge is appended to the first statusline line on
 	const off = renderFooterRows(frame({ statusline: { on: true, badge: false, lines: ["sl line"], hasOutput: true } }), plain, true);
 	assert.ok(!off[0]!.includes("/effort"));
 });
+
+test("frame footer: a statusline script row wider than the terminal is cut to the row width", () => {
+	// pi-tui's main screen throws and stops the TUI when a rendered line is wider
+	// than the terminal; a custom script knows nothing about the row width.
+	const rows = renderFooterRows(frame({ width: 80, statusline: { on: true, badge: false, lines: ["x".repeat(200), "y".repeat(150), "ok"], hasOutput: true } }), plain, true);
+	assert.deepEqual(rows.map(visibleWidth), [80, 80, 2, 80]);
+});

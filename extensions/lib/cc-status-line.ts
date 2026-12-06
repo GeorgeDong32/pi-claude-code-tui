@@ -138,12 +138,14 @@ const HINTS = "· ! for bash mode · ctrl+p model · ctrl+o tools";
 export const composeFooterLines = (input: FooterComposeInput): string[] => {
 	const out: string[] = [];
 	if (input.statuslineOn && input.lines.length > 0) {
-		const first = input.lines[0]!;
+		// pi-tui's main screen throws on a rendered line wider than the terminal, and a
+		// custom script knows nothing about the row width.
+		const first = truncateToWidth(input.lines[0]!, input.width, "…");
 		let line0 = first;
 		if (input.badgeOn && input.badgeText) {
 			line0 = appendBadge(first, input.badgePaint(input.badgeText), input.width) ?? first;
 		}
-		out.push(line0, ...input.lines.slice(1));
+		out.push(line0, ...input.lines.slice(1).map((line) => truncateToWidth(line, input.width, "…")));
 	}
 	if (input.coreFooter && input.coreFooter.length > 0) {
 		for (const line of input.coreFooter) out.push(truncateToWidth(line, input.width, "…"));
