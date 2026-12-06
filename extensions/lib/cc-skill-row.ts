@@ -53,15 +53,15 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 		const content = new Container();
 		content.addChild(row);
 		if (expanded) {
-			const lines = (self.skillBlock?.content ?? "").replace(/\n+$/, "").split("\n");
 			const bodyCache = createWidthCache();
 			content.addChild({
 				invalidate() {
 					bodyCache.clear();
 				},
+				// The split lines live only while a width is rendered: skillBlock.content is pi's own copy.
 				render(width: number): string[] {
 					return bodyCache.serve(width, (w) =>
-						gutterWrapRows(lines.map((l) => fg("toolOutput", l)), w, fg("dim", GUTTER)).map((row) => truncateToWidth(row, w, "…")));
+						gutterWrapRows((self.skillBlock?.content ?? "").replace(/\n+$/, "").split("\n").map((l) => fg("toolOutput", l)), w, fg("dim", GUTTER)).map((row) => truncateToWidth(row, w, "…")));
 				},
 			});
 		}
