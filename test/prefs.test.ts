@@ -2,7 +2,7 @@
  *  sibling keys, writes must be atomic, bad input must fall back to defaults. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -105,4 +105,13 @@ test("N-T10 notices pref round-trips and keeps sibling keys", () => {
 	// A corrupt mode value resolves to compact without touching the file.
 	writeFileSync(path, JSON.stringify({ notices: { mode: 42 }, toolRows: false }));
 	assert.equal(resolveNoticeMode(loadPrefs(path).notices?.mode), "compact");
+});
+
+test("savePrefs: a failed replace leaves no temporary file behind", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cc-tui-prefs-"));
+	// A directory where the file should land: rename() onto it fails.
+	const blocked = join(dir, "prefs.json");
+	mkdirSync(blocked);
+	savePrefs({ toolRows: true }, blocked);
+	assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), [], "no temporary survives a failed save");
 });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { NoticeMode } from "./cc-notices.ts";
@@ -35,14 +35,21 @@ export function loadPrefs(path = defaultPrefsPath()): ClaudeTuiPrefs {
 	}
 }
 
+let saveSeq = 0;
+
 export function savePrefs(partial: ClaudeTuiPrefs, path = defaultPrefsPath()): void {
+	// Several pi processes share this file: each replaces it through a temporary of its own.
+	const tmp = `${path}.${process.pid}.${saveSeq++}.tmp`;
 	try {
 		const merged: ClaudeTuiPrefs = { ...loadPrefs(path), ...partial };
 		mkdirSync(dirname(path), { recursive: true });
-		const tmp = `${path}.tmp`;
 		writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
 		renameSync(tmp, path);
 	} catch {
+		try {
+			unlinkSync(tmp);
+		} catch {
+		}
 	}
 }
 
