@@ -45,9 +45,9 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 				if (!expanded) {
 					const hint = ` ${fg("dim", `(${expandHint} to expand)`)}`;
 					const avail = Math.max(1, width - visibleWidth(head) - 1 - visibleWidth(hint));
-					return [`${head}${truncateToWidth(name, avail, "…")})${hint}`];
+					return [truncateToWidth(`${head}${truncateToWidth(name, avail, "…")})${hint}`, width, "…")];
 				}
-				return [`${head}${name})${RESET}`];
+				return [truncateToWidth(`${head}${name})${RESET}`, width, "…")];
 			},
 		};
 		const content = new Container();
@@ -61,7 +61,7 @@ const skillRowAdapter = new PrototypeMethodAdapter({
 				},
 				render(width: number): string[] {
 					return bodyCache.serve(width, (w) =>
-						gutterWrapRows(lines.map((l) => fg("toolOutput", l)), w, fg("dim", GUTTER)));
+						gutterWrapRows(lines.map((l) => fg("toolOutput", l)), w, fg("dim", GUTTER)).map((row) => truncateToWidth(row, w, "…")));
 				},
 			});
 		}

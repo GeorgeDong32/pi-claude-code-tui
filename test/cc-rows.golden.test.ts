@@ -18,6 +18,7 @@ import {
 	displayToolName,
 	blinkGlyph,
 	ccResult,
+	ccThenRunCall,
 	mcpArgsSummary,
 	mcpDisplayName,
 	builtinCallArgs,
@@ -30,6 +31,7 @@ import {
 	textOfResult,
 	type CCTheme,
 } from "../extensions/lib/cc-rows.ts";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { thinkingToggleHint } from "../extensions/lib/cc-style.ts";
 
 const identity: CCTheme = { fg: (_c, s) => s, bold: (s) => s };
@@ -94,6 +96,29 @@ test("ccCall keeps ⏺ on terminal states", () => {
 	assert.ok(ccCall(identity, "bash", "{}", "error").render(80)[0]!.startsWith("⏺ "));
 });
 
+test("tool rows never exceed the row width (pi-tui's main screen throws on a wider row)", () => {
+	const long = Array.from({ length: 400 }, (_, i) => `line ${i} ${"x".repeat(100)}`).join("\n");
+	const renderers = [
+		ccCall(identity, "mcp__pi_subagents__presentation_wait_for_workflow_completion", "{}", "success"),
+		ccCall(identity, "bash", JSON.stringify({ command: "ls ".repeat(60) }), "running", 0),
+		ccCall(identity, "tool", "{}", "error", undefined, "mcp__some_server"),
+		ccThenRunCall(identity, ccCall(identity, "bash", "{}", "success"), "echo hello world"),
+		ccResult(identity, "bash", result(long), {}, false),
+		ccResult(identity, "bash", result(long), {}, true),
+		ccResult(identity, "bash", { content: [{ type: "text", text: long }], isError: true }, {}, true),
+		ccResult(identity, "read", result(long), {}, false),
+		ccResult(identity, "read", { content: [{ type: "image", data: "AAAA", mimeType: "image/png" }], isError: false }, {}, false),
+		ccResult(identity, "bash", { content: [], isError: false }, {}, false),
+		ccResult(identity, "bash", result("漢".repeat(300)), {}, true),
+	];
+	const widths = [0, 1, 2, 3, 5, 8, 10, 12, 14, 15, 16, 20, 24, 30, 40, 60, 80];
+	for (const renderer of renderers) {
+		for (const width of widths) {
+			for (const row of renderer.render(width)) assert.ok(visibleWidth(row) <= width, `width ${width}: ${JSON.stringify(row)}`);
+		}
+	}
+});
+
 test("ccResult short output passes through unwrapped", () => {
 	assert.deepEqual(ccResult(identity, "bash", result("hello"), {}, false).render(80), [
 		"  ⎿  hello",
@@ -115,11 +140,12 @@ test("ccResult collapses the 4th row and counts PHYSICAL rows", () => {
 		"     ... +2 lines (ctrl+o to expand)",
 	]);
 	// A single 60-char logical line at width 20 wraps into 3 physical rows:
-	// two shown + the third counted as +2 (wrap remainder + hint math).
+	// two shown + the third counted as +2 (wrap remainder + hint math). The
+	// counter row itself is cut to the row (it used to overrun by 13 cells).
 	assert.deepEqual(ccResult(identity, "bash", result("x".repeat(60)), {}, false).render(20), [
 		"  ⎿  xxxxxxxxxxxxxxx",
 		"     xxxxxxxxxxxxxxx",
-		"     ... +2 lines (ctrl+o to expand)",
+		"     ... +2 lines (\x1b[0m…\x1b[0m",
 	]);
 });
 

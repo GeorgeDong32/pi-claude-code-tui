@@ -326,7 +326,8 @@ export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDot
 		const head = `${theme.fg(DOT_COLOR[status], blinkGlyph(status, now ?? Date.now()))} ${white}${theme.bold(name)}${badgeText}(`;
 		const avail = Math.max(1, width - visibleWidth(head) - 1);
 		const shown = truncateToWidth(args, avail, "…");
-		return [`${head}${shown})${RESET}`];
+		// pi-tui's main screen throws on a row wider than the terminal; a long MCP name alone can outrun a narrow pane.
+		return [truncateToWidth(`${head}${shown})${RESET}`, width, "…")];
 	},
 });
 
@@ -340,7 +341,7 @@ export const ccThenRunCall = (theme: CCTheme, call: ReturnType<typeof ccCall>, c
 			const badge = truncateToWidth(command, Math.max(1, width - 4), "…");
 
 			// Theme.fg reads instance state; keep its receiver attached.
-			return [...call.render(width), `  ${theme.fg("dim", `↳ then_run: ${badge}`)}`];
+			return [...call.render(width), truncateToWidth(`  ${theme.fg("dim", `↳ then_run: ${badge}`)}`, width, "…")];
 		},
 	};
 };
@@ -434,7 +435,7 @@ export const ccResult = (
 			wrapCache.clear();
 		},
 		render(width: number): string[] {
-			return wrapCache.serve(width, renderRows);
+			return wrapCache.serve(width, (w) => renderRows(w).map((row) => truncateToWidth(row, w, "…")));
 		},
 	};
 

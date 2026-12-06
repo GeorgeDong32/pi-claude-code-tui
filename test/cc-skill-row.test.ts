@@ -11,6 +11,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initTheme, SkillInvocationMessageComponent } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { patchSkillRow, type ThemeFg } from "../extensions/lib/cc-skill-row.ts";
 
 // The Box base class reads the global theme during render; init a default.
@@ -87,6 +88,18 @@ test("expanded long body wraps as indent-aligned continuations, width-capped", (
 	}
 	// Wrapped continuation rows carry no second gutter glyph.
 	assert.equal(lines.filter((l) => l.includes("⎿")).length, 1);
+});
+
+test("collapsed and expanded skill rows never exceed the row width (pi-tui's main screen throws on a wider row)", () => {
+	const collapsed = makeComponent();
+	const expanded = makeComponent();
+	(expanded as unknown as { setExpanded(value: boolean): void }).setExpanded(true);
+	// pi's Box never hands a child less than one cell, so width 0 is outside this contract.
+	for (let width = 1; width <= 40; width++) {
+		for (const row of [...collapsed.render(width), ...expanded.render(width)]) {
+			assert.ok(visibleWidth(row) <= width, `width ${width}: ${JSON.stringify(row)}`);
+		}
+	}
 });
 
 test("collapsed skill name truncates to a single line on narrow widths", () => {
