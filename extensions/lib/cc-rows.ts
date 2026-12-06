@@ -161,34 +161,64 @@ export interface ObsRecallDisplayView {
 	text: string;
 }
 
+/** The human header and where the body starts inside the result's own text: slices of that text, never a copy of it. */
+export interface ObsRecallPrefix {
+	readonly header: string;
+	/** The first text line when it survives although the second one is dropped. */
+	readonly lead: string | null;
+	readonly bodyStart: number;
+}
+
 export const obsRecallDisplayView = (result: unknown): ObsRecallDisplayView => {
+	const raw = textOfResult(result);
+	const prefix = obsRecallPrefix(result);
+	if (!prefix) return { header: null, text: raw };
+	return { header: prefix.header, text: `${prefix.header}\n${prefix.lead === null ? "" : `${prefix.lead}\n`}${raw.slice(prefix.bodyStart)}` };
+};
+
+export const obsRecallPrefix = (result: unknown): ObsRecallPrefix | null => {
 	const raw = textOfResult(result);
 	const structured = parseObsDetails((result as { details?: unknown } | null | undefined)?.details);
 	if (structured !== null) {
-		const header = humanRecallHeader(structured);
-		const body = raw
-			.split("\n")
-			.filter((line, idx) => !(idx < 2 && (OBS_HEADER_LINE.test(line) || OBS_CHUNK_LINE.test(line))))
-			.join("\n")
-			.replace(/^\n/, "");
-		return { header, text: `${header}\n${body}` };
+		return { header: humanRecallHeader(structured), ...obsRecallBody(raw, (_index, line) => OBS_HEADER_LINE.test(line) || OBS_CHUNK_LINE.test(line)) };
 	}
-	const lines = raw.split("\n");
-	const headerMatch = OBS_HEADER_LINE.exec(lines[0] ?? "");
-	const chunkMatch = OBS_CHUNK_LINE.exec(lines[1] ?? "");
-	if (!headerMatch || !chunkMatch) return { header: null, text: raw };
+	const firstBreak = raw.indexOf("\n");
+	if (firstBreak < 0) return null;
+	const secondBreak = raw.indexOf("\n", firstBreak + 1);
+	const headerMatch = OBS_HEADER_LINE.exec(raw.slice(0, firstBreak));
+	const chunkMatch = OBS_CHUNK_LINE.exec(raw.slice(firstBreak + 1, secondBreak < 0 ? undefined : secondBreak));
+	if (!headerMatch || !chunkMatch) return null;
 	const [, , offsetRaw, nextOffsetRaw, eofRaw] = headerMatch;
 	const [, bytesRaw, chunkLinesRaw] = chunkMatch;
-	const header = humanRecallHeader({
-		bytes: Number(bytesRaw),
-		lines: Number(chunkLinesRaw),
-		offset: Number(offsetRaw),
-		nextOffset: Number(nextOffsetRaw),
-		eof: eofRaw === "true",
-	});
-	const body = lines.slice(2).join("\n").replace(/^\n/, "");
-	return { header, text: `${header}\n${body}` };
+	return {
+		header: humanRecallHeader({
+			bytes: Number(bytesRaw),
+			lines: Number(chunkLinesRaw),
+			offset: Number(offsetRaw),
+			nextOffset: Number(nextOffsetRaw),
+			eof: eofRaw === "true",
+		}),
+		...obsRecallBody(raw, () => true),
+	};
 };
+
+// Which of the first two lines go, as offsets into the text: the body is what remains after them,
+// minus one leading newline.
+function obsRecallBody(raw: string, drop: (index: number, line: string) => boolean): { lead: string | null; bodyStart: number } {
+	const firstBreak = raw.indexOf("\n");
+	const first = firstBreak < 0 ? raw : raw.slice(0, firstBreak);
+	const secondBreak = firstBreak < 0 ? -1 : raw.indexOf("\n", firstBreak + 1);
+	const second = firstBreak < 0 ? "" : secondBreak < 0 ? raw.slice(firstBreak + 1) : raw.slice(firstBreak + 1, secondBreak);
+	const pastNewline = (at: number): number => (raw.charCodeAt(at) === 10 ? at + 1 : at);
+	const afterSecond = secondBreak < 0 ? raw.length : pastNewline(secondBreak + 1);
+	if (drop(0, first)) {
+		if (firstBreak < 0) return { lead: null, bodyStart: raw.length };
+		return { lead: null, bodyStart: drop(1, second) ? afterSecond : pastNewline(firstBreak + 1) };
+	}
+	if (firstBreak < 0 || !drop(1, second)) return { lead: null, bodyStart: first === "" ? 1 : 0 };
+	if (first === "") return { lead: null, bodyStart: afterSecond };
+	return { lead: first, bodyStart: secondBreak < 0 ? raw.length : secondBreak + 1 };
+}
 
 export interface PackedEventSite {
 	readonly tool: string;
@@ -423,11 +453,31 @@ export const createWidthCache = (): {
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
-// The row count wrapTextWithAnsi gives a line, without building the rows for a line nobody sees.
-const hiddenRows = (line: string, wrapW: number): number => {
-	if (PRINTABLE_ASCII.test(line)) return line.length <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
-	return visibleWidth(line) <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
+const trimmedEndIndex = (text: string): number => {
+	let end = text.length;
+	while (end > 0 && text.charCodeAt(end - 1) === 10) end--;
+	return end;
 };
+
+const countLinesBetween = (text: string, start: number, end: number): number => {
+	if (start >= end) return 0;
+	let lines = 1;
+	for (let i = text.indexOf("\n", start); i >= 0 && i < end; i = text.indexOf("\n", i + 1)) lines++;
+	return lines;
+};
+
+function* linesBetween(text: string, start: number, end: number): Generator<string> {
+	let from = start;
+	while (from < end) {
+		const lineEnd = text.indexOf("\n", from);
+		if (lineEnd < 0 || lineEnd >= end) {
+			yield text.slice(from, end);
+			return;
+		}
+		yield text.slice(from, lineEnd);
+		from = lineEnd + 1;
+	}
+}
 
 export const ccResult = (
 	theme: CCTheme,
@@ -436,10 +486,9 @@ export const ccResult = (
 	options: { expanded?: boolean },
 	isError: boolean,
 	imageBytes?: () => number | undefined,
+	prefix?: ObsRecallPrefix | null,
 	) => {
 	const wrapCache = createWidthCache();
-	let prepared: { plain: string[]; diff: string[] } | null = null;
-	let painted: string[] | null = null;
 	return {
 		invalidate() {
 			wrapCache.clear();
@@ -449,50 +498,53 @@ export const ccResult = (
 		},
 	};
 
-	// Nothing here depends on the row width, so a resize re-wraps without re-reading or re-painting.
-	function prepare(): { plain: string[]; diff: string[] } {
-		if (prepared) return prepared;
-		const output = textOfResult(result).replace(/\n+$/, "");
-		const plain = output ? output.split("\n") : [];
-		const diff = name === "edit" ? (result as { details?: { diff?: string } }).details?.diff : undefined;
-		prepared = { plain, diff: diff ? renderDiff(diff).split("\n") : [] };
-		return prepared;
-	}
-
-	function paint(s: string): string {
-		return isError ? theme.fg("error", s) : theme.fg("toolOutput", s);
-	}
-
+	// pi keeps every renderer of a transcript alive, and the result text is pi's own: nothing derived from it is
+	// held between renders, only the rows of the current width.
 	function renderRows(width: number): string[] {
 		const gutter = theme.fg("dim", GUTTER);
 		const cont = GUTTER_CONT;
-		const { plain, diff } = prepare();
-		const expandHint = theme.fg("dim", `(${expandKeyHint()} to expand)`);
+		const wrapW = Math.max(10, width - GUTTER_CONT.length);
+		const paint = (s: string) => (isError ? theme.fg("error", s) : theme.fg("toolOutput", s));
 		const withGutter = (rows: readonly string[]): string[] => rows.map((l, i) => `${i === 0 ? gutter : cont}${l}`);
 
-		const emit = (logicalLines: readonly string[]): string[] => {
-			const wrapW = Math.max(10, width - GUTTER_CONT.length);
+		// Wraps the lines that will be shown and counts the rest. A count is taken on the painted line:
+		// the colour escapes change how wrapTextWithAnsi breaks it.
+		const emit = (lines: Iterable<string>, paintLine: (line: string) => string): string[] => {
 			const rows: string[] = [];
 			let hidden = 0;
-			for (const line of logicalLines) {
+			for (const raw of lines) {
+				const line = paintLine(raw);
 				if (!options.expanded && rows.length > MAX_RESULT_ROWS) {
-					// Past the collapse point a line contributes its row count only.
-					hidden += hiddenRows(line, wrapW);
+					hidden += PRINTABLE_ASCII.test(raw) && raw.length <= wrapW ? 1 : wrapTextWithAnsi(line, wrapW).length;
 					continue;
 				}
 				rows.push(...wrapTextWithAnsi(line, wrapW));
 			}
 			if (options.expanded || rows.length + hidden <= MAX_RESULT_ROWS) return withGutter(rows);
 			const shown = withGutter(rows.slice(0, MAX_RESULT_ROWS - 1));
-			return [...shown, `${cont}${theme.fg("dim", `... +${rows.length + hidden - shown.length} lines`)} ${expandHint}`];
+			return [...shown, `${cont}${theme.fg("dim", `... +${rows.length + hidden - shown.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`];
 		};
 
+		const text = textOfResult(result);
+		const start = prefix ? prefix.bodyStart : 0;
+		const end = trimmedEndIndex(text);
+		const logicalLines = function* (): Generator<string> {
+			if (prefix) {
+				yield prefix.header;
+				if (prefix.lead !== null) yield prefix.lead;
+			}
+			yield* linesBetween(text, start, end);
+		};
+		const hasLines = Boolean(prefix) || end > start;
+
 		if (isError) {
-			return emit(plain.length ? plain.map(paint) : [theme.fg("error", "Error")]);
+			return emit(hasLines ? logicalLines() : ["Error"], (l) => theme.fg("error", l));
 		}
 
 		if (name === "edit") {
-			return emit([plain[0] || "Updated file", ...diff]);
+			const diff = (result as { details?: { diff?: string } }).details?.diff;
+			const firstBreak = text.indexOf("\n", start);
+			return emit([text.slice(start, firstBreak < 0 || firstBreak >= end ? end : firstBreak) || "Updated file", ...(diff ? renderDiff(diff).split("\n") : [])], (l) => l);
 		}
 
 		if (name === "read" && !options.expanded) {
@@ -504,16 +556,15 @@ export const ccResult = (
 				return [`${gutter}${theme.fg("toolOutput", label)}`];
 			}
 			return [
-				`${gutter}${theme.fg("toolOutput", `Read ${plain.length} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
+				`${gutter}${theme.fg("toolOutput", `Read ${countLinesBetween(text, start, end)} lines`)} ${theme.fg("dim", `(${expandKeyHint()} to expand)`)}`,
 			];
 		}
 
-		if (plain.length === 0) {
+		if (!hasLines) {
 			return [`${gutter}${theme.fg("toolOutput", "(no content)")}`];
 		}
 
-		if (painted === null) painted = plain.map(paint);
-		return emit(painted);
+		return emit(logicalLines(), paint);
 	}
 };
 
@@ -575,24 +626,14 @@ export function createCcToolResolver<R extends ResolverRenderer>(
 			theme: unknown,
 			rctx: ToolRenderContextLike & { isError?: boolean },
 		) => {
-			let displayResult: unknown = result;
-			if (toolName === "obs_recall") {
-				const view = obsRecallDisplayView(result);
-				if (view.header !== null) {
-					const content = (result as { content?: unknown[] } | null | undefined)?.content;
-					const kept = Array.isArray(content)
-						? content.filter((block) => !(block != null && typeof block === "object" && (block as { type?: string }).type === "text"))
-						: [];
-					displayResult = { ...(result as object), content: [{ type: "text", text: view.text }, ...kept] };
-				}
-			}
 			return ccResult(
 				theme as CCTheme,
 				mcpDisplayName(toolName) ?? displayToolName(toolName),
-				displayResult,
+				result,
 				options,
 				Boolean(rctx?.isError),
 				() => readImageBytes(rctx),
+				toolName === "obs_recall" ? obsRecallPrefix(result) : null,
 			);
 		};
 		return {
