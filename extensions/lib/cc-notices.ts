@@ -95,10 +95,12 @@ export function createNoticeCenter(deps: NoticeCenterDeps): NoticeCenter {
 		intercept(level, message, padX = 1) {
 			try {
 				const now = deps.now();
+				// The ring keeps up to `capacity` messages for the snapshot, which caps each one anyway.
+				const kept = message.length > SNAPSHOT_MESSAGE_LIMIT ? `${message.slice(0, SNAPSHOT_MESSAGE_LIMIT)}…(truncated)` : message;
 				const last = records.length > 0 ? records[records.length - 1] : undefined;
-				const merged = last !== undefined && last.level === level && last.message === message;
+				const merged = last !== undefined && last.level === level && last.message === kept;
 				if (!merged) {
-					records.push({ level, message, at: now, count: 0, altered: false, viewed: true });
+					records.push({ level, message: kept, at: now, count: 0, altered: false, viewed: true });
 					if (records.length > capacity) records.shift();
 				}
 				const rec = records[records.length - 1]!;

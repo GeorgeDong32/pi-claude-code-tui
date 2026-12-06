@@ -20,6 +20,7 @@ import {
 	installFatalExitDump,
 	noticeChip,
 	noticeEntryRows,
+	SNAPSHOT_MESSAGE_LIMIT,
 	sharedNoticeCenter,
 	type NoticeCenter,
 } from "../extensions/lib/cc-notices.ts";
@@ -569,4 +570,18 @@ test("N-T6 tracker: local click override applies per-render and voids on global 
 	tracker.toggle(entry, false); // local true at global false
 	assert.equal(tracker.effective(entry, true), true, "global true wins over stale override");
 	assert.equal(tracker.effective(entry, false), true, "still honored at its recorded state");
+});
+
+test("notice center: a huge message is capped where it is kept; its full text still drives the one-liner and the pointer", () => {
+	const center = createNoticeCenter({ now: () => 5, columns: () => 120, capacity: 4 });
+	const huge = `${"x".repeat(SNAPSHOT_MESSAGE_LIMIT * 2)}\nRun /mcp to fix.`;
+	const display = center.intercept("error", huge, 1);
+	assert.ok(display !== null && display.includes("/mcp"), "the pointer is read from the full message");
+	const [record] = center.snapshot();
+	assert.ok(record, "one record");
+	assert.equal(record.message.length, SNAPSHOT_MESSAGE_LIMIT + "…(truncated)".length, "the kept copy is capped");
+	assert.equal(buildNoticeSnapshot(center, 6).notices[0]?.message, record.message, "the snapshot does not truncate twice");
+	const again = center.intercept("error", huge, 1);
+	void again;
+	assert.equal(center.snapshot().length, 1, "the same huge message still merges into one record");
 });
