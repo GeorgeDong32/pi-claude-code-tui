@@ -79,7 +79,7 @@ interface Harness {
 	deps: {
 		events: string[];
 		tools: Array<{ name: string; sourceInfo?: { source?: string } }>;
-		statusline: { created: string[]; createdInProcess: number; disposed: number; requests: Array<[string, number]> };
+		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]> };
 		silence: number;
 		boomBus?: boolean;
 		boomPatches?: boolean;
@@ -111,7 +111,7 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		footerSlot: [],
 	};
 	const depEvents: string[] = [];
-	const statusline = { created: [] as string[], createdInProcess: 0, disposed: 0, requests: [] as Array<[string, number]> };
+	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]> };
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
 		: [{ name: "read", sourceInfo: { source: "builtin" } }];
@@ -193,8 +193,9 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 			h.deps.silence++;
 			return true;
 		},
-		statuslineFactory: (command) => {
+		statuslineFactory: (command, cwd) => {
 			statusline.created.push(command);
+			statusline.createdCwds.push(cwd);
 			return {
 				setOnUpdate: () => {},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
@@ -208,8 +209,9 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		// SP2: the default command routes to the in-process source — the fake
 		// records into the same `requests` well so the JSON-input assertions
 		// below stay backend-agnostic.
-		inProcessStatuslineFactory: () => {
+		inProcessStatuslineFactory: (cwd) => {
 			statusline.createdInProcess++;
+			statusline.createdCwds.push(cwd);
 			return {
 				setOnUpdate: () => {},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
@@ -455,7 +457,7 @@ test("matrix: late footer-requeue after teardown writes nothing; old close keeps
 	}
 });
 
-test("SP3 D3: message_end + agent_settled in one tick coalesce to a single refresh; the next tick refreshes again", async () => {
+test("SP3 D3: message_end + agent_settled in one tick coalesce to one refresh inside the tick and one after it", async () => {
 	const h = setupSession();
 	try {
 		h.session.enable(h.slots);
@@ -463,10 +465,57 @@ test("SP3 D3: message_end + agent_settled in one tick coalesce to a single refre
 		h.deps.statusline.requests.length = 0;
 		h.session.onUsagePoint("message_end", h.slots);
 		h.session.onRunSettled(h.slots); // routes through onUsagePoint("agent_settled")
-		assert.equal(h.deps.statusline.requests.length, 1, "same-tick double trigger → exactly one refresh");
+		assert.equal(h.deps.statusline.requests.length, 1, "same-tick double trigger → exactly one refresh inside the tick");
 		await new Promise((r) => setImmediate(r));
+		assert.equal(h.deps.statusline.requests.length, 2, "the trigger the tick suppressed runs once after it");
 		h.session.onUsagePoint("message_end", h.slots);
-		assert.equal(h.deps.statusline.requests.length, 2, "suppression re-armed after the tick drained");
+		assert.equal(h.deps.statusline.requests.length, 3, "suppression re-armed after the tick drained");
+	} finally {
+		h.dispose();
+	}
+});
+
+test("statusline: the source and the script input follow the session cwd (ui.cwd), not the process cwd", () => {
+	const h = setupSession();
+	try {
+		h.session.enable(h.slots);
+		h.session.setStatusline("on", h.slots);
+		assert.deepEqual(h.deps.statusline.createdCwds, ["/tmp/proj"], "the in-process source is built for the session cwd");
+		h.session.onUsagePoint("message_end", h.slots);
+		assert.equal(JSON.parse(h.deps.statusline.requests.at(-1)![0]).workspace.current_dir, "/tmp/proj", "the script's workspace is the session cwd");
+	} finally {
+		h.dispose();
+	}
+});
+
+test("statusline: a custom script runner is created for the session cwd", () => {
+	const h = setupSession({ prefs: JSON.stringify({ statusLine: { enabled: true, command: "echo hi" } }) });
+	try {
+		h.session.enable(h.slots);
+		h.session.onUsagePoint("message_end", h.slots);
+		assert.deepEqual(h.deps.statusline.createdCwds, ["/tmp/proj"], "the script runner's cwd is the session cwd");
+	} finally {
+		h.dispose();
+	}
+});
+
+test("usage: the refresh after message_end + agent_settled carries the settled usage, not the one a message behind", async () => {
+	// pi appends the final assistant message after its message_end handlers ran, so that
+	// refresh reads the branch one message behind; agent_settled sees the final one.
+	const h = setupSession();
+	try {
+		let branch: unknown[] = [{ type: "message", message: { role: "assistant", usage: { input: 40_000, output: 10_000, cost: { total: 0.25 } } } }];
+		(h.slots as { branch: () => unknown[] }).branch = () => branch;
+		h.session.enable(h.slots);
+		h.session.setStatusline("on", h.slots);
+		h.deps.statusline.requests.length = 0;
+		h.session.onUsagePoint("message_end", h.slots);
+		assert.equal(JSON.parse(h.deps.statusline.requests.at(-1)![0]).context_window.current_usage.input_tokens, 40_000);
+		branch = [...branch, { type: "message", message: { role: "assistant", usage: { input: 20_000, output: 5_000, cost: { total: 0.1 } } } }];
+		h.session.onRunSettled(h.slots);
+		await new Promise((r) => setImmediate(r));
+		const settled = JSON.parse(h.deps.statusline.requests.at(-1)![0]);
+		assert.equal(settled.context_window.current_usage.input_tokens, 20_000, "the last request the source saw holds the settled usage");
 	} finally {
 		h.dispose();
 	}

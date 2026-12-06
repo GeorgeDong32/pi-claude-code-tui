@@ -103,6 +103,8 @@ interface StatuslineRunnerOptions {
 
 	command: string;
 
+	cwd?: string;
+
 	debounceMs?: number;
 
 	timeoutMs?: number;
@@ -150,6 +152,7 @@ export interface StatuslineSource {
 // Protocol: a CC-shaped JSON document on stdin; the script's stdout lines render verbatim, ANSI included.
 export class StatuslineRunner {
 	private readonly command: string;
+	private readonly cwd: string;
 	private readonly debounceMs: number;
 	private readonly timeoutMs: number;
 	private readonly maxLines: number;
@@ -176,6 +179,7 @@ export class StatuslineRunner {
 
 	constructor(options: StatuslineRunnerOptions) {
 		this.command = options.command;
+		this.cwd = options.cwd ?? process.cwd();
 		this.debounceMs = options.debounceMs ?? DEFAULTS.debounceMs;
 		this.timeoutMs = options.timeoutMs ?? DEFAULTS.timeoutMs;
 		this.maxLines = options.maxLines ?? DEFAULTS.maxLines;
@@ -257,7 +261,7 @@ export class StatuslineRunner {
 		let child: ChildLike;
 		try {
 			child = this.spawnFn("bash", ["-c", this.command], {
-				cwd: process.cwd(),
+				cwd: this.cwd,
 				env: { ...process.env, OVERRIDE_TERM_WIDTH: String(this.lastWidth) },
 			});
 		} catch (err) {

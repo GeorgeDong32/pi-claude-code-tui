@@ -249,6 +249,15 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const newRunner = (spawnFn: SpawnFn, over: Record<string, unknown> = {}) =>
 	new StatuslineRunner({ command: "echo hi", debounceMs: 5, timeoutMs: 120, spawnFn, ...over });
 
+test("runner: spawns in the cwd it was built for (the session cwd, not the process cwd)", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn, { cwd: "/tmp/session-cwd" });
+	runner.request('{"k":1}', 80);
+	await sleep(30);
+	assert.equal(children[0]!.spawnArgs.options.cwd, "/tmp/session-cwd", "a script's git/pwd see the session directory");
+	runner.dispose();
+});
+
 test("runner: spawns bash -c with JSON on stdin and OVERRIDE_TERM_WIDTH", async () => {
 	const { spawnFn, children } = fakeSpawn();
 	const runner = newRunner(spawnFn);

@@ -116,8 +116,8 @@ export interface ReplicaSessionDeps {
 	prefsPath: string;
 	noticeCenter?: NoticeCenter;
 	noticeChip?: (theme: { fg(c: string, s: string): string; bold(s: string): string }) => string;
-	statuslineFactory?: (command: string) => StatuslineRunner;
-	inProcessStatuslineFactory?: () => StatuslineSource;
+	statuslineFactory?: (command: string, cwd: string) => StatuslineRunner;
+	inProcessStatuslineFactory?: (cwd: string) => StatuslineSource;
 	readHostState?: (input: HostStateInput) => HostState;
 	editorFactory?: (tui: unknown, theme: unknown, keybindings: unknown, cursorOpen: string) => CodexStyleEditor;
 	thinkingPrefExplicit?: () => boolean;
@@ -161,6 +161,7 @@ export class ReplicaSession {
 	private dockTui: { requestRender: (force?: boolean) => void } | null = null;
 	private statuslineSource: StatuslineSource | null = null;
 	private statuslineSuppressRefresh = false;
+	private statuslineRefreshPending = false;
 	private statuslineWidth = 0;
 	private showNativeFooter = false;
 	private accentOpenAnsi = "\x1b[38;2;138;190;183m";
@@ -371,6 +372,7 @@ export class ReplicaSession {
 		this.enabled = false;
 		this.sessionState = "disposing";
 		this.sessionGeneration++;
+		this.statuslineRefreshPending = false;
 		if (this.footerRequeueTimer) {
 			clearTimeout(this.footerRequeueTimer);
 			this.footerRequeueTimer = null;
@@ -424,11 +426,19 @@ export class ReplicaSession {
 		if (point !== "session_start") this.refreshStatuslineCoalesced();
 	}
 
+	// pi appends the final assistant message after its message_end handlers ran, and settles
+	// the agent in the same tick: the refresh that tick suppresses is the accurate one.
 	private refreshStatuslineCoalesced(): void {
-		if (this.statuslineSuppressRefresh) return;
+		if (this.statuslineSuppressRefresh) {
+			this.statuslineRefreshPending = true;
+			return;
+		}
 		this.statuslineSuppressRefresh = true;
 		setImmediate(() => {
 			this.statuslineSuppressRefresh = false;
+			if (!this.statuslineRefreshPending) return;
+			this.statuslineRefreshPending = false;
+			if (this.enabled) this.refreshStatusline();
 		});
 		this.refreshStatusline();
 	}
@@ -764,14 +774,16 @@ export class ReplicaSession {
 	private ensureStatuslineRunner(): void {
 		if (!this.statuslineOn() || this.statuslineSource) return;
 		const command = this.statuslineCommand();
+		// pi never chdir()s: the session cwd (ui.cwd) and the process cwd are different directories.
+		const cwd = this.headerCwd;
 		this.statuslineSource =
 			this.statusLinePrefs.command === "" && !this.statusLinePrefs.forceScript
 				? this.deps.inProcessStatuslineFactory
-					? this.deps.inProcessStatuslineFactory()
-					: new InProcessStatusline({ cwd: process.cwd() })
+					? this.deps.inProcessStatuslineFactory(cwd)
+					: new InProcessStatusline({ cwd })
 				: this.deps.statuslineFactory
-				? this.deps.statuslineFactory(command)
-				: new StatuslineRunner({ command });
+				? this.deps.statuslineFactory(command, cwd)
+				: new StatuslineRunner({ command, cwd });
 		this.statuslineSource.setOnUpdate(() => this.dockTui?.requestRender());
 	}
 
@@ -804,7 +816,7 @@ export class ReplicaSession {
 				provider: this.currentProviderName,
 			},
 			display.contextWindow,
-			{ cwd: process.cwd(), effort, usedPercent: display.usedPercent ?? undefined },
+			{ cwd: this.headerCwd, effort, usedPercent: display.usedPercent ?? undefined },
 		);
 	}
 
