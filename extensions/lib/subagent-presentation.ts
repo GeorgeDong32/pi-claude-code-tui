@@ -352,31 +352,28 @@ export class SubagentPresentationBridge {
 	private handle: SubagentPresentationRegistrationHandle | undefined;
 	private session: string | null = null;
 	private state: SubagentPresentationBridgeStatus = "off";
+	private registerSeq = 0;
+	private probeTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly unsubscribers: Array<() => void> = [];
 
 	constructor(options: SubagentPresentationBridgeOptions) {
 		this.options = options;
-		this.unsubscribers.push(options.events.on(SUBAGENT_PRESENTATION_READY_EVENT, (payload) => {
-			const ready = payload as SubagentPresentationReadyPayload;
-			if (ready?.protocol !== SUBAGENT_PRESENTATION_PROTOCOL_VERSION) {
-				this.setStatus("unsupported");
-				return;
-			}
-			if (this.state !== "off") void this.register(ready);
-		}));
-		this.unsubscribers.push(options.events.on(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, (payload) => {
-			const diagnostic = payload as SubagentPresentationDiagnosticPayload;
-			if (diagnostic?.protocol === SUBAGENT_PRESENTATION_PROTOCOL_VERSION) this.options.onDiagnostic?.(diagnostic);
-		}));
+		this.subscribe();
 	}
 
 	start(session: string | null): void {
 		this.session = session;
+		if (this.unsubscribers.length === 0) this.subscribe();
 		this.setStatus("registering");
-		void this.probeAndRegister();
+		this.probe();
 	}
 
 	stop(): void {
+		this.registerSeq++;
+		if (this.probeTimer !== null) {
+			clearTimeout(this.probeTimer);
+			this.probeTimer = null;
+		}
 		this.withdraw();
 		this.session = null;
 		this.setStatus("off");
@@ -396,18 +393,39 @@ export class SubagentPresentationBridge {
 		return this.session;
 	}
 
-	private async probeAndRegister(): Promise<void> {
-		const ready = await probeSubagentPresentation({ events: this.options.events, timeoutMs: this.options.handshakeTimeoutMs ?? 250 });
-		if (this.state !== "registering") return;
-		if (!ready) {
-			this.setStatus("no-host");
-			return;
-		}
-		await this.register(ready);
+	// The host may answer a register request on a later tick: a probe that also listened
+	// for the ready event registered twice.
+	private subscribe(): void {
+		this.unsubscribers.push(this.options.events.on(SUBAGENT_PRESENTATION_READY_EVENT, (payload) => {
+			const ready = payload as SubagentPresentationReadyPayload;
+			if (ready?.protocol !== SUBAGENT_PRESENTATION_PROTOCOL_VERSION) {
+				this.setStatus("unsupported");
+				return;
+			}
+			if (this.state === "off") return;
+			if (this.probeTimer !== null) {
+				clearTimeout(this.probeTimer);
+				this.probeTimer = null;
+			}
+			void this.register(ready);
+		}));
+		this.unsubscribers.push(this.options.events.on(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, (payload) => {
+			const diagnostic = payload as SubagentPresentationDiagnosticPayload;
+			if (diagnostic?.protocol === SUBAGENT_PRESENTATION_PROTOCOL_VERSION) this.options.onDiagnostic?.(diagnostic);
+		}));
+	}
+
+	private probe(): void {
+		this.probeTimer = setTimeout(() => {
+			this.probeTimer = null;
+			if (this.state === "registering") this.setStatus("no-host");
+		}, this.options.handshakeTimeoutMs ?? 250);
+		this.probeTimer.unref?.();
+		this.options.events.emit(SUBAGENT_PRESENTATION_PROBE_EVENT, { protocol: SUBAGENT_PRESENTATION_PROTOCOL_VERSION });
 	}
 
 	private async register(ready: SubagentPresentationReadyPayload): Promise<void> {
-
+		const seq = ++this.registerSeq;
 		const surfaces = Object.fromEntries(Object.entries(this.options.surfaces).filter(([surface]) => ready.surfaces.includes(surface as SubagentPresentationSurface)));
 		if (!Object.keys(surfaces).length) {
 			this.setStatus("unsupported");
@@ -421,7 +439,10 @@ export class SubagentPresentationBridge {
 			runtimeGeneration: ready.runtimeGeneration,
 			timeoutMs: this.options.handshakeTimeoutMs ?? 250,
 		});
-		if (this.state === "off") return;
+		if (this.state === "off" || seq !== this.registerSeq) {
+			this.releaseHandle(result);
+			return;
+		}
 		if (result.status === "activated" || result.status === "replaced") {
 			this.withdraw();
 			this.handle = result.handle;
@@ -431,6 +452,16 @@ export class SubagentPresentationBridge {
 			this.setStatus("registering");
 		} else {
 			this.setStatus("unsupported");
+		}
+	}
+
+	// A handle granted to a handshake that was stopped or superseded while it waited
+	// is registered in the host until something disposes it.
+	private releaseHandle(result: SubagentPresentationRegistrationStatus): void {
+		if (result.status !== "activated" && result.status !== "replaced") return;
+		try {
+			result.handle.dispose();
+		} catch {
 		}
 	}
 

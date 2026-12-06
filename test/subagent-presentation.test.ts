@@ -65,6 +65,8 @@ class FakeHost {
 	private readonly options: FakeHostOptions;
 	/** When set, the next register round replies this status instead. */
 	failNextRegistration: "not-ready" | "conflict" | undefined;
+	/** When set, register replies leave on the next macrotask, as a host that awaits before answering. */
+	deferReply = false;
 
 	constructor(options: FakeHostOptions) {
 		options.bus.on("pi-subagents:presentation:v1:probe", (raw) => {
@@ -76,7 +78,10 @@ class FakeHost {
 		this.surfaces = (options.surfaces ?? ["fleet"]) as SubagentSurfaceName[];
 		options.bus.on("pi-subagents:presentation:v1:register", (raw) => {
 			const envelope = raw as { protocol: number; replyChannel: string; request: { identity: string; session?: string | null; runtimeGeneration?: number; surfaces: Record<string, unknown> } };
-			const reply = (payload: unknown): void => options.bus.emit(envelope.replyChannel, payload);
+			const reply = (payload: unknown): void => {
+				if (this.deferReply) setImmediate(() => options.bus.emit(envelope.replyChannel, payload));
+				else options.bus.emit(envelope.replyChannel, payload);
+			};
 			if (envelope.protocol !== 1) return reply({ status: "incompatible", reason: "protocol 1 required" });
 			if (!this.active) return reply({ status: "not-ready", reason: "host not active" });
 			if (this.failNextRegistration) {
@@ -189,6 +194,38 @@ test("bridge: session race settles back to registering and recovers on the next 
 	await settle();
 	assert.equal(bridge.status(), "active");
 	bridge.stop();
+});
+
+test("bridge: one registration per start when the host answers asynchronously", async () => {
+	const bus = new FakeBus();
+	const host = new FakeHost({ bus });
+	host.activate();
+	host.deferReply = true;
+	const bridge = new SubagentPresentationBridge({ events: bus, surfaces: { fleet: drawNoop }, handshakeTimeoutMs: 50 });
+	bridge.start("session-1");
+	await settle();
+	assert.equal(bus.emitted.filter(({ channel }) => channel === "pi-subagents:presentation:v1:register").length, 1, "the probe and the ready listener must not both register");
+	assert.deepEqual(host.registeredAdapters, [{ identity: "cc-tui", surfaces: ["fleet"] }]);
+	assert.deepEqual(host.withdrawn, []);
+	assert.equal(bridge.status(), "active");
+	bridge.stop();
+	assert.deepEqual(host.withdrawn, ["tok:cc-tui:0"]);
+});
+
+test("bridge: stop() during the handshake releases the handle that arrives after it", async () => {
+	const bus = new FakeBus();
+	const host = new FakeHost({ bus });
+	host.activate();
+	host.deferReply = true;
+	const bridge = new SubagentPresentationBridge({ events: bus, surfaces: { fleet: drawNoop }, handshakeTimeoutMs: 50 });
+	bridge.start("session-1");
+	await settle();
+	assert.deepEqual(host.registeredAdapters, [{ identity: "cc-tui", surfaces: ["fleet"] }]);
+	bridge.stop();
+	await settle();
+	assert.equal(bridge.status(), "off");
+	assert.deepEqual(host.withdrawn, ["tok:cc-tui:0"], "the late handle is released, not leaked in the host");
+	bridge.dispose();
 });
 
 test("bridge: unsupported when the host offers no matching surface", async () => {
