@@ -3,7 +3,7 @@ import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
 import { ccResult, createWidthCache, gutterWrapRows, type CCTheme } from "./cc-rows.ts";
 import { stripAnsi } from "./claude-tui-editor.ts";
 import { PrototypeMethodAdapter, type ThemeFg } from "./pi-proto-adapter.ts";
-import { GUTTER } from "./cc-style.ts";
+import { BOLD, BOLD_OFF, GUTTER } from "./cc-style.ts";
 
 export type TerminalKind = "error" | "aborted" | "length";
 
@@ -133,7 +133,7 @@ const adapter = new PrototypeMethodAdapter({
 
 		const theme: CCTheme = {
 			fg: (c, s) => fg(c, s),
-			bold: (s) => fg("bold", s),
+			bold: (s) => `${BOLD}${s}${BOLD_OFF}`,
 		};
 		const expanded = asHost(host).__ccApiErrorExpanded === true;
 		const cache = createWidthCache();
