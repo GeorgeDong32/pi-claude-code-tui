@@ -8,7 +8,7 @@ English: [AGENTS.en.md](AGENTS.en.md) · 架构与模块细节：[docs/ARCHITECT
 
 ## 验证与提交
 
-- `pnpm run check` + `pnpm test` + `pnpm run test:oracles` 是底线，CI 跑同一套；改了 statusline 再跑 `node scripts/bench-statusline.mjs`。
+- `pnpm run check` + `pnpm test` + `pnpm run test:oracles` 是底线，CI 跑同一套；改了 statusline 再跑 `node scripts/bench-statusline.mjs`；改了渲染热路径或 lib 的常驻结构再跑 `node --expose-gc scripts/bench-runtime.mjs`。
 - 提交信息用 Conventional Commits（scope 常用 `rows` / `status` / `statusline` / `tui`）；发版改 `package.json` 版本并补 `CHANGELOG.md`。
 - 文档：[README.md](README.md)（用户手册）· [docs/manual-verification.md](docs/manual-verification.md)（人工验证清单）· [CHANGELOG.md](CHANGELOG.md)
 

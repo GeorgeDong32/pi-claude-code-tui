@@ -8,7 +8,7 @@
 
 ## Verification and commits
 
-- `pnpm run check` + `pnpm test` + `pnpm run test:oracles` is the floor; CI runs the same. After touching the statusline also run `node scripts/bench-statusline.mjs`.
+- `pnpm run check` + `pnpm test` + `pnpm run test:oracles` is the floor; CI runs the same. After touching the statusline also run `node scripts/bench-statusline.mjs`; after touching a render hot path or what a lib module keeps resident, run `node --expose-gc scripts/bench-runtime.mjs`.
 - Commit messages follow Conventional Commits (common scopes: `rows` / `status` / `statusline` / `tui`); a release bumps the `package.json` version and adds a `CHANGELOG.md` entry.
 - Docs: [README.md](README.md) (user manual) · [docs/manual-verification.md](docs/manual-verification.md) (manual verification checklist) · [CHANGELOG.md](CHANGELOG.md)
 
