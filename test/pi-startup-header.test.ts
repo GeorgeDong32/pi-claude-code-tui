@@ -145,6 +145,28 @@ test("E4: failing getters/theme fall back to last-good, truncated to the current
 	assert.ok(back.some((r) => r.includes("second/model")), "model switch reflected");
 });
 
+test("the finished animation is laid out once and served until an input changes", () => {
+	let label = "first/model";
+	let directory = "/work";
+	const header = headerViaFactory({ modelLabel: () => label, cwd: () => directory });
+	const steady = header.render(100);
+	assert.strictEqual(header.render(100), steady, "same frame, same data: the rows laid out before");
+	label = "second/model";
+	const switched = header.render(100);
+	assert.notStrictEqual(switched, steady, "a model switch lays the frame out again");
+	assert.ok(switched.some((r) => r.includes("second/model")));
+	label = "first/model";
+	const back = header.render(100);
+	assert.notStrictEqual(back, switched);
+	assert.deepStrictEqual(back, steady, "the same inputs give the same picture");
+	const narrow = header.render(60);
+	assert.notStrictEqual(narrow, back, "another width is another layout");
+	header.invalidate();
+	assert.notStrictEqual(header.render(60), narrow, "invalidate drops the layout");
+	directory = "/elsewhere";
+	assert.ok(header.render(100).some((r) => r.includes("elsewhere")), "the cwd is read on every render");
+});
+
 test("E4: no last-good yet + broken getters → safe plain-text row, still no throw", () => {
 	const header = headerViaFactory({
 		modelLabel: () => {

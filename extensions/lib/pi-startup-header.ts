@@ -194,6 +194,9 @@ export class PiStartupHeader implements Component {
 	private readonly theme: HeaderTheme;
 	private readonly getters: HeaderDataGetters;
 	private lastGood: string[] = [];
+	// pi-tui renders the header on every frame of the spinner: the finished animation is the same
+	// picture thousands of times over.
+	private laidOut: { width: number; frame: number; model: string; effort: string; cwd: string; lines: string[] } | null = null;
 
 	constructor(tui: TUI, theme: HeaderTheme, getters: HeaderDataGetters) {
 		this.tui = tui;
@@ -237,13 +240,18 @@ export class PiStartupHeader implements Component {
 		const dim = (s: string) => theme.fg("dim", s);
 		const bold = (s: string) => theme.bold(s);
 
-		if (width < 24) return [paint(`Pi v${VERSION}`)];
+		if (width < 24) return [truncateToWidth(paint(`Pi v${VERSION}`), width, "")];
 
-		const innerWidth = width - 2;
-		const { leftWidth, rightWidth, useTips } = headerColumnWidths(innerWidth);
 		const model = this.getters.modelLabel();
 		const effort = this.getters.effort() ?? "off";
 		const cwd = formatCwd(this.getters.cwd());
+		const cached = this.laidOut;
+		if (cached && cached.width === width && cached.frame === this.frame && cached.model === model && cached.effort === effort && cached.cwd === cwd) {
+			return cached.lines;
+		}
+
+		const innerWidth = width - 2;
+		const { leftWidth, rightWidth, useTips } = headerColumnWidths(innerWidth);
 
 		const leftLines = [
 			...piLogoFrame(this.frame, paint).map((line) => center(line, leftWidth)),
@@ -275,10 +283,14 @@ export class PiStartupHeader implements Component {
 			lines.push(boxedLine(content, width, paint));
 		}
 		lines.push(borderLine("╰", "", "╯", width, paint));
-		return lines.map((line) => truncateToWidth(line, width, ""));
+		const laidOut = lines.map((line) => truncateToWidth(line, width, ""));
+		this.laidOut = { width, frame: this.frame, model, effort, cwd, lines: laidOut };
+		return laidOut;
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.laidOut = null;
+	}
 
 	dispose(): void {
 		clearInterval(this.timer);
