@@ -188,7 +188,8 @@ export class ReplicaSession {
 		};
 		this.footerChannel = createFooterChannel(() => this.requestRender());
 		this.noticeCenter = deps.noticeCenter ?? sharedNoticeCenter();
-		if (deps.noticeCenter === undefined) this.noticeCenter.setMode(resolveNoticeMode(loadPrefs(deps.prefsPath).notices?.mode));
+		const initial = loadPrefs(deps.prefsPath);
+		if (deps.noticeCenter === undefined) this.noticeCenter.setMode(resolveNoticeMode(initial.notices?.mode));
 		this.coreBus =
 			deps.coreBus ??
 			createCoreBusClient({
@@ -199,7 +200,6 @@ export class ReplicaSession {
 					{ onAttach: () => this.onBusSnapshot(), onSnapshot: () => this.onBusSnapshot() },
 				],
 			});
-		const initial = loadPrefs(deps.prefsPath);
 		this.toolRowsPref = initial.toolRows === true || initial.toolRows === false ? initial.toolRows : undefined;
 		this.statusLinePrefs = resolveStatusLinePrefs(initial.statusLine);
 		this.toolRowsEnabled = this.toolRowsPref !== false && process.env.CC_TUI_TOOL_ROWS !== "0";

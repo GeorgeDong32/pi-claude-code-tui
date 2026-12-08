@@ -132,7 +132,7 @@ function refExists(commonDir: string, branch: string): boolean {
 	}
 	try {
 		const packed = readFileSync(join(commonDir, "packed-refs"), "utf8");
-		return new RegExp(`^#?[0-9a-f]{40} refs/heads/${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(packed);
+		return new RegExp(`^[0-9a-f]{40,64} refs/heads/${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(packed);
 	} catch {
 		return false;
 	}

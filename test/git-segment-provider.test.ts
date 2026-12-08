@@ -134,6 +134,22 @@ test("segment: unborn branch (fresh git init, no commits) matches git status's d
 	}
 });
 
+test("segment: a branch that lives only in packed-refs is found (SHA-1 and SHA-256 repos)", () => {
+	for (const [name, args] of [["sha1", []], ["sha256", ["--object-format=sha256"]]] as const) {
+		const dir = join(root, `packed-${name}`);
+		mkdirSync(dir, { recursive: true });
+		git(dir, "init", "-b", "main", ...args);
+		git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "init");
+		git(dir, "pack-refs", "--all");
+		const p = createGitSegmentProvider({ spawnGit: () => Promise.resolve("## main\n") });
+		try {
+			assert.equal(p.segment(dir)?.branch, "main", `${name}: packed ref counts as an existing branch`);
+		} finally {
+			p.dispose();
+		}
+	}
+});
+
 test("segment: non-repo → null and poke spawns nothing", () => {
 	const dir = join(root, "no-repo");
 	mkdirSync(dir, { recursive: true });

@@ -212,7 +212,7 @@ export class CodexStyleEditor extends CustomEditor {
 		const strip1 = (l: string) => (l.startsWith(" ") ? l.slice(1) : l);
 		let seenFirst = false;
 		for (let i = 0; i < core.length; i++) {
-			if (isEditorBorderLine(stripAnsi(core[i]!))) continue;
+			if (isEditorBorderLine(core[i]!)) continue;
 			if (!seenFirst) {
 				seenFirst = true;
 				core[i] = truncateToWidth(`${prompt} ${strip1(core[i]!)}`, width, "");
