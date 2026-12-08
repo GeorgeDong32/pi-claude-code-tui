@@ -363,6 +363,24 @@ test("matrix: a compaction hush still retrying is cancelled when the session is 
 	}
 });
 
+test("matrix: a second compaction start inside the hush window leaves one retry chain, and it ends by itself", (t) => {
+	const h = setupSession({ silenceResult: false });
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		h.session.enable(h.slots);
+		h.session.onCompactionStart(h.slots);
+		h.session.onCompactionStart(h.slots); // pi reports the start again 100 ms later
+		assert.equal(h.deps.silence, 2, "each start makes its own first attempt");
+		t.mock.timers.tick(100);
+		assert.equal(h.deps.silence, 3, "one chain advances, not two");
+		for (let i = 0; i < 10; i++) t.mock.timers.tick(100);
+		assert.equal(h.deps.silence, 2 + 4, "the chain gives up after its retries and schedules nothing more");
+	} finally {
+		t.mock.timers.reset();
+		h.dispose();
+	}
+});
+
 test("matrix: tool rows auto with an external owner — yields once with one notification", () => {
 	const h = setupSession({ owner: "some-other-tui@1.0" });
 	try {

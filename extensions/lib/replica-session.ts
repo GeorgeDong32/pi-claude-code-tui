@@ -477,11 +477,11 @@ export class ReplicaSession {
 		// pi shows its native indicator row before this event fires; mute it
 		// so compaction lives only on the cc-status spinner line.
 		if (this.showNativeFooter) return;
+		// pi can report a compaction start again while the previous hush is still retrying: one chain at a time.
+		this.clearCompactionHush();
 		const hush = (retries: number): void => {
-			if (this.deps.silenceIndicator(this.dockTui)) {
-				this.compactionHushTimer = null;
-				return;
-			}
+			this.compactionHushTimer = null;
+			if (this.deps.silenceIndicator(this.dockTui)) return;
 			if (retries <= 0) return;
 			const t = setTimeout(() => hush(retries - 1), 100);
 			t.unref?.();
