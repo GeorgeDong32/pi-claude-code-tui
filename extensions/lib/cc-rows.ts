@@ -446,7 +446,7 @@ export const gutterWrapRows = (logicalLines: readonly string[], width: number, g
 	const physical: string[] = [];
 	for (const line of logicalLines) physical.push(...wrapTextWithAnsi(line, wrapW));
 	// Below the gutter plus the minimum wrap the row is cut to the terminal: pi-tui's main screen stops on a wider row.
-	return physical.map((l, i) => `${i === 0 ? gutter : GUTTER_CONT}${l}`);
+	return physical.map((l, i) => truncateToWidth(`${i === 0 ? gutter : GUTTER_CONT}${l}`, width, ""));
 };
 
 export const createWidthCache = (): {

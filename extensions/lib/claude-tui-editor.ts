@@ -178,12 +178,26 @@ export class CodexStyleEditor extends CustomEditor {
 		super.handleInput(data);
 	}
 
+	// pi's editor cannot lay a grapheme that is wider than the row (a joined emoji on a terminal of one or two
+	// columns): it wraps the unwrappable until the stack overflows. Such a row is laid out wider and cut instead.
+	private layout(width: number): string[] {
+		try {
+			return super.render(width);
+		} catch {
+			try {
+				return super.render(Math.max(width, 10)).map((line) => truncateToWidth(line, width, ""));
+			} catch {
+				return [truncateToWidth(`${editorAccentOpen}❯\x1b[39m`, width, "")];
+			}
+		}
+	}
+
 	render(width: number): string[] {
 		if (this.focused) this.ensureBlink();
 		else this.stopBlink();
 		const open = this.cursorOpen();
 		const prompt = `${editorAccentOpen}❯\x1b[39m`;
-		const lines = super.render(width).map((line) => restyleEditorCursor(line, open, this.blinkOn));
+		const lines = this.layout(width).map((line) => restyleEditorCursor(line, open, this.blinkOn));
 
 		const bottomIdx = findBottomBorderIndex(lines);
 

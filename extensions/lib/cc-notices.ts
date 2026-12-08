@@ -269,7 +269,7 @@ export function noticeEntryRows(
 			return [truncateToWidth(`${head} · ${summary}${hint}`, width, "")];
 		}
 
-		const rows = [head];
+		const rows = [truncateToWidth(head, width, "")];
 		for (const n of notices) {
 			const color = n.level === "error" ? "error" : "warning";
 			const lead = `${theme.fg("dim", `[${fmtTime(n.at)}]`)} ${theme.fg(color, n.level)}${n.count > 1 ? ` ${theme.fg("dim", `×${n.count}`)}` : ""}`;
