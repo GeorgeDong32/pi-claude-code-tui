@@ -60,7 +60,9 @@ const gate = (label, value, limit, format) => {
 // pi is the host, so its packages are already in memory; the extension arrives through
 // jiti exactly as pi's loader brings it in: the same createJiti pi imports, moduleCache off,
 // the pi packages aliased to the entries pi itself has loaded (so they are not evaluated twice).
-const loadRaw = child(`
+// Measured on the second of two loads: when a source changed since the last run, the first one
+// also pays jiti's transpiler start-up (about 10 MB and 100 ms of babel), which is pi's cost.
+const loadScript = `
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const piEntry = import.meta.resolve("@earendil-works/pi-coding-agent");
@@ -78,7 +80,10 @@ await jiti.import(${JSON.stringify(entry)}, { default: true });
 const ms = performance.now() - t0;
 await settle();
 console.log(JSON.stringify({ bytes: heap() - before, ms }));
-`);
+`;
+// The second load sees jiti's transform cache warm.
+child(loadScript);
+const loadRaw = child(loadScript);
 const loaded = JSON.parse(loadRaw);
 gate("load", loaded.bytes, 2.5 * 1024 * 1024, (v) => `${(v / 1024 / 1024).toFixed(2)} MB`);
 gate("import", loaded.ms, 40, (v) => `${v.toFixed(1)} ms`);
@@ -134,7 +139,15 @@ try {
 		out.push(...renderStatusRow({ ...frame, width }, identity), ...renderFooterRows({ ...frame, width }, identity, true));
 		return out;
 	};
-	for (let i = 0; i < 40; i++) oneFrame(120); // header animation runs to its last frame
+	// The logo animates on a timer, not on render, and the finished picture is the one that stays on
+	// screen for the rest of the session: wait until two frames 240 ms apart are the same picture.
+	let previous = oneFrame(120).join("\n");
+	for (;;) {
+		await new Promise((resolve) => setTimeout(resolve, 240));
+		const current = oneFrame(120).join("\n");
+		if (current === previous) break;
+		previous = current;
+	}
 	for (let i = 0; i < 3000; i++) oneFrame(120);
 	const samples = [];
 	for (let i = 0; i < 4000; i++) {
