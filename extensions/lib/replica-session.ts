@@ -288,7 +288,7 @@ export class ReplicaSession {
 	enable(ctx: unknown): void {
 		const ui = this.deps.uiOf(ctx);
 		if (ui.mode !== "tui") return;
-		if (this.enabled) this.release(ui);
+		this.release(ui);
 		this.ui = ui;
 		try {
 			this.setup(ui);
@@ -302,6 +302,8 @@ export class ReplicaSession {
 				this.release(ui);
 			} catch {
 			}
+			// A setup that threw may have come after the footer went on: the TUI must be as before the enable.
+			this.restoreStockUi(ui);
 		}
 	}
 
@@ -311,6 +313,11 @@ export class ReplicaSession {
 		if (ui.mode !== "tui") return;
 		this.channelPhase = "user-off";
 		writePhaseSnapshot("user-off");
+		this.restoreStockUi(ui);
+	}
+
+	// pi's own footer, editor and working indicator, in place of this session's.
+	private restoreStockUi(ui: UiSlots): void {
 		this.slot(ui, "working-visible", (s) => s.setWorkingVisible?.(true));
 		this.slot(ui, "thinking-label", (s) => s.setHiddenThinkingLabel?.());
 		this.slot(ui, "editor-component", (s) => s.setEditorComponent(undefined));
@@ -373,7 +380,8 @@ export class ReplicaSession {
 	}
 
 	private release(ui: UiSlots): void {
-		if (!this.enabled && this.sessionState === "inactive" && !this.footerRequeueTimer) return;
+		// Nothing was taken: an inactive session holds no timer either (release is what clears them).
+		if (!this.enabled && this.sessionState === "inactive") return;
 		this.enabled = false;
 		this.sessionState = "disposing";
 		this.sessionGeneration++;

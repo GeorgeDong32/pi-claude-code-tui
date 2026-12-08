@@ -2,239 +2,14 @@
  * ReplicaSession lifecycle matrix (spec 2026-10-07 P2-1 §5.1).
  *
  * The session is the extraction target of the entry's hidden controller:
- * every sequence here drives it through recording fakes (UiSlots, bridge,
- * patches, core-bus client, statusline factory, silence probe) — pure
- * table-testable lifecycle, no pi runtime.
+ * every sequence here drives it through the recording fakes of
+ * test/support/replica-session-harness.ts.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { ReplicaSession, type ReplicaSessionDeps, type UiSlots } from "../extensions/lib/replica-session.ts";
-import type { StatuslineRunner } from "../extensions/lib/statusline.ts";
-import { createNoticeCenter } from "../extensions/lib/cc-notices.ts";
-import { readHostState, type HostState } from "../extensions/lib/host-status.ts";
-import { CORE_SNAPSHOT_KEY } from "../extensions/lib/core-bus.ts";
-
-// The read model is the one seam tests cross: the harness installs ONE fake
-// reader at construction; tests steer it through h.setHost / h.setUsage.
-const UNSET = Symbol.for("test.host-usage.unset");
-type HostPatch = Partial<HostState>;
-type HostFake = { patch: HostPatch | null; usage: unknown; throws: boolean; thinking: (() => string) | null };
-
-interface Recording {
-	events: string[];
-	widgetContent: Map<string, unknown>;
-	headerFactory: ((tui: unknown, theme: unknown) => unknown) | null;
-	editorFactory: unknown;
-	notified: Array<{ msg: string; level: string }>;
-	footerSlot: unknown[];
-}
-
-const PHASE_KEY = Symbol.for("pi-cc-tui.channelPhase");
-type Holder = { [PHASE_KEY]?: { phase: string } };
-
-
-const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots => ({
-	mode,
-	notify: (msg, level) => rec.notified.push({ msg, level }),
-	setHeader: (factory) => {
-		rec.events.push("setHeader");
-		rec.headerFactory = factory as never;
-	},
-	setTitle: () => rec.events.push("setTitle"),
-	setEditorComponent: (factory) => {
-		rec.events.push("setEditorComponent");
-		rec.editorFactory = factory;
-		// pi builds the editor eagerly; so does the harness, so the session's
-		// active editor is the injected fake.
-		if (typeof factory === "function") factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {});
-	},
-	setWidget: (key, content) => {
-		rec.events.push(`setWidget:${key}${content === undefined ? ":off" : ""}`);
-		rec.widgetContent.set(key, content);
-	},
-	setFooter: (factory) => {
-		rec.events.push(`setFooter${factory === undefined ? ":stock" : ""}`);
-		rec.footerSlot.push(factory);
-	},
-	setWorkingVisible: (visible) => rec.events.push(`setWorkingVisible:${visible}`),
-	setHiddenThinkingLabel: () => rec.events.push("setHiddenThinkingLabel"),
-	setWorkingIndicator: () => rec.events.push("setWorkingIndicator"),
-	setWorkingMessage: () => rec.events.push("setWorkingMessage"),
-	theme: { fg: (_c, s) => s, bold: (s) => s },
-	model: { name: "GLM 5.3", id: "glm-5.3", provider: "zai", contextWindow: 200_000 },
-	cwd: "/tmp/proj",
-	branch: () => [],
-	sessionId: () => "s-1",
-});
-
-interface Harness {
-	session: ReplicaSession;
-	rec: Recording;
-	slots: UiSlots;
-	deps: {
-		events: string[];
-		tools: Array<{ name: string; sourceInfo?: { source?: string } }>;
-		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]> };
-		silence: number;
-		boomBus?: boolean;
-		boomPatches?: boolean;
-		host: HostFake;
-		editorText: string;
-		poisonPi: boolean;
-	};
-	agentDir: string;
-	prefsPath: string;
-	dispose: () => void;
-	setHost(patch: HostPatch): void;
-	setUsage(usage: unknown): void;
-}
-
-const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean } = {}): Harness => {
-	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
-	const prefsPath = join(agentDir, "claude-tui.json");
-	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
-	delete process.env.CC_TUI_TOOL_ROWS;
-	// Test isolation: drop any phase snapshot a previous test left behind —
-	// unless the test asks to inherit it (T7 instance-alternation).
-	if (!over.keepPhaseSnapshot) delete (globalThis as unknown as { [PHASE_KEY]?: unknown })[PHASE_KEY];
-	const rec: Recording = {
-		events: [],
-		widgetContent: new Map(),
-		headerFactory: null,
-		editorFactory: null,
-		notified: [],
-		footerSlot: [],
-	};
-	const depEvents: string[] = [];
-	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]> };
-	const tools = over.owner
-		? [{ name: "read", sourceInfo: { source: over.owner } }]
-		: [{ name: "read", sourceInfo: { source: "builtin" } }];
-	const host: HostFake = { patch: null, usage: UNSET, throws: false, thinking: null };
-	const h: Harness = {
-		rec,
-		deps: {
-			events: depEvents,
-			tools,
-			statusline,
-			silence: 0,
-			boomBus: over.boomBus === true,
-			boomPatches: over.boomPatches === true,
-			host,
-			editorText: "",
-			poisonPi: false,
-		},
-		agentDir,
-		prefsPath,
-		dispose: () => rmSync(agentDir, { recursive: true, force: true }),
-		slots: makeSlots("tui", rec),
-	} as Harness;
-	const deps: ReplicaSessionDeps = {
-		pi: {
-			getCommands: () => {
-				if (h.deps.poisonPi) throw new Error("stale pi");
-				return [];
-			},
-			getAllTools: () => {
-				if (h.deps.poisonPi) throw new Error("stale pi");
-				return h.deps.tools;
-			},
-			getThinkingLevel: () => "medium",
-		},
-		uiOf: (ctx) => {
-			// Tests pass the prebuilt slots (or an rpc variant).
-			return (ctx as { slots?: UiSlots }).slots ?? (ctx as UiSlots);
-		},
-		coreBus: {
-			activate: () => {
-				if (h.deps.boomBus) throw new Error("boom: bus activate");
-				depEvents.push("bus:activate");
-			},
-			retry: () => {
-				depEvents.push("bus:retry");
-				return true;
-			},
-			close: () => depEvents.push("bus:close"),
-		},
-		obsAdapter: { adapter: {}, resetSeenFromBranch: () => depEvents.push("obs:scan") },
-		noticeCenter: createNoticeCenter({ now: () => 0, columns: () => 80 }),
-		...(over.noticeChip ? { noticeChip: over.noticeChip } : {}),
-		editorFactory: (() => ({ release() {}, getText: () => h.deps.editorText })) as never,
-		readHostState: (input) => {
-			if (host.throws) throw new Error("stale bus");
-			const store =
-				host.usage === UNSET
-					? input.store
-					: host.usage === null
-						? {}
-						: { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { usage: host.usage } } };
-			const base = readHostState({ ...input, pi: { getThinkingLevel: host.thinking ?? (() => "medium") }, store });
-			return host.patch ? { ...base, ...host.patch } : base;
-		},
-		bridge: {
-			start: (id) => depEvents.push(`bridge:start:${id}`),
-			stop: () => depEvents.push("bridge:stop"),
-			dispose: () => depEvents.push("bridge:dispose"),
-		},
-		patches: {
-			applyAll: () => {
-				if (h.deps.boomPatches) throw new Error("boom: patches apply");
-				depEvents.push("patches:apply");
-			},
-			restoreAll: () => depEvents.push("patches:restore"),
-		},
-		prefsPath,
-		thinkingPrefExplicit: () => over.thinkingPref ?? true,
-		silenceIndicator: () => {
-			h.deps.silence++;
-			return over.silenceResult ?? true;
-		},
-		statuslineFactory: (command, cwd) => {
-			statusline.created.push(command);
-			statusline.createdCwds.push(cwd);
-			return {
-				setOnUpdate: () => {},
-				request: (input: string, width: number) => statusline.requests.push([input, width]),
-				getRenderLines: () => [],
-				hasPersistentError: () => false,
-				dispose: () => {
-					statusline.disposed++;
-				},
-			} as unknown as StatuslineRunner;
-		},
-		// SP2: the default command routes to the in-process source — the fake
-		// records into the same `requests` well so the JSON-input assertions
-		// below stay backend-agnostic.
-		inProcessStatuslineFactory: (cwd) => {
-			statusline.createdInProcess++;
-			statusline.createdCwds.push(cwd);
-			return {
-				setOnUpdate: () => {},
-				request: (input: string, width: number) => statusline.requests.push([input, width]),
-				getRenderLines: () => [],
-				hasPersistentError: () => false,
-				dispose: () => {
-					statusline.disposed++;
-				},
-			};
-		},
-		pickRunVerb: () => "Baking",
-		pickCompletionVerb: () => "Baked",
-	};
-	h.session = new ReplicaSession(deps);
-	h.setHost = (patch) => {
-		host.patch = patch;
-	};
-	h.setUsage = (usage) => {
-		host.usage = usage;
-	};
-	return h;
-};
+import { makeSlots, setupSession, PHASE_KEY, type Holder } from "./support/replica-session-harness.ts";
 
 test("matrix: rpc enable — zero UiSlots writes, no presence, no patches", () => {
 	const h = setupSession();
@@ -377,6 +152,34 @@ test("matrix: a second compaction start inside the hush window leaves one retry 
 		assert.equal(h.deps.silence, 2 + 4, "the chain gives up after its retries and schedules nothing more");
 	} finally {
 		t.mock.timers.reset();
+		h.dispose();
+	}
+});
+
+test("matrix: a setup that throws after the footer is on gives the TUI back as it found it", () => {
+	const h = setupSession({ prefs: JSON.stringify({ statusLine: { enabled: true, command: "echo hi" } }) });
+	const warn = console.warn;
+	console.warn = () => {};
+	try {
+		h.session.enable(h.slots);
+		const before = h.rec.events.length;
+		// A re-enable whose statusline source fails: the previous session's footer, widgets and
+		// editor must not stay in the TUI of a session that is not running.
+		h.deps.faults.add("statusline");
+		h.session.enable(h.slots);
+		const after = h.rec.events.slice(before);
+		for (const label of ["setEditorComponent", "setFooter:stock", "setWidget:cc-status:off", "setWidget:cc-footer:off"]) {
+			assert.ok(after.includes(label), `the rollback restored ${label}`);
+		}
+		assert.equal(h.rec.footerSlot.at(-1), undefined, "pi's own footer is back");
+		assert.equal(h.rec.widgetContent.get("cc-status"), undefined);
+		assert.equal(h.rec.editorFactory, undefined, "pi's own editor is back");
+		assert.equal(h.session.isEnabled(), false);
+		assert.equal(h.session.toolRowsDecisionInput().phase, "never-active");
+		assert.equal(h.deps.statusline.disposed, h.deps.statusline.created.length, "every statusline source disposed");
+		assert.equal(h.hostState().bridgeLast, "stop");
+	} finally {
+		console.warn = warn;
 		h.dispose();
 	}
 });
