@@ -228,6 +228,43 @@ test("bridge: stop() during the handshake releases the handle that arrives after
 	bridge.dispose();
 });
 
+test("bridge: a second start before the host is ready leaves one probe wait — no late no-host", async () => {
+	const bus = new FakeBus();
+	const host = new FakeHost({ bus });
+	const statuses: string[] = [];
+	const bridge = new SubagentPresentationBridge({ events: bus, surfaces: { fleet: drawNoop }, onStatusChange: (status) => statuses.push(status), handshakeTimeoutMs: 20 });
+	// Two sessions start while the host is still loading: neither probe is answered yet.
+	bridge.start("session-1");
+	bridge.start("session-2");
+	host.activate();
+	// The host refuses (another session owns the registration): the bridge keeps waiting for it.
+	host.failNextRegistration = "not-ready";
+	host.publishReady();
+	await settle();
+	assert.equal(bridge.status(), "registering");
+	await settle(60); // past the 20 ms probe timeout of both starts
+	assert.equal(bridge.status(), "registering", "a ready arrived: no probe may report no-host any more");
+	assert.ok(!statuses.includes("no-host"), JSON.stringify(statuses));
+	bridge.dispose();
+});
+
+test("bridge: a stopped bridge stays silent to a ready of another protocol version", async () => {
+	const bus = new FakeBus();
+	const host = new FakeHost({ bus });
+	const statuses: string[] = [];
+	const bridge = new SubagentPresentationBridge({ events: bus, surfaces: { fleet: drawNoop }, onStatusChange: (status) => statuses.push(status), handshakeTimeoutMs: 20 });
+	bridge.start("session-1");
+	bridge.stop();
+	statuses.length = 0;
+	host.activate();
+	// A host of another protocol version announces itself while this bridge is off.
+	bus.emit(SUBAGENT_PRESENTATION_READY_EVENT, { protocol: 2, surfaces: ["fleet"], session: "session-1", runtimeGeneration: 0, events: { ready: "", register: "", withdraw: "", diagnostic: "" } });
+	await settle();
+	assert.equal(bridge.status(), "off", "off is silent: no unsupported report from a stopped bridge");
+	assert.deepEqual(statuses, []);
+	bridge.dispose();
+});
+
 test("bridge: unsupported when the host offers no matching surface", async () => {
 	const bus = new FakeBus();
 	const host = new FakeHost({ bus, surfaces: ["async"] });

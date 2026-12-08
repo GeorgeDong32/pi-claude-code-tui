@@ -358,7 +358,6 @@ export class SubagentPresentationBridge {
 
 	constructor(options: SubagentPresentationBridgeOptions) {
 		this.options = options;
-		this.subscribe();
 	}
 
 	start(session: string | null): void {
@@ -397,12 +396,13 @@ export class SubagentPresentationBridge {
 	// for the ready event registered twice.
 	private subscribe(): void {
 		this.unsubscribers.push(this.options.events.on(SUBAGENT_PRESENTATION_READY_EVENT, (payload) => {
+			// A stopped bridge stays silent whatever arrives, a foreign protocol included.
+			if (this.state === "off") return;
 			const ready = payload as SubagentPresentationReadyPayload;
 			if (ready?.protocol !== SUBAGENT_PRESENTATION_PROTOCOL_VERSION) {
 				this.setStatus("unsupported");
 				return;
 			}
-			if (this.state === "off") return;
 			if (this.probeTimer !== null) {
 				clearTimeout(this.probeTimer);
 				this.probeTimer = null;
@@ -417,6 +417,9 @@ export class SubagentPresentationBridge {
 	}
 
 	private probe(): void {
+		// A start can come before the host answered the previous probe (a session switch while the
+		// host is still loading): one wait at a time, or the old one reports no-host after a ready.
+		if (this.probeTimer !== null) clearTimeout(this.probeTimer);
 		this.probeTimer = setTimeout(() => {
 			this.probeTimer = null;
 			if (this.state === "registering") this.setStatus("no-host");
