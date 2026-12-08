@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **窄终端下漏截断的四行**（property 测试抓到）：被截断/中断的回复行、展开的通知明细与展开的 Skill 正文（都走 gutter 折行）在宽度 < 15 时比终端宽；启动头在宽度 < 24 时返回不截断的 `Pi v…`；展开通知的标题行不截断。现在都截到行宽。
+- 编辑器在 ≤ 2 列且含 ZWJ emoji 的文本上不再栈溢出：pi 自己的编辑器在「一个字比一行宽」时会无限折行；`CodexStyleEditor.render` 遇到这种布局失败时按 10 列排版再截断，仍不抛。
+- 会话释放时仍在重试的压缩静默定时器（`onCompactionStart` 的 hush 循环）被取消，不再去碰已释放的 TUI；压缩结束/失败也结束它。
+- `session_shutdown` 时销毁 pi-subagents 展示桥的事件监听（同一 runtime 内的 disable/enable 仍只 stop）；已停止的桥不再转发上游诊断。
+- statusline：输入在防抖窗口内回到已显示的状态时取消待执行的重跑，不再多起一个进程；spawn 失败（无 pid，如 ENOENT）后的 `error` 事件不再安排 750ms 的 SIGKILL 升级。
+- packed-refs 里的分支识别兼容 SHA-256 仓库（40–64 位哈希）。
+
+### Changed
+- 已完成的工具行按宽度缓存布局：pi-tui 每帧重渲染整段对话，之前 50 行已完成工具行每帧 388 µs，现在 0.5 µs。运行中的行仍每帧跟随时钟。
+- 启动头每次渲染按（宽度、动画帧、模型、effort、cwd）缓存：动画结束后的稳态帧从 ~300 µs 降到 ~0（头图 + 50 行工具行 + 状态/底栏的一帧 p95 从 ~330 µs 降到 ~21 µs）。
+- 会话构造只读一次偏好文件。
+
+### Added
+- `test/render-invariants.property.test.ts`：所有 CC 渲染入口（工具行、结果行、obs 打包行、终止行、通知行、后台任务行、状态/底栏行、子代理 fleet/async 帧、启动头、Skill 行、编辑器）的 property 测试——固定种子、fast-check 生成极端宽度/CJK/组合 emoji/畸形 ANSI 与 APC 序列，断言永不抛异常且每行不超终端宽。
+- `node --expose-gc scripts/bench-runtime.mjs`：运行时成本门禁（加载堆增量与耗时、80 条折叠结果常驻、稳态单帧 p95、statusline git 段 3 秒空闲 CPU），超阈值退出码 1。
+
 ## 1.11.5 (2026-12-07)
 
 ### Fixed
