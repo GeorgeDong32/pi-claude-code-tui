@@ -99,6 +99,7 @@ export interface SessionPiSubset {
 export interface SessionBridge {
 	start(sessionId: string | null): void;
 	stop(): void;
+	dispose(): void;
 }
 
 export interface SessionPatches {
@@ -169,6 +170,7 @@ export class ReplicaSession {
 	private ui: UiSlots | null = null;
 	private sessionGeneration = 0;
 	private footerRequeueTimer: ReturnType<typeof setTimeout> | null = null;
+	private compactionHushTimer: ReturnType<typeof setTimeout> | null = null;
 	private activeHeader: PiStartupHeader | undefined;
 	private lastGoodStatusRows: string[] | null = null;
 	private lastGoodFooterRows: string[] | null = null;
@@ -322,6 +324,9 @@ export class ReplicaSession {
 	shutdown(ctx: unknown): void {
 		const ui = this.deps.uiOf(ctx);
 		this.release(ui);
+		// The runtime is going away: drop the bridge's event listeners too. pi unsubscribes
+		// them on its own when it invalidates the runtime; a start() on this bridge re-subscribes.
+		this.slot(ui, "subagent-bridge", () => this.deps.bridge.dispose());
 		if (ui.mode !== "tui") return;
 		// session_shutdown reaches non-TUI processes too; the phase must be
 		// set only after the mode check.
@@ -377,6 +382,7 @@ export class ReplicaSession {
 			clearTimeout(this.footerRequeueTimer);
 			this.footerRequeueTimer = null;
 		}
+		this.clearCompactionHush();
 		this.slot(ui, "subagent-bridge", () => this.deps.bridge.stop());
 		this.slot(ui, "core-bus-client", () => this.coreBus.close());
 		this.slot(ui, "statusline", () => this.teardownStatusline());
@@ -472,22 +478,35 @@ export class ReplicaSession {
 		// so compaction lives only on the cc-status spinner line.
 		if (this.showNativeFooter) return;
 		const hush = (retries: number): void => {
-			if (this.deps.silenceIndicator(this.dockTui)) return;
+			if (this.deps.silenceIndicator(this.dockTui)) {
+				this.compactionHushTimer = null;
+				return;
+			}
 			if (retries <= 0) return;
 			const t = setTimeout(() => hush(retries - 1), 100);
 			t.unref?.();
+			this.compactionHushTimer = t;
 		};
 		hush(4);
 	}
 
+	private clearCompactionHush(): void {
+		if (this.compactionHushTimer) {
+			clearTimeout(this.compactionHushTimer);
+			this.compactionHushTimer = null;
+		}
+	}
+
 	onCompactionEnd(ctx: unknown): void {
 		this.runState.stopCompaction();
+		this.clearCompactionHush();
 		if (!this.enabled) return;
 		this.onUsagePoint("session_compact", ctx);
 	}
 
 	onCompactionFailed(): void {
 		this.runState.stopCompaction();
+		this.clearCompactionHush();
 	}
 
 	displayNotification = (msg: string, level: string): void => {

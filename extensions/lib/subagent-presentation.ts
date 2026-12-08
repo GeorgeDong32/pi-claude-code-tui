@@ -410,6 +410,7 @@ export class SubagentPresentationBridge {
 			void this.register(ready);
 		}));
 		this.unsubscribers.push(this.options.events.on(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, (payload) => {
+			if (this.state === "off") return;
 			const diagnostic = payload as SubagentPresentationDiagnosticPayload;
 			if (diagnostic?.protocol === SUBAGENT_PRESENTATION_PROTOCOL_VERSION) this.options.onDiagnostic?.(diagnostic);
 		}));

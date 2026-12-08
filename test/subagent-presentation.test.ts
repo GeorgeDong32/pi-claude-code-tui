@@ -268,7 +268,16 @@ test("bridge: forwards upstream draw-failure diagnostics", async () => {
 	bus.emit(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, { protocol: 1, identity: "cc-tui", surface: "fleet", reason: "boom", occurrence: 1 });
 	assert.equal(diagnostics.length, 1);
 	assert.equal(diagnostics[0]?.reason, "boom");
+	bridge.stop();
+	bus.emit(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, { protocol: 1, identity: "cc-tui", surface: "fleet", reason: "late", occurrence: 1 });
+	assert.equal(diagnostics.length, 1, "a stopped bridge reports nothing");
+	bridge.start("session-2");
+	bus.emit(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, { protocol: 1, identity: "cc-tui", surface: "fleet", reason: "again", occurrence: 1 });
+	assert.equal(diagnostics.length, 2);
+	assert.equal(diagnostics[1]?.reason, "again");
 	bridge.dispose();
+	bus.emit(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, { protocol: 1, identity: "cc-tui", surface: "fleet", reason: "gone", occurrence: 1 });
+	assert.equal(diagnostics.length, 2, "a disposed bridge has no listener left");
 });
 
 test("bridge: stop before activation is a no-op; double stop stays clean", async () => {

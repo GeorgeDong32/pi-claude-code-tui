@@ -94,7 +94,7 @@ interface Harness {
 	setUsage(usage: unknown): void;
 }
 
-const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string } = {}): Harness => {
+const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -179,6 +179,7 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		bridge: {
 			start: (id) => depEvents.push(`bridge:start:${id}`),
 			stop: () => depEvents.push("bridge:stop"),
+			dispose: () => depEvents.push("bridge:dispose"),
 		},
 		patches: {
 			applyAll: () => {
@@ -191,7 +192,7 @@ const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boo
 		thinkingPrefExplicit: () => over.thinkingPref ?? true,
 		silenceIndicator: () => {
 			h.deps.silence++;
-			return true;
+			return over.silenceResult ?? true;
 		},
 		statuslineFactory: (command, cwd) => {
 			statusline.created.push(command);
@@ -320,6 +321,44 @@ test("matrix: footer native ↔ blank — slot/widget sequences (and D6: hush sk
 		h.session.onCompactionStart(h.slots);
 		assert.ok(h.deps.silence >= 1, "blank mode schedules the hush");
 	} finally {
+		h.dispose();
+	}
+});
+
+test("matrix: shutdown disposes the bridge; a disable or a re-enable of the same runtime only stops it", () => {
+	const h = setupSession();
+	try {
+		h.session.enable(h.slots);
+		h.session.disable(h.slots);
+		assert.ok(h.deps.events.includes("bridge:stop"));
+		assert.ok(!h.deps.events.includes("bridge:dispose"), "the runtime stays: listeners stay for the next start()");
+		h.session.enable(h.slots);
+		h.session.shutdown(h.slots);
+		assert.ok(h.deps.events.includes("bridge:dispose"), "the runtime goes away: listeners go with it");
+		assert.equal(h.deps.events.filter((e) => e === "bridge:dispose").length, 1);
+	} finally {
+		h.dispose();
+	}
+});
+
+test("matrix: a compaction hush still retrying is cancelled when the session is released", (t) => {
+	const h = setupSession({ silenceResult: false });
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		h.session.enable(h.slots);
+		h.session.onCompactionStart(h.slots);
+		assert.equal(h.deps.silence, 1, "the first attempt ran synchronously");
+		h.session.disable(h.slots);
+		t.mock.timers.tick(1000);
+		assert.equal(h.deps.silence, 1, "no retry touches the released TUI");
+		h.session.enable(h.slots);
+		h.session.onCompactionStart(h.slots);
+		assert.equal(h.deps.silence, 2);
+		h.session.onCompactionEnd(h.slots);
+		t.mock.timers.tick(1000);
+		assert.equal(h.deps.silence, 2, "the end of compaction ends the hush too");
+	} finally {
+		t.mock.timers.reset();
 		h.dispose();
 	}
 });
