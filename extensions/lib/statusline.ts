@@ -63,6 +63,8 @@ export function appendBadge(line: string, badge: string, width: number): string 
 }
 
 export interface ChildLike {
+	// undefined until the process has spawned: a spawn that failed (ENOENT) never gets one.
+	pid?: number;
 	stdout: { on(event: "data", listener: (chunk: string | Buffer) => void): void } | null;
 	stdin: { write(data: string): void; end(data?: string): void } | null;
 	on(event: "exit", listener: (code: number | null, signal: string | null) => void): void;
@@ -200,7 +202,14 @@ export class StatuslineRunner {
 			this.pendingAfterInFlight = true;
 			return;
 		}
-		if (input === this.servedInput && width === this.servedWidth && this.timer === null) return;
+		if (input === this.servedInput && width === this.servedWidth) {
+			// Already displayed; a respawn scheduled for another input is no longer wanted.
+			if (this.timer) {
+				this.scheduler.clearTimeout(this.timer);
+				this.timer = null;
+			}
+			return;
+		}
 		if (this.timer) this.scheduler.clearTimeout(this.timer);
 		this.timer = this.schedule(() => {
 			this.timer = null;
@@ -333,7 +342,7 @@ export class StatuslineRunner {
 			// A Node 'error' event is not an exit: the process may never have spawned (ENOENT) or may still be alive.
 			const settledBefore = run.settled;
 			finish(`error: ${err.message}`);
-			if (settledBefore) return;
+			if (settledBefore || child.pid === undefined) return;
 			if (!run.termSent) {
 				run.termSent = true;
 				try {

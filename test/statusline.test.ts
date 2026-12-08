@@ -297,6 +297,25 @@ test("runner: identical served state is a no-op", async () => {
 	runner.dispose();
 });
 
+test("runner: a request that returns to the served state within the debounce spawns nothing", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn);
+	runner.request('{"n":1}', 80);
+	await sleep(30);
+	children[0]!.data("one\n");
+	children[0]!.exit(0);
+	await sleep(5);
+	runner.request('{"n":2}', 80); // pending behind the debounce…
+	runner.request('{"n":1}', 80); // …and back to what is already displayed
+	await sleep(30);
+	assert.equal(children.length, 1, "the state on screen needs no run");
+	assert.deepEqual(runner.getRenderLines(), ["one"]);
+	runner.request('{"n":1}', 81); // a new width is a new state
+	await sleep(30);
+	assert.equal(children.length, 2);
+	runner.dispose();
+});
+
 test("runner: request mid-flight triggers exactly one follow-up run", async () => {
 	const { spawnFn, children } = fakeSpawn();
 	const runner = newRunner(spawnFn);
@@ -502,6 +521,9 @@ const fakeClock = () => {
 		allUnrefed(): boolean {
 			return timers.every((t) => t.unrefd);
 		},
+		created(): number {
+			return timers.length;
+		},
 	};
 };
 
@@ -631,6 +653,7 @@ test("E8: an 'error' event settles the run as a failure AND completes the termin
 	const runner = new StatuslineRunner({ command: "x", debounceMs: 5, timeoutMs: 10_000, spawnFn, scheduler: clock.scheduler });
 	runner.request("{}", 80);
 	clock.advance(5);
+	(children[0] as unknown as { pid?: number }).pid = 4242; // a live process: EPIPE on its stdio
 	children[0]!.fail(new Error("EPIPE"));
 	assert.equal(runner.hasPersistentError(), false); // failure #1 only
 	clock.advance(750);
@@ -638,6 +661,21 @@ test("E8: an 'error' event settles the run as a failure AND completes the termin
 	// 'error' after exit is informational only — no extra kills.
 	const { children: c2 } = stubbornSpawn();
 	void c2;
+});
+
+test("E8: a spawn that never produced a process (no pid) gets no kill and no escalation timer", () => {
+	const { spawnFn, children } = stubbornSpawn();
+	const clock = fakeClock();
+	const runner = new StatuslineRunner({ command: "x", debounceMs: 5, timeoutMs: 10_000, spawnFn, scheduler: clock.scheduler });
+	runner.request("{}", 80);
+	clock.advance(5);
+	assert.equal(children[0]!.pid, undefined, "ENOENT: the spawn produced no process");
+	const createdBefore = clock.created(); // debounce + the run's own timeout
+	children[0]!.fail(new Error("spawn bash ENOENT"));
+	assert.equal(clock.created(), createdBefore, "no SIGKILL timer for a process that never existed");
+	clock.advance(10_000);
+	assert.deepEqual(children[0]!.signals, [], "nothing to terminate");
+	assert.equal(runner.hasPersistentError(), false);
 });
 
 test("E8: late stdout after dispose produces no update and no respawn; a new runner is unaffected", () => {
