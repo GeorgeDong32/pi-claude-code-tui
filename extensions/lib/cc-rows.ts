@@ -348,9 +348,11 @@ export const blinkGlyph = (status: CCDotStatus, now: number): string =>
 	status === "running" && Math.floor(now / 600) % 2 === 1 ? " " : "⏺";
 
 // The badge renders dim between name and args, as CC's MCP userFacingName suffix (`server - tool (MCP)`).
-export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDotStatus, now?: number, badge?: string) => ({
-	invalidate() {},
-	render(width: number): string[] {
+// pi-tui renders every row of the transcript on every frame. A settled row depends on the width alone, so it is
+// laid out once per width; a running row blinks with the clock and is laid out per frame.
+export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDotStatus, now?: number, badge?: string) => {
+	const settled = createWidthCache();
+	const row = (width: number): string[] => {
 		const white = CC_WHITE;
 		const badgeText = badge ? ` ${theme.fg("dim", badge)}` : "";
 		const head = `${theme.fg(DOT_COLOR[status], blinkGlyph(status, now ?? Date.now()))} ${white}${theme.bold(name)}${badgeText}(`;
@@ -358,20 +360,33 @@ export const ccCall = (theme: CCTheme, name: string, args: string, status: CCDot
 		const shown = truncateToWidth(args, avail, "…");
 		// pi-tui's main screen throws on a row wider than the terminal; a long MCP name alone can outrun a narrow pane.
 		return [truncateToWidth(`${head}${shown})${RESET}`, width, "…")];
-	},
-});
+	};
+	return {
+		invalidate() {
+			settled.clear();
+		},
+		render(width: number): string[] {
+			return status === "running" ? row(width) : settled.serve(width, row);
+		},
+	};
+};
 
 export const ccThenRunCall = (theme: CCTheme, call: ReturnType<typeof ccCall>, command: unknown): ReturnType<typeof ccCall> => {
 	if (typeof command !== "string" || command.trim() === "") return call;
+	const settled = createWidthCache();
+	const tail = (width: number): string[] => {
+		const badge = truncateToWidth(command, Math.max(1, width - 4), "…");
+
+		// Theme.fg reads instance state; keep its receiver attached.
+		return [truncateToWidth(`  ${theme.fg("dim", `↳ then_run: ${badge}`)}`, width, "…")];
+	};
 	return {
 		invalidate() {
 			call.invalidate();
+			settled.clear();
 		},
 		render(width: number): string[] {
-			const badge = truncateToWidth(command, Math.max(1, width - 4), "…");
-
-			// Theme.fg reads instance state; keep its receiver attached.
-			return [...call.render(width), truncateToWidth(`  ${theme.fg("dim", `↳ then_run: ${badge}`)}`, width, "…")];
+			return [...call.render(width), ...settled.serve(width, tail)];
 		},
 	};
 };
@@ -430,6 +445,7 @@ export const gutterWrapRows = (logicalLines: readonly string[], width: number, g
 	const wrapW = Math.max(10, width - GUTTER_CONT.length);
 	const physical: string[] = [];
 	for (const line of logicalLines) physical.push(...wrapTextWithAnsi(line, wrapW));
+	// Below the gutter plus the minimum wrap the row is cut to the terminal: pi-tui's main screen stops on a wider row.
 	return physical.map((l, i) => `${i === 0 ? gutter : GUTTER_CONT}${l}`);
 };
 
