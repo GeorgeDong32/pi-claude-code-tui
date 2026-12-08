@@ -13,18 +13,27 @@
 > | 2.7 statusline 边界 | 已做（不含「kill() 抛错则跳过升级」） | 回退到已显示状态时取消待执行的重跑；无 pid（spawn 失败）时跳过升级。**kill() 抛错时仍保留升级**——抛错不代表子进程已死（现有 E8 用例钉的正是这一点） |
 > | 3.1 单文件打包 | **不做** | 实测（pi 自己的 jiti 加载器、pi 包已常驻）：34 个 TS 源文件 **10.5 ms / 0.86 MB**，bun 打包产物 4.5 ms / 0.57 MB——只省 6 ms 和 0.3 MB，代价是 git 里放生成物、CI 漂移守卫、新工具链依赖。pi 的加载器只认 `.ts`/`.js`，产物还得叫 `dist/index.js` |
 > | 3.2 git 段 | 只做正则 | SHA-256 的 packed-refs 识别已修并用真仓库钉用例。packed-refs 只在 HEAD/ref 变化的事件里读一次（罕见），不值得加缓存与失效；`fs.watch`：3 次 stat/秒 ≈ 5 µs/秒 CPU（实测整个 provider 空闲 3 秒 1.2 ms CPU），换事件驱动要吃 macOS 上 FSEvents 的延迟与平台差异 |
-> | 4.1 三组 oracle | **未做，待提案** | 仓库的 oracle 规则要求先提定律、经维护者批准再实现；见下方提案 |
+> | 4.1 三组 oracle | 已做（定律经审阅批准，第 1 组措辞按审阅修订） | `test/pi-proto-adapter.oracle.ts`（3 定律）、`test/subagent-presentation.oracle.ts`（5 定律）、`test/replica-session.oracle.ts`（4 定律）。**抓到三个真缺陷**：桥——两次 `start` 后孤儿探针定时器把状态翻成 `no-host`；桥——已停止的桥对异构协议的 READY 仍回调 `unsupported`；会话——setup 在 footer 装好之后抛错时回滚不还原 footer/组件/编辑器。顺带删掉三处冗余分支。gap check：这三个源文件里归 oracle 所属函数的突变体 273 个，235 个被定律杀死；剩余 38 个见下方「gap check 遗留」。三条 open question 见下 |
 > | 4.2 渲染 property 测试 | 已做 | `test/render-invariants.property.test.ts`，14 个渲染入口 × 固定种子 400 组，另用 3 个种子各 6000 组复核。**抓到 4 个真问题**（都属 B3 那一类）：gutter 折行在宽度 < 15 时超界（终止行 / 展开通知明细 / 展开 Skill 正文）、启动头宽度 < 24 不截断、展开通知标题行不截断、编辑器在 ≤ 2 列 + ZWJ emoji 上栈溢出（pi 自身编辑器的 bug，我们的 `render` 现在降级） |
 > | 4.3 基准脚本 | 已做 | `scripts/bench-runtime.mjs`：加载 0.79 MB / 17.5 ms、80 条折叠结果 114 KB、稳态帧 p95 21 µs、空闲 1.2 ms CPU/3 秒；阈值定在实测值 2 倍以上 |
 >
-> **4.1 的定律提案（待批准后实现）**
-> 1. `pi-proto-adapter`：对任意多实例 `apply`/`restore` 交错序列，全部 restore 后 `proto[method] === original` 且 marker 消失；宿主匹配时 `body` 恰好执行一次、`original` 不执行，宿主不匹配或 `body` 抛出时 `original` 恰好执行一次。
-> 2. `subagent-presentation`：对 `start`/`stop`/`dispose` 与 host 异步应答的任意交错，每次 `start` 至多激活 1 个句柄；`stop` 之后到达的句柄必被 `dispose`；`dispose` 之后事件总线上没有残留监听；`off` 状态不产生任何回调。
-> 3. `replica-session`：非 `active` 态没有存活定时器；`setup` 任一槽位抛错后完整回到 `inactive`（无 presence、无补丁、无 footer）；`shutdown` 之后 statusline 源与桥都已 dispose。
+> **4.1 实施时留下的 open question（定律里以 limits 标注，待拍板）**
+> 1. `pi-proto-adapter`：第三方接管了原型方法之后，安装者 `restore()` 时 marker 仍留在原型上；此后新的 `apply()` 会把 getter 交接给这个「已不在调用路径上」的 marker 而不再安装，于是该适配器处于「已 apply 但什么都不渲染」的状态。现有权威只规定了「restore 不碰接管者」。要不要让 marker 记住自己的 wrapper、在 `proto[method]` 不是它时重新安装？
+> 2. `subagent-presentation`：一个请求还在等 host 应答时又来了一个「没有公共 surface」的 READY，生产代码会让旧请求的应答作废（`register()` 先递增序号，旧请求的续作被丢弃，状态停在 `unsupported`）；按定律字面，那个应答仍应算数。两种都说得通，oracle 在这之后到下一次 `start`/`stop`/被接受的应答之间不判定状态与注册数。
+> 3. `replica-session`：`shutdown` 不还原 footer 与两个 widget（runtime 将被替换，留给下一个 runtime 覆盖）；`disable` 与「setup 抛错的回滚」还原。oracle 按现状建模，但这是否是想要的，没有权威。
+
+> **gap check 遗留（所属函数内的 38 个突变体，按类）**
+> - **类型强制、且被吞掉的守卫（9）**：`clearTimeout` 前的 `!== null` 判断（桥 ×3、`release` ×1——`clearTimeout(null)` 是空操作）、吞异常的 `slot`/`try` 里的 `?.`（`withdraw`、`release` ×2——突变后抛出的 `TypeError` 正好被旁边的 `catch` 吃掉）、`releaseHandle` 的状态判断 ×2（非授权应答没有 handle，突变后同样是抛了就吞）。只有窥探 `clearTimeout(null)` 才能看见，建议框架把「吞异常块里的可选调用」判为无效突变体。
+> - **在 pi 生命周期里到不了的分支（11）**：`registerSubagentPresentation` 的 `settled`/`timer` 守卫（7）——桥总是传超时、内层定时器先于桥的定时器触发并先退订，所以「超时后又来应答」到不了这个函数；`release` 的 `ui.mode === "tui"`（1）——只有 TUI 会话会被 enable；`onCompactionEnd` 的 `!enabled`（3）——未启用的会话没有 spinner/hush 可停。
+> - **`unref`（3）**：假时钟上看不出。
+> - **无权威的文本（4）**：`enable` 回滚时的 `console.warn` 文案 ×3、握手超时的 `reason` 字符串 ×1。
+> - **住在所属函数里、但属于别的契约（7）**：工具行接管的 `suspiciousYieldFlag`（`enable`）、statusline 的 `refreshStatusline`/`statuslineRefreshPending`/`onUsagePoint`（`release`、`onCompactionStart/End`）、stale-refs 槽清掉的渲染缓存（`release` ×2）、原生 footer 模式（`onCompactionStart`）。这些归渲染/statusline/接管的测试与 golden 管，不在这三组生命周期定律里。
+> - **open question 1（3）**：`apply` 对「非函数 marker」的守卫。
+> - **冗余标志（1）**：`release` 早退条件里 `!enabled && state === "inactive"` 的 `&&`——可达状态里两者同真同假。
 
 日期：2026-12-08
 基线：`v1.11.5`（`8fb2e2d`）
-状态：已评审，除 2.5 / 3.1 / 3.2(fs.watch) / 2.3(b) 外已实施；4.1 待定律批准
+状态：已评审并实施（除 2.5 / 3.1 / 3.2(fs.watch) / 2.3(b)），4.1 的三条 open question 待拍板
 性质：纯显示层内部实现与工程门禁优化（红线：不改任何工具 `execute`、不改发给模型的内容、不破坏既有 golden test 与对外行为契约）
 
 ---
