@@ -237,3 +237,171 @@ test("wire canary: end-to-end CodexStyleEditor restyles the real focused cursor 
 		editor.release();
 	}
 });
+
+// ── Right edge: pi copies its own editor padding (0 by default) onto a custom editor when it
+// mounts it, applies settings, or changes /settings (InteractiveMode.setCustomEditorComponent,
+// applyRuntimeSettings). With that padding the frame lost the last cell of every full row. ──
+
+import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { findBottomBorderIndex, stripAnsi } from "../extensions/lib/claude-tui-editor.ts";
+
+const identity = (text: string) => text;
+const editorTheme = {
+	borderColor: identity,
+	selectList: { selectedPrefix: identity, selectedText: identity, description: identity, scrollInfo: identity, noMatch: identity },
+} as never;
+
+function makeTextEditor(): CodexStyleEditor {
+	const tui = { requestRender: () => {}, terminal: { rows: 40, columns: 100 } };
+	return new CodexStyleEditor(tui as never, editorTheme, { matches: () => false } as never, () => BAR);
+}
+
+// What the user typed, read back off a frame without a menu: borders dropped, gutter and ANSI
+// stripped, rows joined. The cursor sits at the end of the text here and shows as the bar.
+function textOfFrame(lines: string[]): string {
+	return lines
+		.slice(1, findBottomBorderIndex(lines))
+		.map((row) => stripAnsi(row).replace(/^(❯ |  )/, "").trimEnd().replace(/▏$/, ""))
+		.join("");
+}
+
+function click(x: number, y: number, width: number, height: number): TuiMouseEvent {
+	return { type: "click", button: "left", x, y, screenX: x, screenY: y, width, height, shift: false, alt: false, ctrl: false } as TuiMouseEvent;
+}
+
+test("right edge: no character is lost when pi resets the padding to its own 0", () => {
+	const input = "0123456789".repeat(12);
+	for (const width of [40, 80]) {
+		const editor = makeTextEditor();
+		editor.focused = false;
+		editor.setPaddingX(0);
+		editor.setText(input);
+		const lines = editor.render(width);
+		assert.equal(textOfFrame(lines), input, `width ${width}: every character survives the wrap`);
+		for (const line of lines) assert.ok(visibleWidth(line) <= width, `width ${width}: no row is wider than the frame`);
+		editor.release();
+	}
+});
+
+test("right edge: double-width characters are not lost at odd or even widths", () => {
+	const input = "测试字符宽度换行".repeat(10);
+	for (const width of [39, 40]) {
+		const editor = makeTextEditor();
+		editor.focused = false;
+		editor.setPaddingX(0);
+		editor.setText(input);
+		const lines = editor.render(width);
+		assert.equal(textOfFrame(lines), input, `width ${width}: every character survives the wrap`);
+		for (const line of lines) assert.ok(visibleWidth(line) <= width, `width ${width}: no row is wider than the frame`);
+		editor.release();
+	}
+});
+
+test("right edge: leading spaces the user typed are kept", () => {
+	const editor = makeTextEditor();
+	editor.focused = false;
+	editor.setPaddingX(0);
+	editor.setText("   indented");
+	assert.ok(stripAnsi(editor.render(40)[1]!).startsWith("❯    indented"), "the gutter, then all three spaces");
+	editor.release();
+});
+
+test("right edge: a full row keeps its last character and the cursor at its end", () => {
+	const width = 40;
+	for (const synced of [false, true]) {
+		for (const length of [width - 3, width - 2, width - 1]) {
+			const editor = makeTextEditor();
+			if (synced) editor.setPaddingX(0);
+			editor.setText("a".repeat(length));
+			editor.focused = true;
+			const lines = editor.render(width);
+			assert.equal(textOfFrame(lines).length, length, `${length} chars, padding synced ${synced}: all on the frame`);
+			assert.ok(lines.some((row) => row.includes(BAR)), `${length} chars, padding synced ${synced}: the cursor bar is on the frame`);
+			for (const line of lines) assert.ok(visibleWidth(line) <= width);
+			editor.release();
+		}
+	}
+});
+
+test("right edge: borders span the full width, scrolled or not", () => {
+	const width = 40;
+	for (const cursorAt of ["first", "last"]) {
+		const editor = makeTextEditor();
+		editor.focused = false;
+		editor.setPaddingX(0);
+		editor.setText(Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n"));
+		for (let i = 0; i < 29; i++) editor.handleInput(cursorAt === "last" ? "\x1b[B" : "\x1b[A");
+		const lines = editor.render(width);
+		const bottom = findBottomBorderIndex(lines);
+		assert.equal(visibleWidth(lines[0]!), width, "top border");
+		assert.equal(visibleWidth(lines[bottom]!), width, "bottom border");
+		const indicator = cursorAt === "last" ? "↑ 18 more" : "↓ 18 more";
+		assert.ok(lines.some((line) => stripAnsi(line).includes(indicator)), `${indicator} is on the frame (${cursorAt}): ${lines.map((l) => stripAnsi(l).trimEnd()).join(" | ")}`);
+		editor.release();
+	}
+});
+
+test("right edge: a border too narrow for its count never reports another one", () => {
+	for (const width of [12, 13]) {
+		const editor = makeTextEditor();
+		editor.focused = false;
+		editor.setPaddingX(0);
+		editor.setText(Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n"));
+		for (let i = 0; i < 29; i++) editor.handleInput("\x1b[B");
+		const lines = editor.render(width);
+		const top = stripAnsi(lines[0]!);
+		assert.equal(visibleWidth(lines[0]!), width);
+		assert.ok(!top.includes("↑ 1 more"), `width ${width}: a count cut by the narrow layout is not passed off as whole (${JSON.stringify(top)})`);
+		editor.release();
+	}
+});
+
+test("right edge: whatever padding pi copies over, nothing is lost", () => {
+	const input = "0123456789".repeat(12);
+	for (const padding of [0, 1, 3]) {
+		const editor = makeTextEditor();
+		editor.focused = false;
+		editor.setPaddingX(padding);
+		editor.setText(input);
+		const lines = editor.render(40);
+		assert.equal(textOfFrame(lines), input, `padding ${padding}`);
+		assert.equal(editor.getPaddingX(), 0, `padding ${padding}: the gutter is the only indentation`);
+		editor.release();
+	}
+});
+
+test("mouse: a click k columns past the gutter lands on column k", () => {
+	const editor = makeTextEditor();
+	editor.focused = false;
+	editor.setPaddingX(0);
+	editor.setText("hello world");
+	const lines = editor.render(40);
+	editor.handleMouse(click(2 + 6, 1, 40, lines.length));
+	assert.deepEqual(editor.getCursor(), { line: 0, col: 6 });
+	editor.release();
+});
+
+test("mouse: with the menu open above the box, a click on the text is a click on the text", async () => {
+	const editor = makeTextEditor();
+	editor.setPaddingX(0);
+	editor.setAutocompleteProvider({
+		triggerCharacters: ["/"],
+		getSuggestions: async () => ({ items: [{ value: "/alpha", label: "alpha" }, { value: "/beta", label: "beta" }, { value: "/gamma", label: "gamma" }], prefix: "/a" }),
+		applyCompletion: (_lines, _cursorLine, _cursorCol, item) => ({ lines: [item.value], cursorLine: 0, cursorCol: item.value.length }),
+	});
+	editor.focused = false;
+	editor.handleInput("/a");
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	const lines = editor.render(40);
+	const textRow = lines.findIndex((line) => stripAnsi(line).includes("❯ /a"));
+	assert.ok(textRow > 0, "the menu sits above the box");
+	editor.handleMouse(click(3, textRow, 40, lines.length));
+	assert.equal(editor.getText(), "/a", "no completion is applied by a click on the text row");
+	assert.deepEqual(editor.getCursor(), { line: 0, col: 1 });
+
+	const itemRow = lines.findIndex((line) => stripAnsi(line).includes("beta"));
+	assert.ok(itemRow >= 0 && itemRow < textRow, "the beta item is a menu row");
+	editor.handleMouse(click(4, itemRow, 40, lines.length));
+	assert.equal(editor.getText(), "/beta", "a click on a menu row applies that item");
+	editor.release();
+});

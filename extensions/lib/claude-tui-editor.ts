@@ -1,7 +1,7 @@
 // Adapted from the MIT-licensed pi-claude-code-tui package
 // (https://github.com/Phoobobo/pi-claude-code-tui).
 import { CustomEditor, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
-import { CURSOR_MARKER, truncateToWidth, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, truncateToWidth, visibleWidth, type EditorTheme, type TUI, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 
 export function stripAnsi(text: string): string {
 	return text.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b_[^\x07]*\x07/g, "");
@@ -20,6 +20,15 @@ export function findBottomBorderIndex(lines: string[]): number {
 		if (isEditorBorderLine(lines[i]!)) return i;
 	}
 	return Math.max(0, lines.length - 1);
+}
+
+// `❯ ` before the first text row, two spaces before every other one.
+const GUTTER_WIDTH = 2;
+
+// How many rows a border reports hidden behind it, when it reports the whole count.
+function hiddenRowsOf(border: string): number | null {
+	const count = stripAnsi(border).match(/[↑↓]\s+(\d+)\s+more/);
+	return count ? Number(count[1]) : null;
 }
 
 export function padRight(line: string, width: number): string {
@@ -128,9 +137,19 @@ export class CodexStyleEditor extends CustomEditor {
 		keybindings: KeybindingsManager,
 		cursorOpen: () => string,
 	) {
-		super(tui, theme, keybindings, { paddingX: 1 });
+		super(tui, theme, keybindings, { paddingX: 0 });
 		this.cursorOpen = cursorOpen;
 	}
+
+	// pi copies its own editor's padding onto a custom editor when it mounts it, applies its
+	// settings, or changes the padding in /settings (InteractiveMode.setCustomEditorComponent,
+	// applyRuntimeSettings). The gutter is this class's own, not pi's padding: laid out with
+	// padding on top of it, every full row grew past the frame and lost its last cell.
+	setPaddingX(_padding: number): void {}
+
+	// Set by render(): the menu rows lifted above the box, and the text rows between the borders.
+	private menuRows = 0;
+	private textRows = 0;
 
 	private blinkOn = true;
 	private blinkTimer: ReturnType<typeof setInterval> | undefined;
@@ -196,30 +215,48 @@ export class CodexStyleEditor extends CustomEditor {
 		if (this.focused) this.ensureBlink();
 		else this.stopBlink();
 		const open = this.cursorOpen();
-		const prompt = `${editorAccentOpen}❯\x1b[39m`;
-		const lines = this.layout(width).map((line) => restyleEditorCursor(line, open, this.blinkOn));
-
-		const bottomIdx = findBottomBorderIndex(lines);
-
+		if (width <= GUTTER_WIDTH) {
+			return this.layout(width).map((line) => truncateToWidth(restyleEditorCursor(line, open, this.blinkOn), width, ""));
+		}
+		// pi-tui lays each row out for the width it is given and pads it to that width, with no
+		// padding reserving one column for the cursor: the gutter is taken out of the width first.
+		// Its frame is the top border, the text rows, the bottom border, then the menu rows; the
+		// menu goes above the box here, which leaves the bottom border last unless a menu is open.
+		const lines = this.layout(width - GUTTER_WIDTH).map((line) => restyleEditorCursor(line, open, this.blinkOn));
+		const menuOpen = this.isShowingAutocomplete();
+		const bottomIdx = menuOpen ? findBottomBorderIndex(lines) : lines.length - 1;
 		const autocompleteRows = lines
 			.slice(bottomIdx + 1)
-			.map((l) =>
-				l
-					.replace(/\x1b\[38;2;215;119;87m/g, "\x1b[38;2;138;190;183m")
-			);
+			.map((row) => truncateToWidth(`  ${row.replace(/\x1b\[38;2;215;119;87m/g, "\x1b[38;2;138;190;183m")}`, width, ""));
 		const core = lines.slice(0, bottomIdx + 1);
-
-		const strip1 = (l: string) => (l.startsWith(" ") ? l.slice(1) : l);
-		let seenFirst = false;
-		for (let i = 0; i < core.length; i++) {
-			if (isEditorBorderLine(core[i]!)) continue;
-			if (!seenFirst) {
-				seenFirst = true;
-				core[i] = truncateToWidth(`${prompt} ${strip1(core[i]!)}`, width, "");
-			} else {
-				core[i] = truncateToWidth(`  ${strip1(core[i]!)}`, width, "");
-			}
+		const prompt = `${editorAccentOpen}❯\x1b[39m `;
+		for (let index = 1; index < bottomIdx; index++) {
+			core[index] = truncateToWidth(`${index === 1 ? prompt : "  "}${core[index]!}`, width, "");
 		}
+		if (core.length > 1) core[0] = this.borderAt(core[0]!, width, (w, hidden) => this.renderTopBorder(w, hidden));
+		if (core.length > 1 && (bottomIdx === lines.length - 1 || isEditorBorderLine(core[bottomIdx]!))) {
+			core[bottomIdx] = this.borderAt(core[bottomIdx]!, width, (w, hidden) => this.renderBottomBorder(w, hidden));
+		}
+		this.menuRows = autocompleteRows.length;
+		this.textRows = bottomIdx - 1;
 		return [...autocompleteRows, ...core];
+	}
+
+	// The border at the full width when pi-tui's whole count fits there; pi-tui wrote the rest into
+	// the narrower width it was given, so a count it had to cut stays cut rather than guess.
+	private borderAt(row: string, width: number, render: (width: number, hidden: number) => string): string {
+		const hidden = hiddenRowsOf(row);
+		if (hidden !== null) return render(width, hidden);
+		const plain = stripAnsi(row);
+		if (!/[↑↓]/.test(plain)) return render(width, 0);
+		const fill = width - visibleWidth(plain);
+		return fill > 0 ? row + this.borderColor("─".repeat(fill)) : row;
+	}
+
+	// pi-tui's hit-testing counts a click's column from the start of its row and expects the menu
+	// below the box; here the gutter offsets the columns and the menu sits above the box.
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		const y = this.menuRows > 0 ? (event.y < this.menuRows ? event.y + this.textRows + 2 : event.y - this.menuRows) : event.y;
+		return super.handleMouse(event.width > GUTTER_WIDTH ? { ...event, x: Math.max(0, event.x - GUTTER_WIDTH), y, width: event.width - GUTTER_WIDTH } : { ...event, y });
 	}
 }

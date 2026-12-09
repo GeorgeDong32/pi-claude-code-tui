@@ -13,7 +13,7 @@ import fc from "fast-check";
 import { initTheme, SkillInvocationMessageComponent } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { CodexStyleEditor } from "../extensions/lib/claude-tui-editor.ts";
+import { CodexStyleEditor, findBottomBorderIndex, stripAnsi } from "../extensions/lib/claude-tui-editor.ts";
 import { ccTerminalRows } from "../extensions/lib/cc-api-error-row.ts";
 import { noticeEntryRows } from "../extensions/lib/cc-notices.ts";
 import { renderFooterRows, renderStatusRow, type StatusFrame } from "../extensions/lib/cc-status-line.ts";
@@ -260,6 +260,34 @@ test("property: the editor never throws and fits the terminal", () => {
 		try {
 			editor.setText(body);
 			check(editor.render(columns), columns, "CodexStyleEditor");
+		} finally {
+			editor.release();
+		}
+	}), RUNS);
+});
+
+// pi copies its own editor padding (0 by default) onto a custom editor when it mounts it: with a
+// layout wider than the room left by the gutter, every full row lost its last cell.
+test("property: the editor frame carries every character the user typed", () => {
+	const glyphs = fc.constantFrom("a", "Z", "7", "測", "試", "漢", "＿", "ｱ");
+	fc.assert(fc.property(fc.array(glyphs, { maxLength: 24 }), fc.integer({ min: 5, max: 200 }), (chars, columns) => {
+		const body = chars.join("");
+		const editor = new CodexStyleEditor(
+			{ requestRender() {}, terminal: { rows: 40, columns: 100 } } as never,
+			{ borderColor: (b: string) => b, selectList: {} } as never,
+			{} as never,
+			() => "",
+		);
+		try {
+			editor.setPaddingX(0);
+			editor.setText(body);
+			const rows = editor.render(columns);
+			const frame = rows
+				.slice(1, findBottomBorderIndex(rows))
+				.map((row) => stripAnsi(row).replace(/^(❯ |  )/, "").trimEnd().replace(/▏$/, ""))
+				.join("");
+			assert.equal(frame, body, `on a ${columns}-column terminal`);
+			check(rows, columns, "CodexStyleEditor");
 		} finally {
 			editor.release();
 		}
