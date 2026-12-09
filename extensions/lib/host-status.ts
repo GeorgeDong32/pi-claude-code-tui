@@ -12,7 +12,7 @@ export const readEffortLevel = (pi: EffortSource): string | undefined => {
 	}
 };
 
-// pm publishes a typed, versioned object on globalThis.__piPermissionModes; legacy untyped keys remain as fallbacks.
+// core and pm publish a typed, versioned object on globalThis.__piPermissionModes; legacy untyped keys are read only without one.
 export interface PmCapabilityLike {
 	version?: number;
 	active?: boolean;
@@ -55,43 +55,35 @@ interface SnapshotLike {
 	};
 }
 
+// The untyped alias is only read when no versioned source exists: core writes it next to the
+// versioned one and never clears it, so a fallback inside a versioned tier would show the
+// previous run's stats while the versioned source says none.
 function readLegacyStats(globalStore: Record<string, unknown>): string {
 	const legacy = globalStore[LEGACY_STATS_KEY];
 	return typeof legacy === "string" && legacy.length > 0 ? legacy.replace(/^\(/, "").replace(/\)$/, "") : "";
 }
 
+const statsText = (value: unknown): string => (typeof value === "string" && value.length > 0 ? value : "");
+
 export function readPmStatus(globalStore: Record<string, unknown> = globalThis as never): PmStatus {
 	const snap = globalStore[CORE_SNAPSHOT_KEY] as SnapshotLike | undefined;
 	if (snap?.version !== undefined && snap.version >= 1 && snap.modes) {
 		const m = snap.modes;
-		const workingStats =
-			typeof m.workingStats === "string" && m.workingStats.length > 0
-				? m.workingStats
-				: readLegacyStats(globalStore);
 		return {
-			workingStats,
+			workingStats: statsText(m.workingStats),
 			mode: typeof m.mode === "string" ? m.mode : "",
 			...(m.meta ? { meta: m.meta } : {}),
 		};
 	}
 	const capability = globalStore[CAPABILITY_KEY] as PmCapabilityLike | undefined;
 	if (isVersioned(capability)) {
-		const legacy = globalStore[LEGACY_STATS_KEY];
 		return {
-			workingStats:
-				typeof capability.workingStats === "string" && capability.workingStats.length > 0
-					? capability.workingStats
-					: typeof legacy === "string" && legacy.length > 0
-						? legacy.replace(/^\(/, "").replace(/\)$/, "")
-						: "",
+			workingStats: statsText(capability.workingStats),
 			mode: typeof capability.mode === "string" ? capability.mode : "",
 			...(capability.meta ? { meta: capability.meta } : {}),
 		};
 	}
-	const legacy = globalStore[LEGACY_STATS_KEY];
-	const workingStats =
-		typeof legacy === "string" && legacy.length > 0 ? legacy.replace(/^\(/, "").replace(/\)$/, "") : "";
-	return { workingStats, mode: process.env[PM_MODE_ENV]?.trim() ?? "" };
+	return { workingStats: readLegacyStats(globalStore), mode: process.env[PM_MODE_ENV]?.trim() ?? "" };
 }
 
 export interface BgShellRegistryLike {

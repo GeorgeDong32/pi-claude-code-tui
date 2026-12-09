@@ -66,12 +66,19 @@ test("DC1: absent meta keeps the historical two-field shape", () => {
 	assert.deepEqual(Object.keys(status).sort(), ["mode", "workingStats"]);
 });
 
-test("capability with empty stats falls back to legacy key (paren-stripped)", () => {
-	const store: Record<string, unknown> = {
+test("a versioned source is the truth: empty stats stay empty next to a stale legacy alias", () => {
+	// core writes the alias next to the versioned value and never clears it, so after a run it
+	// still holds the previous run's stats while the versioned source says none.
+	const capability: Record<string, unknown> = {
 		__piPermissionModes: cap({ workingStats: null }),
-		__pmWorkingStats: "(↑9 · ↓9)",
+		__pmWorkingStats: "(esc to interrupt · 3 tool uses)",
 	};
-	assert.deepEqual(readPmStatus(store), { workingStats: "↑9 · ↓9", mode: "auto" });
+	assert.deepEqual(readPmStatus(capability), { workingStats: "", mode: "auto" });
+	const snapshot: Record<string, unknown> = {
+		__piClaudeCodeCore: { version: 1, modes: { mode: "auto", workingStats: null } },
+		__pmWorkingStats: "(esc to interrupt · 3 tool uses)",
+	};
+	assert.deepEqual(readPmStatus(snapshot), { workingStats: "", mode: "auto" });
 });
 
 test("unversioned capability is ignored — pure legacy path", () => {
