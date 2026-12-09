@@ -284,6 +284,10 @@ const fixedHistories: NonNullable<GeneratedHistories<History>["fixed"]> = [
 		name: "session switch before the host is ready",
 		history: { handshakeMs: null, disposeThrows: 0, ops: [start("s1"), start("s2"), ready(), answer("not-ready"), timeout(true)] },
 	},
+	{
+		name: "a second start while a request waits for the host",
+		history: { handshakeMs: 50, disposeThrows: 0, ops: [start(), ready(), start(), timeout()] },
+	},
 ];
 
 const histories: GeneratedHistories<History> = { arbitrary: historyArb, runs: 60, fixedSeeds: [3, 4], constructed: constructedHistories, fixed: fixedHistories, states };
@@ -422,16 +426,18 @@ const step = (state: ModelState, op: Op, plan: History, current: Session): { sta
 	} else if (op.op === "diagnostic") {
 		if (s.phase === "off") notes.push("off-is-silent");
 		else if (op.payload && op.protocol === 1) view.diagnostics += 1;
-	} else {
-		// Time passes: every timer whose time came fires, the earliest first — a request's
-		// handshake resolves not-ready, a probe reports no-host to a bridge still registering.
-		let remaining = elapsedOf(op);
+	}
+	// Time passes on every step, a millisecond or a timeout's clock run: each timer whose time came
+	// fires, the earliest first — a request's handshake resolves not-ready, a probe reports no-host
+	// to a bridge still registering.
+	const passTime = (ms: number): void => {
+		let remaining = ms;
 		for (;;) {
 			const next = [...s.probeWaits.map((p) => ({ kind: "probe" as const, dueIn: p.dueIn })), ...s.queue.filter((q) => !q.settled).map((q) => ({ kind: "request" as const, dueIn: q.dueIn }))].sort((a, b) => a.dueIn - b.dueIn)[0];
 			if (next === undefined || next.dueIn > remaining) break;
 			remaining -= next.dueIn;
-			const pass = next.dueIn;
-			s = { ...s, probeWaits: s.probeWaits.map((p) => ({ dueIn: p.dueIn - pass })).filter((p) => p.dueIn > 0), queue: s.queue.map((q) => (q.settled ? q : { ...q, dueIn: q.dueIn - pass })) };
+			const passed = next.dueIn;
+			s = { ...s, probeWaits: s.probeWaits.map((p) => ({ dueIn: p.dueIn - passed })).filter((p) => p.dueIn > 0), queue: s.queue.map((q) => (q.settled ? q : { ...q, dueIn: q.dueIn - passed })) };
 			if (next.kind === "probe") {
 				if (s.phase === "registering") setPhase("no-host");
 			} else {
@@ -448,8 +454,9 @@ const step = (state: ModelState, op: Op, plan: History, current: Session): { sta
 			}
 		}
 		s = { ...s, probeWaits: s.probeWaits.map((p) => ({ dueIn: p.dueIn - remaining })), queue: s.queue.map((q) => (q.settled ? q : { ...q, dueIn: q.dueIn - remaining })) };
-		if (s.phase === "no-host" && op.op === "timeout") notes.push("no-host");
-	}
+	};
+	passTime(elapsedOf(op));
+	if (s.phase === "no-host" && op.op === "timeout") notes.push("no-host");
 
 	const { reached: names, ...rest } = view;
 	return {
