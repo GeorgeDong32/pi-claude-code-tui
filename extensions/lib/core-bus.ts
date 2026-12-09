@@ -25,7 +25,6 @@ export const obsSiteKey = (site: ObsSiteLike): string =>
 const SNAPSHOT_KEY = "__piClaudeCodeCore";
 export const CORE_SNAPSHOT_KEY = SNAPSHOT_KEY;
 const PRESENCE_KEY = "__piCcTui";
-const LEGACY_PRESENCE_KEY = "__ccTuiActive";
 
 export const snapshotOf = (store: Record<string, unknown>): CoreSnapshotLike | undefined =>
 	store[SNAPSHOT_KEY] as CoreSnapshotLike | undefined;
@@ -159,7 +158,6 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 		// core negotiates on this capability shape: active + notificationsConsumer stop its direct forward and fallback display.
 		presenceObject = { version: 1, active: true, notificationsConsumer: true };
 		store[PRESENCE_KEY] = presenceObject;
-		store[LEGACY_PRESENCE_KEY] = true;
 	};
 
 	const detach = (): void => {
@@ -232,7 +230,6 @@ export function createCoreBusClient(options: CoreBusClientOptions = {}): CoreBus
 			detach();
 			if (presenceObject !== null && store[PRESENCE_KEY] === presenceObject) {
 				delete store[PRESENCE_KEY];
-				delete store[LEGACY_PRESENCE_KEY];
 			}
 			presenceObject = null;
 			presenceBusId = undefined;

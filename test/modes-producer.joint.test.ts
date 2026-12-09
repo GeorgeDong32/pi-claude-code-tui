@@ -237,7 +237,6 @@ const setupJoint = async (order: "core-first" | "tui-first"): Promise<JointHarne
 	delete g.__piPermissionModes;
 	delete g.__pmWorkingStats;
 	delete g.__piCcTui;
-	delete g.__ccTuiActive;
 
 	const core = await loadCore();
 	// Isolate every core path that session_start touches (config caches,
@@ -282,8 +281,7 @@ const setupJoint = async (order: "core-first" | "tui-first"): Promise<JointHarne
 		delete g.__piPermissionModes;
 		delete g.__pmWorkingStats;
 		delete g.__piCcTui;
-		delete g.__ccTuiActive;
-		if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
 		if (prevToolRows === undefined) delete process.env.CC_TUI_TOOL_ROWS;
 		else process.env.CC_TUI_TOOL_ROWS = prevToolRows;

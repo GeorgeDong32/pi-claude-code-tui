@@ -97,7 +97,6 @@ const wipeCoreGlobals = (): void => {
 	delete g.__piPermissionModes;
 	delete g.__pmWorkingStats;
 	delete g.__piCcTui;
-	delete g.__ccTuiActive;
 };
 
 const makeHost = (shown: Array<[string, string]>) => ({

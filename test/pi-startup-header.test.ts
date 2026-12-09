@@ -54,14 +54,14 @@ test("headerColumnWidths: logo never drops below MIN_LEFT_WIDTH while tips fit",
 });
 
 test("pickSlashCommandTips: fixed first, excluded pool, slash prefixes, RNG-driven picks", () => {
-	const pool = ["model", "compact", "quit", "  tree  ", "", "use-claude-code-tui"];
+	const pool = ["model", "compact", "quit", "  tree  ", "", "claude-tui"];
 	const tips = pickSlashCommandTips(pool, { count: 2, random: () => 0 });
 	// Fisher-Yates with rng()≡0 fully reverses the cleaned pool
 	// [model, compact, quit, tree] → picks the first two reversed.
-	assert.deepEqual(tips, ["/use-default-tui", "/compact", "/quit"]);
+	assert.deepEqual(tips, ["/claude-tui", "/compact", "/quit"]);
 	assert.ok(tips.every((t) => t.startsWith("/")));
-	// the self-referential command and blanks never surface
-	assert.ok(!tips.includes("/use-claude-code-tui"));
+	// the settings command leads and never surfaces twice; blanks never surface
+	assert.equal(tips.filter((t) => t === "/claude-tui").length, 1);
 	// custom fixed + exclude
 	const custom = pickSlashCommandTips(["a", "b", "c"], { fixed: ["hint"], exclude: ["b"], count: 5, random: () => 0.99 });
 	assert.equal(custom[0], "/hint");

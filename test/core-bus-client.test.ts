@@ -51,7 +51,8 @@ test("P0-2: client activate declares presence; close withdraws exactly our keys"
 	const client = wireNotifications(bus.store, [], [{ onAttach() {}, onDetach() {} }]);
 	client.activate();
 	assert.deepEqual((bus.store.__piCcTui as Record<string, unknown>).notificationsConsumer, true);
-	assert.equal(bus.store.__ccTuiActive, true);
+	// The pre-versioned alias is not written: core has honored this key's `active` since it first read either.
+	assert.equal(bus.store.__ccTuiActive, undefined);
 	assert.ok(bus.listeners.length >= 1, "attached");
 	client.close();
 	assert.equal(bus.store.__piCcTui, undefined, "presence withdrawn at close");
@@ -160,10 +161,8 @@ test("P0-2: an old client's close never withdraws a NEWER instance's presence", 
 	assert.notEqual(bus.store.__piCcTui, undefined);
 	a.close(); // stale close — must not touch b's keys
 	assert.notEqual(bus.store.__piCcTui, undefined, "newer presence survives the old close");
-	assert.equal(bus.store.__ccTuiActive, true);
 	b.close();
 	assert.equal(bus.store.__piCcTui, undefined);
-	assert.equal(bus.store.__ccTuiActive, undefined);
 });
 
 test("P0-2: the store stays a pure read — constructing/activating is what subscribes", () => {

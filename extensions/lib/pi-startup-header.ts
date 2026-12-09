@@ -341,13 +341,9 @@ export function pickSlashCommandTips(
 		random?: () => number;
 	} = {},
 ): string[] {
-	const fixed = [...(options.fixed ?? ["use-default-tui"])];
+	const fixed = [...(options.fixed ?? ["claude-tui"])];
 	const count = options.count ?? 3;
-	const exclude = new Set<string>([
-		...(options.exclude ?? []),
-		...fixed,
-		"use-claude-code-tui",
-	]);
+	const exclude = new Set<string>([...(options.exclude ?? []), ...fixed]);
 	const random = options.random ?? Math.random;
 
 	const pool = [...new Set(availableNames.map((n) => n.trim()).filter(Boolean))].filter(

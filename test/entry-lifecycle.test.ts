@@ -158,7 +158,6 @@ const useFakeBus = () => {
 			listeners.clear();
 			delete g.__piClaudeCodeCore;
 			delete g.__piCcTui;
-			delete g.__ccTuiActive;
 			delete g.__pmWorkingStats;
 		},
 	};
@@ -247,7 +246,6 @@ test("E1: rpc session_start keeps everything stock — no presence, no patches, 
 		await h.pi.fire("session_start", h.ctx);
 		const g = globalThis as Record<string, unknown>;
 		assert.equal(g.__piCcTui, undefined, "presence must not be declared in rpc mode");
-		assert.equal(g.__ccTuiActive, undefined, "legacy presence must not be set");
 		assert.deepEqual(h.pi.entries, [], "no display entries in rpc mode");
 		assert.deepEqual(patchedMarkers(), [], "no prototype patches in rpc mode");
 		assert.deepEqual(h.rec.notified, [], "no notifications in rpc mode");
@@ -271,6 +269,7 @@ test("E2: tui session_start → session_shutdown withdraws presence, stops consu
 		await sleep(5); // let the footer requeue macrotask settle (normal path)
 		const g = globalThis as Record<string, unknown>;
 		assert.notEqual(g.__piCcTui, undefined, "presence declared while enabled");
+		assert.equal(g.__ccTuiActive, undefined, "the pre-versioned alias is never written: core has read this key's active since it first read either");
 		assert.ok(h.bus.listeners.size >= 1, "bus consumers attached");
 		assert.notDeepEqual(patchedMarkers(), [], "patches installed while enabled");
 		assert.ok(countCalls(h.rec, "setHeader") >= 1, "header installed");
@@ -278,7 +277,6 @@ test("E2: tui session_start → session_shutdown withdraws presence, stops consu
 
 		await h.pi.fire("session_shutdown", h.ctx);
 		assert.equal(g.__piCcTui, undefined, "presence withdrawn at shutdown");
-		assert.equal(g.__ccTuiActive, undefined, "legacy presence withdrawn at shutdown");
 		assert.equal(h.bus.listeners.size, 0, "bus consumers unsubscribed at shutdown");
 		assert.deepEqual(patchedMarkers(), [], "patches restored at shutdown");
 		assert.ok(
