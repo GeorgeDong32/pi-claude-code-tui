@@ -41,6 +41,10 @@ With history on screen and a spinner running, resize the terminal window:
 - [ ] The status row and input box reflow to the new width; no truncation of the
       usage segment at narrow widths (it should compress, not overflow).
 - [ ] Shrinking then re-widening restores the full layout (no permanent clip).
+- [ ] A wrapped input row keeps its last cell at any width: paste a line longer
+      than the box (ASCII and CJK) and check that no character is clipped at the
+      right edge, with the cursor parked at the end of a full row too — also
+      after `/settings` changes the editor padding.
 
 ## 4. Usage row (status-snapshot)
 

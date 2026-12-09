@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Fixed
+- 编辑器每个满行的最右一列不再被吃掉：pi 挂载自定义编辑器、应用设置或在 `/settings` 里改 padding 时，会把它自己的 `paddingX`（默认 0）复制过来；原来按 `paddingX: 1` 排版再加两列 `❯ ` 的做法此时每行超宽，折行处丢一个字（CJK 同样），满行行尾的光标也被截。现在先把两列 gutter 从宽度里扣掉再排版，`setPaddingX` 被吸收；用户输入开头的空格不再被吃掉；边框按整宽重画。
+- 编辑器菜单打开时鼠标点错行：菜单画在输入框上方，而点击命中仍按「菜单在下方」算——点正文会应用一个补全项，点菜单项只是移动光标。现在两段行号各自换算，列坐标扣掉 gutter。
 - pi-subagents 展示桥：host 还没应答时会话又切换（两次 `start`）后，第一个探针定时器不再留着——之前 READY 已到、注册还在进行，250 ms 后它仍把状态翻成 `no-host`。现在 `probe()` 先清掉上一次的等待。
 - pi-subagents 展示桥：已停止的桥（`stop` 之后）收到协议版本不符的 READY 时不再回调 `unsupported`——off 状态对总线上的一切事件静默（之前协议检查排在 off 检查前面）。
 - 会话 `enable` 的 setup 抛错时，回滚现在也还原 pi 自己的 footer、两个 footer widget 和编辑器组件（之前只有 `disable` 还原）：已启用的会话重新 enable 失败、或 statusline 源创建失败时，旧会话的 footer 不再留在 TUI 里。
@@ -14,12 +16,14 @@
 - packed-refs 里的分支识别兼容 SHA-256 仓库（40–64 位哈希）。
 
 ### Changed
+- 编辑器的补全菜单行缩进两列，与正文对齐。
 - 已完成的工具行按宽度缓存布局：pi-tui 每帧重渲染整段对话，之前 50 行已完成工具行每帧 388 µs，现在 0.5 µs。运行中的行仍每帧跟随时钟。
 - 启动头每次渲染按（宽度、动画帧、模型、effort、cwd）缓存：动画结束后的稳态帧从 ~300 µs 降到 ~0（头图 + 50 行工具行 + 状态/底栏的一帧 p95 从 ~330 µs 降到 ~21 µs）。
 - 会话构造只读一次偏好文件。
 
 ### Added
 - 三组 oracle（`@tanstack/oracles`）：`test/pi-proto-adapter.oracle.ts`（原型补丁的安装/交接/还原/degrade，3 条定律）、`test/subagent-presentation.oracle.ts`（pi-subagents 桥的注册握手：状态轨迹、至多一个注册、请求与回调、监听生命周期、永不抛错，5 条定律）、`test/replica-session.oracle.ts`（会话生命周期：host 复原、定时器与压缩静默重试、shutdown 释放、永不抛错，4 条定律）。**各抓到真缺陷**：桥——两次 `start` 后孤儿探针定时器把状态翻成 `no-host`、已停止的桥对异构协议的 READY 仍回调 `unsupported`；会话——setup 在 footer 装好之后抛错时回滚不还原 footer/组件/编辑器。顺带删掉三处冗余分支（桥的构造函数不再提前订阅——第一次 `start` 才订阅；会话 `enable` 无条件先 `release`；`release` 的早退条件去掉永假的定时器项）。gap check 的 `--source` 扩到这三个源文件；所属函数内突变体 273 个，235 个被定律杀死，剩余 38 个与三条 open question 的归类见 spec。单测的会话 harness 抽到 `test/support/replica-session-harness.ts`（带一次性故障注入与 `hostState()`）。
+- property 测试再加一条：编辑器在 5–200 列的任意宽度下，帧上能读回用户输入的每一个字符（ASCII / CJK 混排）。
 - `test/render-invariants.property.test.ts`：所有 CC 渲染入口（工具行、结果行、obs 打包行、终止行、通知行、后台任务行、状态/底栏行、子代理 fleet/async 帧、启动头、Skill 行、编辑器）的 property 测试——固定种子、fast-check 生成极端宽度/CJK/组合 emoji/畸形 ANSI 与 APC 序列，断言永不抛异常且每行不超终端宽。
 - `node --expose-gc scripts/bench-runtime.mjs`：运行时成本门禁（加载堆增量与耗时、80 条折叠结果常驻、稳态单帧 p95、statusline git 段 3 秒空闲 CPU），超阈值退出码 1。
 
