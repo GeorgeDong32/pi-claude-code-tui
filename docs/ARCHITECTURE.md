@@ -36,6 +36,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/format.ts` | 纯值格式化；四条 token/cost 压缩规则各钉一个外部契约，不合并。 |
 | `lib/statusline.ts` | CC 兼容 statusline 的协议端：stdin JSON 合成、badge 数学、一次性子进程 runner。`StatuslineSource` 是 seam，两个 adapter：`StatuslineRunner`（spawn 自定义命令）与 `statusline-inprocess.ts`（默认命令零 fork；内部 seam：`statusline-renderer.ts` 与 bash 脚本字节对齐、`git-segment-provider.ts` 提供 git 段）。 |
 | `lib/pi-proto-adapter.ts` | prototype 补丁与 notice tap 的通用机制：幂等标记、degrade 重放、original 必须是最后一步。 |
+| `lib/diag.ts` | 诊断 sink：`diag.warn` / `diag.error` 追加写 `<agent dir>/logs/pi-claude-code-tui.log`（单行、转义换行、2 MiB 轮转到 `.log.1`、永不抛、永不写 stdio）。运行时扩展禁止 `console.*`（lint `no-console-in-runtime`）。 |
 | 其余 `lib/*` | 各管一个视觉面或一个纯数据域，命名即职责（header、editor、markdown、compaction/skill/api-error/bg-task 行、notices、subagent 行与底栏、obs savings、settings-menu、prefs、run-state、spinner）。 |
 
 依赖方向：入口 → lib 单向；lib 之间只复用纯函数，无环。lib 不 import pi 运行时状态，只 import pi-tui 纯函数与少量 pi-coding-agent 导出（`keyText`、`renderDiff`、被 patch 的组件类）。
@@ -87,6 +88,7 @@ runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_e
 - **渲染回调不能抛**：`render()` 在 pi 无法捕获的栈里执行。所有降级路径（无 jq、脚本失败、prefs 损坏、主题缺失）都静默回退。
 - **每帧成本**：render 只读缓存（UsageTracker 快照、runner 已完成行）；宽度变化是每帧唯一的检测点；blink 定时器仅在 focused 时存在（失焦后的第一帧停掉，重新聚焦的第一帧恢复）；`requestRender` 非强制以保住 pi 的行 diff 缓存。
 - **ctx 时效性**：`session_start` 的 ctx 在 session 替换后失效 → theme 一律惰性 / 每帧读取，accent ANSI 序列在 enable 时缓存一份字符串。
+- **诊断不写 stdio**：pi 没有扩展 logger API，也从不重定向 stderr；fullscreen 下 pi-tui 每帧把真实光标定位到编辑器的光标格（IME 需要），所以扩展写到 stderr 的一行会从 `❯ ` 后面打印出来，直到该行下次重画才消失。运行时诊断一律走 `lib/diag.ts` 的文件 sink，pi 在不捕获的栈里调用扩展代码，所以 sink 自己也永不抛。
 - **prototype adapter 的 degrade 重放**：`PrototypeMethodAdapter` 的包装在 body 抛错时会用实参重放原方法（render 路径不可抛，只能回退）→ 任何带副作用的 original 调用必须是 body 的最后一步，否则失败路径会双份执行（如聊天重复 append）。唯一例外 `cc-skill-order.ts`：它必须在 original 之前改写消息顺序，所以接受失败时的重放语义。
 
 ## 9. 主题

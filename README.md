@@ -195,7 +195,7 @@ In forced tool-row mode, `subagent` calls get concise agent/task summaries while
 The **subagent bottom bar (Fleet roster)** is drawn by this package through the
 pi-subagents presentation seam (`pi-subagents:presentation:v1:*`): the CC look
 is registered at session start and any adapter failure falls back to the
-native roster with one deduplicated console warning. Requires pi-subagents
+native roster with one deduplicated line in `~/.pi/agent/logs/pi-claude-code-tui.log`. Requires pi-subagents
 with the `presentation-seam` branch (fork `GeorgeDong32/pi-subagents`); without
 it the native roster stays — no timers, no blank placeholders. `/claude-tui off`
 withdraws the adapter and restores the native roster immediately. See

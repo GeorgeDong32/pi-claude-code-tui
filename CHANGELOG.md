@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **诊断不再打进输入框**：扩展里的 5 处 `console.warn`（`enable failed and rolled back`、subagent 绘图回退、pi 缺 `showError` / `addMessageToChat` / `registerToolRenderer`）直接写到 stderr，而 fullscreen 下 pi-tui 每帧把真实光标定位到 `❯ ` 后面，所以这一行会出现在输入框里，直到该行下次重画才消失。现在它们追加写 `~/.pi/agent/logs/pi-claude-code-tui.log`（跟随 `PI_CODING_AGENT_DIR`）。
 - 状态行不再在下一轮开跑的瞬间显示上一轮的工作统计：core 写在 `globalThis` 的旧别名 `__pmWorkingStats` 从不清除，而版本化来源（`__piClaudeCodeCore` / `__piPermissionModes`）说「没有统计」时读取器还会回退到它。现在有版本化来源就以它为准，旧别名只在没有任何版本化来源时才读。
 - 编辑器每个满行的最右一列不再被吃掉：pi 挂载自定义编辑器、应用设置或在 `/settings` 里改 padding 时，会把它自己的 `paddingX`（默认 0）复制过来；原来按 `paddingX: 1` 排版再加两列 `❯ ` 的做法此时每行超宽，折行处丢一个字（CJK 同样），满行行尾的光标也被截。现在先把两列 gutter 从宽度里扣掉再排版，`setPaddingX` 被吸收；用户输入开头的空格不再被吃掉；边框按整宽重画。
 - 编辑器菜单打开时鼠标点错行：菜单画在输入框上方，而点击命中仍按「菜单在下方」算——点正文会应用一个补全项，点菜单项只是移动光标。现在两段行号各自换算，列坐标扣掉 gutter。
@@ -24,6 +25,7 @@
 - 会话构造只读一次偏好文件。
 
 ### Added
+- `lib/diag.ts`：诊断文件 sink（单行 `ISO 时间 [pid=N] [level] 消息`、换行转义、超 2 MiB 轮转到 `.log.1`、任何文件系统失败都静默，永不回退到 stdio）；`pnpm run check` 新增 `no-console-in-runtime` 规则，`extensions/` 下出现 `console.*` 即失败。
 - 三组 oracle（`@tanstack/oracles`）：`test/pi-proto-adapter.oracle.ts`（原型补丁的安装/交接/还原/degrade，3 条定律）、`test/subagent-presentation.oracle.ts`（pi-subagents 桥的注册握手：状态轨迹、至多一个注册、请求与回调、监听生命周期、永不抛错，5 条定律）、`test/replica-session.oracle.ts`（会话生命周期：host 复原、定时器与压缩静默重试、shutdown 释放、永不抛错，4 条定律）。**各抓到真缺陷**：桥——两次 `start` 后孤儿探针定时器把状态翻成 `no-host`、已停止的桥对异构协议的 READY 仍回调 `unsupported`；会话——setup 在 footer 装好之后抛错时回滚不还原 footer/组件/编辑器。顺带删掉三处冗余分支（桥的构造函数不再提前订阅——第一次 `start` 才订阅；会话 `enable` 无条件先 `release`；`release` 的早退条件去掉永假的定时器项）。gap check 的 `--source` 扩到这三个源文件；所属函数内突变体 273 个，235 个被定律杀死，剩余 38 个与三条 open question 的归类见 spec。单测的会话 harness 抽到 `test/support/replica-session-harness.ts`（带一次性故障注入与 `hostState()`）。
 - property 测试再加一条：编辑器在 5–200 列的任意宽度下，帧上能读回用户输入的每一个字符（ASCII / CJK 混排）。
 - `test/render-invariants.property.test.ts`：所有 CC 渲染入口（工具行、结果行、obs 打包行、终止行、通知行、后台任务行、状态/底栏行、子代理 fleet/async 帧、启动头、Skill 行、编辑器）的 property 测试——固定种子、fast-check 生成极端宽度/CJK/组合 emoji/畸形 ANSI 与 APC 序列，断言永不抛异常且每行不超终端宽。
