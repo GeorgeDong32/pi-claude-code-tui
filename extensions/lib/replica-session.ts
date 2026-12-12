@@ -28,6 +28,7 @@ import { buildStatuslineJson, StatuslineRunner, type StatuslineSource } from "./
 import { InProcessStatusline } from "./statusline-inprocess.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "./statusline-default-script.ts";
 import { buildCompletionLine, formatModelLabel } from "./format.ts";
+import { diag } from "./diag.ts";
 import { PiStartupHeader, type HeaderDataGetters } from "./pi-startup-header.ts";
 import { UsageTracker, type UsageObservationPoint } from "./status-snapshot.ts";
 import { createCoreBusClient, createFooterChannel, createNotificationAdapter, type CoreBusClient, type CoreFooterChannel } from "./core-bus.ts";
@@ -294,7 +295,7 @@ export class ReplicaSession {
 			this.setup(ui);
 		} catch (error) {
 			const reason = (error as Error | null | undefined)?.message ?? String(error);
-			console.warn(`[claude-tui] enable failed and rolled back: ${reason}`);
+			diag.warn(`[claude-tui] enable failed and rolled back: ${reason}`);
 			this.channelPhase = "never-active";
 			writePhaseSnapshot("never-active");
 			this.suspiciousYieldFlag = false;

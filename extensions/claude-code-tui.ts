@@ -18,6 +18,7 @@ import { createSkillOrderPatch } from "./lib/cc-skill-order.ts";
 import { weightedVerbSample } from "./lib/spinner-verbs.ts";
 import { SubagentPresentationBridge } from "./lib/subagent-presentation.ts";
 import { drawCcAsyncFrame, drawCcFleetFrame } from "./lib/cc-subagent-rows.ts";
+import { diag } from "./lib/diag.ts";
 import { defaultPrefsPath } from "./lib/prefs.ts";
 import { openSettingsMenu } from "./lib/settings-menu.ts";
 import {
@@ -44,7 +45,7 @@ export default function (pi: ExtensionAPI) {
 			})
 			: null;
 	if (noticeTaps === null) {
-		console.warn(
+		diag.warn(
 			"[claude-tui] InteractiveMode.showError/showWarning missing — cc-notices disabled, notices stay native",
 		);
 	}
@@ -57,7 +58,7 @@ export default function (pi: ExtensionAPI) {
 		events: pi.events,
 		surfaces: { fleet: drawCcFleetFrame, async: drawCcAsyncFrame },
 		onDiagnostic: (diagnostic) => {
-			console.warn(`[claude-tui] subagent ${diagnostic.surface} drawing fell back to native: ${diagnostic.reason}`);
+			diag.warn(`[claude-tui] subagent ${diagnostic.surface} drawing fell back to native: ${diagnostic.reason}`);
 		},
 	});
 
@@ -88,7 +89,7 @@ export default function (pi: ExtensionAPI) {
 			? createSkillOrderPatch(interactiveModeProto)
 			: null;
 	if (skillOrderPatch === null) {
-		console.warn(
+		diag.warn(
 			"[claude-tui] InteractiveMode.addMessageToChat missing — skill invocation order stays native",
 		);
 	}
@@ -128,7 +129,7 @@ export default function (pi: ExtensionAPI) {
 	if (typeof pi.registerToolRenderer !== "function") {
 		// On pi 0.x the extension still loads (git installs don't enforce
 		// peers) — say why the tool rows stay stock.
-		console.warn("[claude-tui] pi >= 1.0.1 required for CC tool rows (registerToolRenderer missing) — tool rows stay stock");
+		diag.warn("[claude-tui] pi >= 1.0.1 required for CC tool rows (registerToolRenderer missing) — tool rows stay stock");
 	} else {
 		pi.registerToolRenderer(
 			createCcToolResolver({

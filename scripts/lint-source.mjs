@@ -19,6 +19,7 @@ const REGEX_ALLOWED_AFTER = /(return|typeof|case|in|of|instanceof|new|delete|voi
 const lex = (text) => {
 	const chars = text.split("");
 	const templateOffsets = new Set();
+	const stringOffsets = new Set();
 	const braces = [];
 	let state = "code";
 	let i = 0;
@@ -65,9 +66,13 @@ const lex = (text) => {
 				i++;
 			}
 		} else if (state === "'" || state === '"') {
-			if (c === "\\") i += 2;
-			else {
+			if (c === "\\") {
+				stringOffsets.add(i);
+				stringOffsets.add(i + 1);
+				i += 2;
+			} else {
 				if (c === state) state = "code";
+				else stringOffsets.add(i);
 				i++;
 			}
 		} else if (state === "regex" || state === "regexClass") {
@@ -97,7 +102,11 @@ const lex = (text) => {
 			}
 		}
 	}
-	return { code: chars.join(""), inTemplate: (offset) => templateOffsets.has(offset) };
+	return {
+		code: chars.join(""),
+		inTemplate: (offset) => templateOffsets.has(offset),
+		inString: (offset) => stringOffsets.has(offset),
+	};
 };
 
 const rules = [
@@ -138,7 +147,7 @@ const rules = [
 	},
 	{
 		id: "prefs-writes-home",
-		scope: (f) => f.startsWith("extensions") && !f.endsWith("lib/prefs.ts"),
+		scope: (f) => f.startsWith("extensions") && !f.endsWith("lib/prefs.ts") && !f.endsWith("lib/diag.ts"),
 		check(_file, _text, { code }) {
 			return [...code.matchAll(/\b(writeFileSync|writeFile|renameSync|rename|appendFileSync|mkdirSync|rmSync|unlinkSync)\(/g)].map(
 				(m) => ({
@@ -147,6 +156,19 @@ const rules = [
 						"~/.pi/agent/claude-tui.json is a shared file: write it only through savePrefs() in lib/prefs.ts (read-modify-write + atomic replace)",
 				}),
 			);
+		},
+	},
+	{
+		id: "no-console-in-runtime",
+		scope: (f) => f.startsWith("extensions"),
+		check(_file, _text, { code, inTemplate, inString }) {
+			return [...code.matchAll(/\bconsole\.(log|warn|error|info|debug|trace)\(/g)]
+				.filter((m) => !inTemplate(m.index) && !inString(m.index))
+				.map((m) => ({
+					offset: m.index,
+					message:
+						"never call console.* in runtime extensions (writes to stderr/tty and corrupts fullscreen editor): use diag.warn() / diag.error() from lib/diag.ts",
+				}));
 		},
 	},
 	{

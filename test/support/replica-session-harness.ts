@@ -13,6 +13,13 @@ import type { StatuslineRunner } from "../../extensions/lib/statusline.ts";
 import { createNoticeCenter } from "../../extensions/lib/cc-notices.ts";
 import { readHostState, type HostState } from "../../extensions/lib/host-status.ts";
 import { CORE_SNAPSHOT_KEY } from "../../extensions/lib/core-bus.ts";
+import { setDiagSinkForTest, type DiagLevel } from "../../extensions/lib/diag.ts";
+
+/** What the session diagnosed through `diag` since the fakes were imported: the test sink keeps every test off the real log. */
+export const diagLog: Array<{ level: DiagLevel; message: string }> = [];
+setDiagSinkForTest((level, message) => {
+	diagLog.push({ level, message });
+});
 
 // The read model is the one seam tests cross: the harness installs ONE fake
 // reader at construction; tests steer it through h.setHost / h.setUsage.

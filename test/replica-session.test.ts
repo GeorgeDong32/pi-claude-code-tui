@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { makeSlots, setupSession, PHASE_KEY, type Holder } from "./support/replica-session-harness.ts";
+import { diagLog, makeSlots, setupSession, PHASE_KEY, type Holder } from "./support/replica-session-harness.ts";
 
 test("matrix: rpc enable — zero UiSlots writes, no presence, no patches", () => {
 	const h = setupSession();
@@ -158,11 +158,10 @@ test("matrix: a second compaction start inside the hush window leaves one retry 
 
 test("matrix: a setup that throws after the footer is on gives the TUI back as it found it", () => {
 	const h = setupSession({ prefs: JSON.stringify({ statusLine: { enabled: true, command: "echo hi" } }) });
-	const warn = console.warn;
-	console.warn = () => {};
 	try {
 		h.session.enable(h.slots);
 		const before = h.rec.events.length;
+		diagLog.length = 0;
 		// A re-enable whose statusline source fails: the previous session's footer, widgets and
 		// editor must not stay in the TUI of a session that is not running.
 		h.deps.faults.add("statusline");
@@ -178,8 +177,8 @@ test("matrix: a setup that throws after the footer is on gives the TUI back as i
 		assert.equal(h.session.toolRowsDecisionInput().phase, "never-active");
 		assert.equal(h.deps.statusline.disposed, h.deps.statusline.created.length, "every statusline source disposed");
 		assert.equal(h.hostState().bridgeLast, "stop");
+		assert.deepEqual(diagLog, [{ level: "warn", message: "[claude-tui] enable failed and rolled back: boom: statusline factory" }], "the rollback is diagnosed through the log sink, once");
 	} finally {
-		console.warn = warn;
 		h.dispose();
 	}
 });
