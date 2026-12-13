@@ -126,18 +126,18 @@ function contextModeLabel(mode: string | undefined): string {
 
 function drawAgentRow(row: SubagentPresentationAgentRow, width: number, theme: SubagentPresentationTheme, now: number): { line: string; unclipped: string } {
 	const type = row.agentIdentity;
-	let label = row.label ?? "";
-	if (label.length > 20) label = `${label.slice(0, 19)}…`;
-	if (!label || label === type) label = "";
+	const label = row.label && row.label !== type ? row.label : "";
+	const modelThinking = row.modelThinking ? theme.fg("dim", ` (${row.modelThinking})`) : "";
 	const elapsed = now - (row.startedAt ?? now);
 	const rightText = row.projectPane
 		? `${row.projectPane.summary ?? "—"} · ${formatFleetElapsed(now - row.projectPane.refreshedAt)} ago`
 		: row.workflowWrapperUsageOnChildren
 			? "usage on child rows"
 			: `${formatFleetTokenCount(row.usage?.tokens ?? 0)}·${formatFleetElapsed(elapsed)}`;
+	const name = `${type}${modelThinking}${label ? `  ${label}` : ""}`;
 	const left = row.branch
-		? `${treeBranch(1, row.branch)}${rowGlyph(row.selected === true, "○", theme)} ${type}${label ? `  ${label}` : ""}`
-		: `${row.selected === true ? theme.fg("accent", "> ") : "  "}○ ${type}${label ? `  ${label}` : ""}`;
+		? `${treeBranch(1, row.branch)}${rowGlyph(row.selected === true, "○", theme)} ${name}`
+		: `${row.selected === true ? theme.fg("accent", "> ") : "  "}○ ${name}`;
 	const right = theme.fg("dim", rightText);
 	const unclipped = `${left} ${right}`;
 	return { line: rightAlign(left, right, width), unclipped };

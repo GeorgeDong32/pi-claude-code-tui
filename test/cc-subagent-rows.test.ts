@@ -33,6 +33,12 @@ const NOW = 1_000_000_000_000;
 
 const identity: SubagentPresentationTheme = { fg: (_name, text) => text };
 const tone: SubagentPresentationTheme = { fg: (name, text) => `⟦${name}⟧${text}⟦/fg⟧` };
+const ansi: SubagentPresentationTheme = { fg: (name, text) => `\x1b[${name === "accent" ? 1 : 2}m${text}\x1b[22m` };
+const stripAnsi = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, "");
+
+const dimTone = (text: string): string => `⟦dim⟧${text}⟦/fg⟧`;
+const AGENT_MODEL = "glm-5.4 · thinking high";
+const LONG_LABEL = "verify the migration plan against the replica session harness";
 
 function frame(rows: SubagentPresentationFleetRow[], overrides: Partial<SubagentPresentationFleetFrame> = {}): SubagentPresentationFleetFrame {
 	return {
@@ -71,6 +77,48 @@ test("fleet roster: main row and agent rows with the compact token·time column"
 	]);
 	assert.deepEqual(rendered.layout.map((entry) => entry.rowKey), ["main", "agent:writer", "agent:reviewer"]);
 	assert.ok(rendered.layout.every((entry) => !entry.truncated));
+});
+
+test("fleet roster: agent rows carry the model and thinking level right after the type, dim", () => {
+	const rendered = drawCcFleetFrame(frame([
+		{ rowKind: "main", rowKey: "main" },
+		{ rowKind: "agent", rowKey: "agent:writer", agentIdentity: "writer", modelThinking: AGENT_MODEL, state: "running", startedAt: NOW - 25_000 },
+		{ rowKind: "agent", rowKey: "agent:reviewer", agentIdentity: "reviewer", modelThinking: "glm-4.6", label: "review", state: "running", startedAt: NOW - 16_000, usage: { tokens: 8_100 } },
+	], { theme: tone }));
+	assert.equal(rendered.lines[1], `  ○ writer${dimTone(` (${AGENT_MODEL})`)}`.padEnd(80 - dimTone("0·25s").length - 1) + " " + dimTone("0·25s"));
+	assert.equal(rendered.lines[2], `  ○ reviewer${dimTone(" (glm-4.6)")}  review`.padEnd(80 - dimTone("8.1k·16s").length - 1) + " " + dimTone("8.1k·16s"));
+});
+
+test("fleet roster: a long label is cut by the terminal width, not at 20 characters", () => {
+	const row: SubagentPresentationFleetRow = { rowKind: "agent", rowKey: "agent:reviewer", agentIdentity: "reviewer", label: LONG_LABEL, state: "running", startedAt: NOW - 16_000, usage: { tokens: 8_100 } };
+	const wide = drawCcFleetFrame(frame([{ rowKind: "main", rowKey: "main" }, row], { width: 120 }));
+	assert.equal(wide.lines[1], `  ○ reviewer  ${LONG_LABEL}`.padEnd(120 - "8.1k·16s".length - 1) + " " + "8.1k·16s");
+	assert.equal(wide.layout[1]!.truncated, false);
+	const medium = drawCcFleetFrame(frame([row], { width: 80 }));
+	assert.equal(stripAnsi(medium.lines[0]!), `  ○ reviewer  ${LONG_LABEL}`.slice(0, 80 - "8.1k·16s".length - 1 - "...".length) + "... 8.1k·16s");
+	assert.equal(medium.layout[0]!.truncated, true);
+});
+
+test("fleet roster: when the row does not fit, the label gives way before the model info and the usage column", () => {
+	const rendered = drawCcFleetFrame(frame([
+		{ rowKind: "agent", rowKey: "agent:reviewer", agentIdentity: "reviewer", modelThinking: AGENT_MODEL, label: LONG_LABEL, state: "running", startedAt: NOW - 16_000, usage: { tokens: 8_100 } },
+	], { width: 60, theme: ansi }));
+	const line = rendered.lines[0]!;
+	const leftText = `  ○ reviewer (${AGENT_MODEL})  ${LONG_LABEL}`;
+	assert.equal(stripAnsi(line), `${leftText.slice(0, 60 - "8.1k·16s".length - 1 - "...".length)}... 8.1k·16s`);
+	assert.ok(line.includes(`\x1b[2m (${AGENT_MODEL})\x1b[22m`), "the model span reaches the screen whole and dim");
+	assert.ok(line.endsWith("\x1b[2m8.1k·16s\x1b[22m"), JSON.stringify(line));
+	assert.equal(rendered.layout[0]!.truncated, true);
+});
+
+test("fleet roster: a cut inside the model span closes the dim style", () => {
+	const rendered = drawCcFleetFrame(frame([
+		{ rowKind: "agent", rowKey: "agent:reviewer", agentIdentity: "reviewer", modelThinking: AGENT_MODEL, label: "review", state: "running", startedAt: NOW - 16_000, usage: { tokens: 8_100 } },
+	], { width: 30, theme: ansi }));
+	const line = rendered.lines[0]!;
+	assert.equal(visibleLen(line), 30);
+	assert.equal(stripAnsi(line), "  ○ reviewer (glm-... 8.1k·16s");
+	assert.ok(line.includes("\x1b[2m (glm-\x1b[0m...\x1b[0m \x1b[2m8.1k·16s\x1b[22m"), JSON.stringify(line));
 });
 
 test("fleet roster: selection arrow replaces the glyph in place without shifting columns", () => {
