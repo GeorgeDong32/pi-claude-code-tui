@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Fixed
-- Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。
+- Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。宿主把 async step 的 label 拼成 `<label> (<agent>)`，行首已经显示 agent 时，结尾重复的 `(agent)` 不再显示。
 - **诊断不再打进输入框**：扩展里的 5 处 `console.warn`（`enable failed and rolled back`、subagent 绘图回退、pi 缺 `showError` / `addMessageToChat` / `registerToolRenderer`）直接写到 stderr，而 fullscreen 下 pi-tui 每帧把真实光标定位到 `❯ ` 后面，所以这一行会出现在输入框里，直到该行下次重画才消失。现在它们追加写 `~/.pi/agent/logs/pi-claude-code-tui.log`（跟随 `PI_CODING_AGENT_DIR`）。
 - 状态行不再在下一轮开跑的瞬间显示上一轮的工作统计：core 写在 `globalThis` 的旧别名 `__pmWorkingStats` 从不清除，而版本化来源（`__piClaudeCodeCore` / `__piPermissionModes`）说「没有统计」时读取器还会回退到它。现在有版本化来源就以它为准，旧别名只在没有任何版本化来源时才读。
 - 编辑器每个满行的最右一列不再被吃掉：pi 挂载自定义编辑器、应用设置或在 `/settings` 里改 padding 时，会把它自己的 `paddingX`（默认 0）复制过来；原来按 `paddingX: 1` 排版再加两列 `❯ ` 的做法此时每行超宽，折行处丢一个字（CJK 同样），满行行尾的光标也被截。现在先把两列 gutter 从宽度里扣掉再排版，`setPaddingX` 被吸收；用户输入开头的空格不再被吃掉；边框按整宽重画。

@@ -126,7 +126,10 @@ function contextModeLabel(mode: string | undefined): string {
 
 function drawAgentRow(row: SubagentPresentationAgentRow, width: number, theme: SubagentPresentationTheme, now: number): { line: string; unclipped: string } {
 	const type = row.agentIdentity;
-	const label = row.label && row.label !== type ? row.label : "";
+	// pi-subagents labels an async step "<label> (<agent>)" while this row already leads with the agent.
+	const repeated = ` (${type})`;
+	const raw = row.label ?? "";
+	const label = raw.endsWith(repeated) ? raw.slice(0, -repeated.length) : raw === type ? "" : raw;
 	const modelThinking = row.modelThinking ? theme.fg("dim", ` (${row.modelThinking})`) : "";
 	const elapsed = now - (row.startedAt ?? now);
 	const rightText = row.projectPane

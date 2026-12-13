@@ -121,6 +121,24 @@ test("fleet roster: a cut inside the model span closes the dim style", () => {
 	assert.ok(line.includes("\x1b[2m (glm-\x1b[0m...\x1b[0m \x1b[2m8.1k·16s\x1b[22m"), JSON.stringify(line));
 });
 
+test("fleet roster: a label that ends by repeating the agent in parentheses drops that tail", () => {
+	const rendered = drawCcFleetFrame(frame([
+		{ rowKind: "main", rowKey: "main" },
+		{ rowKind: "agent", rowKey: "async:1:0", agentIdentity: "reviewer", modelThinking: AGENT_MODEL, label: "Fix auth (reviewer)", state: "running", startedAt: NOW - 16_000, usage: { tokens: 8_100 } },
+		{ rowKind: "agent", rowKey: "async:2:0", agentIdentity: "worker", label: "Migrate (worker)", state: "running", startedAt: NOW },
+		{ rowKind: "agent", rowKey: "async:3:0", agentIdentity: "scout", label: "Check (worker)", state: "running", startedAt: NOW },
+		{ rowKind: "agent", rowKey: "async:4:0", agentIdentity: "scout", label: "Map (Scout)", state: "running", startedAt: NOW },
+		{ rowKind: "agent", rowKey: "async:5:0", agentIdentity: "scout", label: "Map (scout) first", state: "running", startedAt: NOW },
+		{ rowKind: "agent", rowKey: "async:6:0", agentIdentity: "scout", label: "scout", state: "running", startedAt: NOW },
+	]));
+	assert.equal(rendered.lines[1], "  ○ reviewer (glm-5.4 · thinking high)  Fix auth".padEnd(80 - "8.1k·16s".length - 1) + " " + "8.1k·16s");
+	assert.equal(rendered.lines[2], "  ○ worker  Migrate".padEnd(80 - "0·0s".length - 1) + " " + "0·0s");
+	assert.equal(rendered.lines[3], "  ○ scout  Check (worker)".padEnd(80 - "0·0s".length - 1) + " " + "0·0s", "another agent's name is content");
+	assert.equal(rendered.lines[4], "  ○ scout  Map (Scout)".padEnd(80 - "0·0s".length - 1) + " " + "0·0s", "the match is exact");
+	assert.equal(rendered.lines[5], "  ○ scout  Map (scout) first".padEnd(80 - "0·0s".length - 1) + " " + "0·0s", "only the tail is dropped");
+	assert.equal(rendered.lines[6], "  ○ scout".padEnd(80 - "0·0s".length - 1) + " " + "0·0s", "a label that is just the agent is not repeated either");
+});
+
 test("fleet roster: selection arrow replaces the glyph in place without shifting columns", () => {
 	const rows: SubagentPresentationFleetRow[] = [
 		{ rowKind: "main", rowKey: "main", selected: true },
