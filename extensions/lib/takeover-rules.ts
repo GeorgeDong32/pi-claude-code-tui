@@ -19,8 +19,9 @@ export interface TakeoverInput {
 
 export type TakeoverDecision = "orig" | "cc";
 
-// pi-subagents' `subagent` result is a live workflow card; force mode must not flatten it into a 3-row preview.
-export const FORCE_RESULT_EXEMPT = new Set(["subagent"]);
+// pi-subagents owns the `subagent…` tool namespace and draws every tool's result itself (live cards, ⎿ result
+// rows); force mode takes the call row but must not flatten those results into a 3-row preview.
+export const keepsOwnResultInForceMode = (toolName: string): boolean => /^subagents?(_|$)/.test(toolName);
 
 // pi's builtin renderer table also has "powershell"; leaving it out keeps that tool on its stock renderer.
 export const BUILTIN_SEVEN = new Set(["read", "bash", "grep", "find", "ls", "write", "edit"]);
@@ -34,7 +35,7 @@ export const decideTakeover = (input: TakeoverInput): TakeoverDecision => {
 	if (isBuiltin) return "cc";
 	if (!hasOrig) return "cc";
 	if (!forced) return "orig";
-	if (slot === "result" && FORCE_RESULT_EXEMPT.has(toolName)) return "orig";
+	if (slot === "result" && keepsOwnResultInForceMode(toolName)) return "orig";
 	return "cc";
 };
 

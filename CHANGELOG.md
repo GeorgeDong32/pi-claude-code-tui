@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **强制工具行模式（`toolRows: true`）下，pi-subagents 的其余 typed 工具的结果行不再被压成 3 行预览**：上游 post-v0.90.0 把 `subagent` 拆成九个工具并各自渲染 `⎿` 结果槽与 live 卡片，而让路规则只豁免了 `subagent` 一个名字；现在整个 `subagent…` 命名空间的结果行都让给 pi-subagents（调用行仍由本包接管）。
 - Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。宿主把 async step 的 label 拼成 `<label> (<agent>)`，行首已经显示 agent 时，结尾重复的 `(agent)` 不再显示。
 - **诊断不再打进输入框**：扩展里的 5 处 `console.warn`（`enable failed and rolled back`、subagent 绘图回退、pi 缺 `showError` / `addMessageToChat` / `registerToolRenderer`）直接写到 stderr，而 fullscreen 下 pi-tui 每帧把真实光标定位到 `❯ ` 后面，所以这一行会出现在输入框里，直到该行下次重画才消失。现在它们追加写 `~/.pi/agent/logs/pi-claude-code-tui.log`（跟随 `PI_CODING_AGENT_DIR`）。
 - 状态行不再在下一轮开跑的瞬间显示上一轮的工作统计：core 写在 `globalThis` 的旧别名 `__pmWorkingStats` 从不清除，而版本化来源（`__piClaudeCodeCore` / `__piPermissionModes`）说「没有统计」时读取器还会回退到它。现在有版本化来源就以它为准，旧别名只在没有任何版本化来源时才读。
@@ -26,6 +27,7 @@
 - 会话构造只读一次偏好文件。
 
 ### Added
+- pi-subagents typed 工具的 CC 调用行：`subagent_status(abcdef12)`、`subagent_steer(abcdef12 · fix the tests)`、`subagent_stop(interrupt abcdef12, zzzzzzzz)`、`subagent_wait(all · 30s)`、`subagent_workflow(review.mjs)` 等；`subagent` 的并行批次 `tasks` 按 workflow lane 的方式读（`scout+writer+reviewer · 任务 · +1`）。
 - `lib/diag.ts`：诊断文件 sink（单行 `ISO 时间 [pid=N] [level] 消息`、换行转义、超 2 MiB 轮转到 `.log.1`、任何文件系统失败都静默，永不回退到 stdio）；`pnpm run check` 新增 `no-console-in-runtime` 规则，`extensions/` 下出现 `console.*` 即失败。
 - 三组 oracle（`@tanstack/oracles`）：`test/pi-proto-adapter.oracle.ts`（原型补丁的安装/交接/还原/degrade，3 条定律）、`test/subagent-presentation.oracle.ts`（pi-subagents 桥的注册握手：状态轨迹、至多一个注册、请求与回调、监听生命周期、永不抛错，5 条定律）、`test/replica-session.oracle.ts`（会话生命周期：host 复原、定时器与压缩静默重试、shutdown 释放、永不抛错，4 条定律）。**各抓到真缺陷**：桥——两次 `start` 后孤儿探针定时器把状态翻成 `no-host`、已停止的桥对异构协议的 READY 仍回调 `unsupported`；会话——setup 在 footer 装好之后抛错时回滚不还原 footer/组件/编辑器。顺带删掉三处冗余分支（桥的构造函数不再提前订阅——第一次 `start` 才订阅；会话 `enable` 无条件先 `release`；`release` 的早退条件去掉永假的定时器项）。gap check 的 `--source` 扩到这三个源文件；所属函数内突变体 273 个，235 个被定律杀死，剩余 38 个与三条 open question 的归类见 spec。单测的会话 harness 抽到 `test/support/replica-session-harness.ts`（带一次性故障注入与 `hostState()`）。
 - property 测试再加一条：编辑器在 5–200 列的任意宽度下，帧上能读回用户输入的每一个字符（ASCII / CJK 混排）。

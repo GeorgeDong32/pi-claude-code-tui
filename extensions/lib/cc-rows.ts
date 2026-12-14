@@ -246,6 +246,8 @@ export const callArgsFor = (
 	schemaFor?: (name: string) => import("./tool-summary.ts").ToolParamSchema | undefined,
 ): string => {
 	if (name === "subagent") return subagentCallSummary((args ?? {}) as Record<string, unknown>);
+	const subagentTool = subagentToolCallArgs[name];
+	if (subagentTool) return subagentTool((args ?? {}) as Record<string, unknown>);
 	const summarize = builtinCallArgs[name];
 	if (summarize) return summarize((args ?? {}) as Record<string, unknown>);
 	const generic = summarizeArgs(args, schemaFor?.(name));
@@ -294,41 +296,88 @@ export const liftSubagentArgs = (args: Record<string, unknown>): Record<string, 
 	return { ...inner, ...kept };
 };
 
+const agentHeadline = (agent: string, task: string, fallback: string): string => {
+	const who = agent ? shortLane(agent) : shortLane(fallback);
+	const what = excerptLine(task, 20);
+	return !what || what === who ? who : `${who} · ${what}`;
+};
+
+// Several lanes at once read as who × how many, then the first tasks; the rest folds into a count.
+const lanesHeadline = (lanes: Array<{ key: string; agent: string; task: string }>): string => {
+	if (lanes.length === 0) return "workflow";
+	if (lanes.length === 1) return agentHeadline(lanes[0]!.agent, lanes[0]!.task, lanes[0]!.key);
+	const agents = [...new Set(lanes.map((lane) => lane.agent).filter(Boolean))];
+	const head = agents.length === 1
+		? `${lanes.length}×${shortLane(agents[0]!)}`
+		: agents.length > 1 ? agents.map((a) => shortLane(a)).join("+") : `${lanes.length} agents`;
+	const body = lanes
+		.slice(0, 2)
+		.map((lane) => excerptLine(lane.task, 20) || shortLane(lane.key))
+		.join(" · ");
+	const rest = lanes.length > 2 ? ` · +${lanes.length - 2}` : "";
+	return `${head} · ${body}${rest}`;
+};
+
+// pi-subagents (post-v0.90.0) launches a parallel batch as `tasks: [{ agent, task, label? }]` on the `subagent` tool.
+const launchTasks = (value: unknown): Array<{ key: string; agent: string; task: string }> | undefined => {
+	if (!Array.isArray(value) || value.length === 0) return undefined;
+	return value.map((item) => {
+		const entry = (item ?? {}) as Record<string, unknown>;
+		const str = (v: unknown): string => (typeof v === "string" ? v : "");
+		return { key: str(entry.label), agent: str(entry.agent), task: str(entry.task) };
+	});
+};
+
 export const subagentCallSummary = (rawArgs: Record<string, unknown>): string => {
 	const args = liftSubagentArgs(rawArgs);
 	const str = (v: unknown): string => (typeof v === "string" ? v : "");
-	const headline = (agent: string, task: string, fallback: string): string => {
-		const who = agent ? shortLane(agent) : shortLane(fallback);
-		const what = excerptLine(task, 20);
-		return !what || what === who ? who : `${who} · ${what}`;
-	};
 	if (str(args.action)) {
 		const target = str(args.agent) || str(args.id) || str(args.runId);
 		return target ? `${str(args.action)} ${shortLane(target)}` : str(args.action);
 	}
+	const tasks = launchTasks(args.tasks);
+	if (tasks) return lanesHeadline(tasks);
 	const description = str(args.label);
 	if (description) return excerptLine(description, 20);
 	const agent = str(args.agent);
-	if (agent) return headline(agent, str(args.task), agent);
+	if (agent) return agentHeadline(agent, str(args.task), agent);
 	const inlineScript = str(args.workflowScript);
-	if (inlineScript) {
-		const lanes = lanesOfWorkflow(inlineScript);
-		if (lanes.length === 0) return "workflow";
-		if (lanes.length === 1) return headline(lanes[0]!.agent, lanes[0]!.task, lanes[0]!.key);
-		const agents = [...new Set(lanes.map((lane) => lane.agent).filter(Boolean))];
-		const head = agents.length === 1
-			? `${lanes.length}×${shortLane(agents[0]!)}`
-			: agents.length > 1 ? agents.map((a) => shortLane(a)).join("+") : `${lanes.length} agents`;
-		const body = lanes
-			.slice(0, 2)
-			.map((lane) => excerptLine(lane.task, 20) || shortLane(lane.key))
-			.join(" · ");
-		const rest = lanes.length > 2 ? ` · +${lanes.length - 2}` : "";
-		return `${head} · ${body}${rest}`;
-	}
+	if (inlineScript) return lanesHeadline(lanesOfWorkflow(inlineScript));
 	const scriptPath = str(args.workflowScriptPath);
 	if (scriptPath) return `workflow ${scriptPath.split("/").pop() || scriptPath}`;
 	return JSON.stringify(args);
+};
+
+const shortId = (value: unknown): string => (typeof value === "string" ? value.slice(0, 8) : "");
+const shortIds = (value: unknown): string => (Array.isArray(value) ? value.map(shortId).filter(Boolean).join(", ") : "");
+const waitDuration = (ms: unknown): string => {
+	if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+	if (ms < 1000) return `${ms}ms`;
+	if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+	const minutes = Math.floor(ms / 60_000);
+	const seconds = Math.round((ms % 60_000) / 1000);
+	return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+};
+const withNote = (target: string, text: string): string => (target && text ? `${target} · ${text}` : target || text);
+
+// The typed tools pi-subagents split out of `subagent` (post-v0.90.0). The tool name is already the verb, so the
+// row shows what tells calls apart: the run — as short as the host's own row prints it — then the message.
+export const subagentToolCallArgs: Record<string, (rawArgs: Record<string, unknown>) => string> = {
+	subagent_steer: (a) => withNote(shortId(a.id), excerptLine(strArg(a.message), 40)),
+	subagent_resume: (a) => withNote(shortId(a.id), excerptLine(strArg(a.message), 40)),
+	subagent_reply: (a) => withNote(shortId(a.replyTo), excerptLine(strArg(a.message), 40)),
+	subagent_stop: (a) => [a.interrupt === true ? "interrupt" : "", shortIds(a.ids)].filter(Boolean).join(" "),
+	subagent_wait: (a) => withNote(shortId(a.id) || (a.all === true ? "all" : ""), waitDuration(a.timeoutMs)),
+	subagent_status: (a) => [strArg(a.view), shortId(a.id)].filter(Boolean).join(" "),
+	subagent_agents: (a) => (strArg(a.agent) ? shortLane(strArg(a.agent)) : strArg(a.search) ? `search ${excerptLine(strArg(a.search), 40)}` : "list"),
+	subagent_workflow: (a) => {
+		const file = strArg(a.file);
+		const name = strArg(a.name);
+		const head = file
+			? file.split("/").pop() || file
+			: name || (strArg(a.script) ? lanesHeadline(lanesOfWorkflow(strArg(a.script))) : "(script)");
+		return a.validate === true ? `${head} · validate` : head;
+	},
 };
 
 // CC ToolUseLoader.tsx: the running dot is dim and blinks; resolved dots take the success/error tokens.

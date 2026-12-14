@@ -295,6 +295,52 @@ test("callArgsFor routes subagent through the summary, unknown tools stay JSON",
 	assert.equal(callArgsFor("obs_recall", { id: "obs_1" }), "obs_1 · start");
 });
 
+test("callArgsFor: pi-subagents' typed tools (post-v0.90.0) read as target · note", () => {
+	assert.equal(callArgsFor("subagent_status", { id: "abcdef1234" }), "abcdef12");
+	assert.equal(callArgsFor("subagent_status", { id: "abcdef1234", view: "children" }), "children abcdef12");
+	assert.equal(callArgsFor("subagent_status", {}), "");
+	assert.equal(callArgsFor("subagent_steer", { id: "abcdef1234", message: "  fix   the\n tests " }), "abcdef12 · fix the tests");
+	assert.equal(callArgsFor("subagent_reply", { replyTo: "req-1", message: "yes, drop it first" }), "req-1 · yes, drop it first");
+	assert.equal(callArgsFor("subagent_resume", { id: "abcdef1234", message: "one more pass" }), "abcdef12 · one more pass");
+	assert.equal(callArgsFor("subagent_resume", { id: "abcdef1234" }), "abcdef12");
+	assert.equal(callArgsFor("subagent_stop", { ids: ["abcdef1234", "zzzzzzzz1"], interrupt: true }), "interrupt abcdef12, zzzzzzzz");
+	assert.equal(callArgsFor("subagent_stop", { ids: ["abcdef1234"] }), "abcdef12");
+	assert.equal(callArgsFor("subagent_wait", { all: true, timeoutMs: 30_000 }), "all · 30s");
+	assert.equal(callArgsFor("subagent_wait", { id: "abcdef1234", timeoutMs: 500 }), "abcdef12 · 500ms");
+	assert.equal(callArgsFor("subagent_wait", {}), "");
+	assert.equal(callArgsFor("subagent_agents", { agent: "pi-review.reviewer" }), "reviewer");
+	assert.equal(callArgsFor("subagent_agents", { search: "review.*flow" }), "search review.*flow");
+	assert.equal(callArgsFor("subagent_agents", {}), "list");
+	assert.equal(callArgsFor("subagent_workflow", { file: "/tmp/wf/review.mjs" }), "review.mjs");
+	assert.equal(callArgsFor("subagent_workflow", { name: "review", validate: true }), "review · validate");
+	assert.equal(
+		callArgsFor("subagent_workflow", { script: 'const a = await runs.one({ key: "solo.lane", agent: "scout", task: "look around" });' }),
+		"scout · look around",
+	);
+	// The rare tools are not among the nine: their row stays the generic schema-driven one.
+	assert.equal(callArgsFor("subagent_schedule", { name: "nightly" }, undefined), '{"name":"nightly"}');
+});
+
+test("subagentCallSummary: a parallel launch (tasks) reads like a workflow's lanes", () => {
+	assert.equal(subagentCallSummary({ tasks: [{ agent: "scout", task: "inventory" }] }), "scout · inventory");
+	assert.equal(
+		subagentCallSummary({
+			tasks: [
+				{ agent: "scout", task: "inventory the modules and their exports" },
+				{ agent: "writer", task: "draft the report" },
+				{ agent: "reviewer", task: "review" },
+			],
+		}),
+		"scout+writer+reviewer · inventory the modul… · draft the report · +1",
+	);
+	assert.equal(
+		subagentCallSummary({ tasks: [{ agent: "worker", task: "a" }, { agent: "worker", task: "b" }, { agent: "worker", task: "c" }] }),
+		"3×worker · a · b · +1",
+	);
+	assert.equal(subagentCallSummary({ tasks: [{ label: "Parser review", agent: "scout", task: "review the parser" }] }), "scout · review the parser");
+	assert.equal(subagentCallSummary({ tasks: "not-an-array", agent: "explorer" }), "explorer", "a malformed batch falls back to the single launch");
+});
+
 test("subagentCallSummary summarizes workflows by lanes (real-shape script)", () => {
 	// Shape taken from a real pi-review fan-out (five reviewer lanes).
 	const script = `

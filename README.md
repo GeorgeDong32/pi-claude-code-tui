@@ -190,7 +190,7 @@ Tool-row overrides replace presentation only; the owning tool's execution and pa
 
 ### Subagents and SoL-Pi
 
-In forced tool-row mode, `subagent` calls get concise agent/task summaries while their custom live result cards stay intact, preserving progress, token counts, and checklists.
+In forced tool-row mode, pi-subagents' calls get concise rows — a `subagent` launch reads as `agent · task` (a parallel `tasks` batch like a workflow's lanes), and the typed tools since post-v0.90.0 as what tells calls apart: `subagent_status(abcdef12)`, `subagent_steer(abcdef12 · fix the tests)`, `subagent_stop(interrupt abcdef12, zzzzzzzz)`, `subagent_wait(all · 30s)` — while every `subagent…` tool keeps its own result row (live cards, `⎿` rows), preserving progress, token counts, and checklists.
 
 The **subagent bottom bar (Fleet roster)** is drawn by this package through the
 pi-subagents presentation seam (`pi-subagents:presentation:v1:*`): the CC look

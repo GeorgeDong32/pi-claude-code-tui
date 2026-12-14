@@ -29,8 +29,8 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/core-bus.ts` | pi-claude-code-core 的客户端与三通道订阅（通知尾队列 / observation sites / display.footer）。load 顺序不可假设，所以每个探测点都重试；`XxxLike` 镜像接口 + 版本号门控的惯例以此文件为参考。 |
 | `lib/status-snapshot.ts` | `UsageTracker`：按 pi 事件采样会话用量快照，每帧只读缓存。 |
 | `lib/cc-status-line.ts` | cc-status 行与 cc-footer 行的纯渲染，输入 `StatusFrame`：右侧组（model·effort │ Ctx p% │ cost）、左右拼接、footer 组合、PM 模式标签、effort badge。 |
-| `lib/cc-rows.ts` | 工具行渲染（golden 逐字节钉死）与 `createCcToolResolver`：pi 逐组件求值的 resolver 组装。 |
-| `lib/takeover-rules.ts` | 接管决策矩阵，纯函数、全组合表测。 |
+| `lib/cc-rows.ts` | 工具行渲染（golden 逐字节钉死）与 `createCcToolResolver`：pi 逐组件求值的 resolver 组装。调用行摘要：内置七件套、MCP、pi-subagents 的 `subagent`（agent · task，`tasks` 批次同 workflow lane）与其余八个 typed 工具（run · message）。 |
+| `lib/takeover-rules.ts` | 接管决策矩阵，纯函数、全组合表测。强制模式接管扩展工具的调用行，但 `subagent…` 命名空间（pi-subagents 自渲染 `⎿` 结果槽与 live 卡片）的结果行始终让给它自己。 |
 | `lib/tool-summary.ts` | schema 驱动的工具参数摘要（call 行的 args 文本）。 |
 | `lib/cc-style.ts` | CC 样式表与带字面量 fallback 的按键提示；`keyText` 只在这里调用。 |
 | `lib/format.ts` | 纯值格式化；四条 token/cost 压缩规则各钉一个外部契约，不合并。 |

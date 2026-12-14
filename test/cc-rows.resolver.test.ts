@@ -70,7 +70,17 @@ test("resolver: active — a non-builtin tool with a native renderer yields in a
 
 	const forced = makeResolver({ phase: "active", toolRowsEnabled: true, forced: true }).resolve("subagent", () => orig)!;
 	assert.equal(typeof forced.renderCall, "function", "forced: cc call");
-	assert.equal(forced.renderResult, orig.renderResult, "forced: subagent result stays native (FORCE_RESULT_EXEMPT)");
+	assert.equal(forced.renderResult, orig.renderResult, "forced: subagent result stays native (keepsOwnResultInForceMode)");
+});
+
+test("resolver: active — forced mode keeps every pi-subagents tool's own result row and takes its call row", () => {
+	const make = makeResolver({ phase: "active", toolRowsEnabled: true, forced: true });
+	for (const name of ["subagent_status", "subagent_steer", "subagent_wait", "subagent_reply", "subagents"]) {
+		const orig = origRenderer();
+		const out = make.resolve(name, () => orig)!;
+		assert.equal(typeof out.renderCall, "function", `${name}: cc call`);
+		assert.equal(out.renderResult, orig.renderResult, `${name}: own result kept`);
+	}
 });
 
 test("resolver: active — a non-builtin tool without a native renderer (obs_recall) gets cc rows", () => {

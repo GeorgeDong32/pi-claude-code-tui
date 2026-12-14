@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import {
 	BUILTIN_SEVEN,
 	decideTakeover,
-	FORCE_RESULT_EXEMPT,
+	keepsOwnResultInForceMode,
 	isBuiltinToolName,
 	planResolverTakeover,
 	type ChannelPhase,
@@ -43,6 +43,19 @@ test("user switches gate everything — any off ⇒ orig on every slot", () => {
 	}
 });
 
+const EXEMPT = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow", "subagents"];
+const NOT_EXEMPT = ["zz_third", "subagentize", "obs_recall", "read"];
+
+test("exemption is the pi-subagents namespace: every `subagent…` tool keeps its own result, nothing else does", () => {
+	for (const name of EXEMPT) assert.equal(keepsOwnResultInForceMode(name), true, name);
+	for (const name of NOT_EXEMPT) assert.equal(keepsOwnResultInForceMode(name), false, name);
+	// A name outside the namespace with a renderer of its own is still taken over in force mode.
+	for (const name of NOT_EXEMPT) {
+		const r: Row = [true, true, true, false, false, true];
+		assert.equal(d(r, "result", name), "cc", `${name} result taken over in force mode`);
+	}
+});
+
 test("call slot: MCP always ours; builtin seven ours when rows on; third-party by force or vacancy", () => {
 	for (const r of ALL_BOOLS.filter((x) => x[0] && x[1])) {
 		const [, , forced, isMcp, isBuiltin, hasOrig] = r;
@@ -56,14 +69,14 @@ test("call slot: MCP always ours; builtin seven ours when rows on; third-party b
 	}
 });
 
-test("result slot: identical to call except FORCE_RESULT_EXEMPT keeps the tool's own renderer in force mode", () => {
+test("result slot: identical to call except the pi-subagents tools keep their own renderer in force mode", () => {
 	for (const r of ALL_BOOLS.filter((x) => x[0] && x[1])) {
 		const call = d(r, "call");
 		const result = d(r, "result", "zz_third");
 		assert.equal(result, call, `non-exempt tool: result slot must track call slot — ${JSON.stringify(r)}`);
 	}
-	// Exempt tools: force mode still yields the result slot (but never the call row).
-	for (const name of FORCE_RESULT_EXEMPT) {
+	// pi-subagents draws every `subagent…` tool's result itself: force mode still yields that slot (never the call row).
+	for (const name of EXEMPT) {
 		const r: Row = [true, true, true, false, false, true];
 		assert.equal(d(r, "result", name), "orig", `${name} result exempt in force mode`);
 		assert.equal(d(r, "call", name), "cc", `${name} call row stays ours`);
@@ -171,8 +184,8 @@ test("DEC-05 shell: call=cc ⇒ self; call=orig ⇒ self for non-builtin (P1-1 y
 	assert.deepEqual(p(vacantRow), { call: "cc", result: "cc", shell: "self" }, "renderer-less third-party taken over");
 });
 
-test("plan exempt tools: forced result yields for the subagent live card, call stays ours (exempt survives the window phase)", () => {
-	for (const name of FORCE_RESULT_EXEMPT) {
+test("plan exempt tools: forced result yields for every pi-subagents tool, call stays ours (exempt survives the window phase)", () => {
+	for (const name of EXEMPT) {
 		const r: PlanRow = ["active", true, true, false, false, true, true];
 		assert.deepEqual(p(r, name), { call: "cc", result: "orig", shell: "self" }, name);
 		// DEC-S4: the exemption must not be lost in the switch window either.
