@@ -44,12 +44,13 @@ tracks the phase, whether a registration is held, whether the bridge listens, th
 probe wait, and the queue of requests with the latest one marked. The check
 compares the status and its callbacks under `status-trail`, what the host holds
 under `one-registration`, what the bridge does back under `callbacks` (nothing
-while off), the listeners after a dispose under `no-listener-after-dispose`, and
-the absence of a throw under `no-throw`.
+while off), the listeners on the bus after every step under
+`no-listener-after-dispose`, and the absence of a throw under `no-throw`.
 
 Limits: the host is always up and answers only when the plan says so, and a `ready`
 or a `diagnostic` speaks protocol 1 or 2, with its payload or `null`. Timers are counted, never their
-`unref`: on the controlled clock an unref makes no difference. A `ready` that
+`unref`: on the controlled clock an unref makes no difference, and the lint rule
+`timers-unrefd` is what holds that every timer is unref'd. A `ready` that
 shares no surface while a request still waits for its answer is an open question:
 the status and what the host holds are not judged until the next start, stop or accepted answer. An answer is
 granted, not-ready, conflict or incompatible; the host names a grant "replaced"
@@ -60,7 +61,16 @@ surface, either one, or both; more steps, another session, another timeout or
 another surface name are outside the grammar, and the arbitraries cannot produce
 them. A registration still waiting for its answer when the bridge is disposed
 keeps its reply listener until the answer or the handshake timeout comes: that is
-judged as part of the listener counts, not as a leak.
+judged as part of the listener counts, not as a leak. The bridge leans on the bus
+and the clock keeping their contract — a reply to a removed listener is dropped,
+a cleared timer never fires — so the histories have no reply or timer callback
+that outlives its request, and a bus or a clock that breaks that is outside them.
+A handle the bridge withdraws is optional, and the disposal that may throw is
+swallowed: whether the call on that handle is optional or not changes nothing a
+caller sees, so it is not judged. The bridge is the only caller of
+`registerSubagentPresentation`, always with a timeout, and never reads the reason
+of a refusal: a call without a timeout, and the text of that reason, are outside
+these histories.
 */
 
 import { differs, oracleProperty, pass, useOracleClock, violation, type GeneratedHistories, type Observation } from "@tanstack/oracles";
@@ -196,7 +206,7 @@ const withPrefix = (g: History, max: number, ...steps: ReadonlyArray<Op>): Histo
 const constructedHistories: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{
 		name: "host answers after the probe",
-		enters: ["registering", "active"],
+		enters: ["registering", "active", "reply-released-by-answer"],
 		build: (g: History): History => withPrefix(g, 2, start(), ready(), answer("granted")),
 	},
 	{
@@ -231,7 +241,7 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	},
 	{
 		name: "handshake times out",
-		enters: ["registering", "handshake-timeout"],
+		enters: ["registering", "handshake-timeout", "reply-released-by-timeout"],
 		build: (g: History): History => withPrefix(g, 2, start(), ready(), timeout(true)),
 	},
 	{
@@ -276,7 +286,7 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	},
 ];
 
-const states: ReadonlyArray<string> = ["registering", "active", "unsupported", "no-host", "late-grant-released", "superseded", "replaced-own", "dropped-by-not-ready", "handshake-timeout", "off-is-silent", "disposed", "disposed-inflight", "double-start", "foreign-protocol", "host-dispose-throws"];
+const states: ReadonlyArray<string> = ["registering", "active", "unsupported", "no-host", "late-grant-released", "superseded", "replaced-own", "dropped-by-not-ready", "handshake-timeout", "reply-released-by-answer", "reply-released-by-timeout", "off-is-silent", "disposed", "disposed-inflight", "double-start", "foreign-protocol", "host-dispose-throws"];
 
 // The shape of a session switch before the host came up (the defect this oracle first found).
 const fixedHistories: NonNullable<GeneratedHistories<History>["fixed"]> = [
@@ -395,6 +405,8 @@ const step = (state: ModelState, op: Op, plan: History, current: Session): { sta
 			s = { ...s, queue: s.queue.slice(1) };
 			const granted = op.answer === "granted";
 			if (!request.settled) {
+				// The answer settles the request: its reply listener leaves the bus.
+				notes.push("reply-released-by-answer");
 				const accept = (): void => {
 					if (granted) {
 						if (s.held) notes.push("replaced-own");
@@ -444,6 +456,7 @@ const step = (state: ModelState, op: Op, plan: History, current: Session): { sta
 				const request = s.queue.find((q) => !q.settled && q.dueIn <= 0);
 				if (request === undefined) throw new Error("model: a request timer fired with no request due");
 				s = { ...s, queue: s.queue.map((q) => (q === request ? { ...q, settled: true } : q)) };
+				notes.push("reply-released-by-timeout");
 				if (s.phase !== "off" && request.latest) {
 					notes.push("handshake-timeout");
 					withdraw();
@@ -641,7 +654,7 @@ const compare = (obs: ReadonlyArray<Observation>, expected: Expected, law: Law):
 			const verdict = differs(at, law, { diagnostics: a?.diagnostics, requests: a?.requests, probes: a?.probes, timers: a?.timers }, { diagnostics: step.diagnostics, requests: step.requests, probes: step.probes, timers: step.timers }, `what the bridge did and left pending during step ${i}`);
 			if (verdict) return verdict;
 		}
-		if (law === "no-listener-after-dispose" && step.listeners.ready === 0) {
+		if (law === "no-listener-after-dispose") {
 			const verdict = differs(at, law, a?.listeners, step.listeners, `listeners on the bus after step ${i}`);
 			if (verdict) return verdict;
 		}
@@ -768,6 +781,13 @@ oracleProperty<History, Expected>({
 				const index = steps.length - 4;
 				return index < 0 ? undefined : trace.map((o, i) => (o.checkpoint === "bridge" && trace.slice(0, i).filter((x) => x.checkpoint === "bridge").length === index ? { checkpoint: "bridge", value: { ...(o.value as View), listeners: { ...(o.value as View).listeners, ready: 1 } } } : o));
 			},
+			driver,
+		},
+		{
+			name: "a reply listener survives its answer",
+			law: "no-listener-after-dispose",
+			history: { constructed: "superseded request" },
+			corrupt: (trace) => last(trace, (v) => ({ ...v, listeners: { ...v.listeners, reply: 1 } })),
 			driver,
 		},
 	],

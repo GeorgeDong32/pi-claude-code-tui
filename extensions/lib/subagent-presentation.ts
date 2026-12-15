@@ -268,28 +268,20 @@ export async function registerSubagentPresentation(options: {
 	surfaces: SubagentPresentationSurfaces;
 	session?: string | null;
 	runtimeGeneration?: number;
-	timeoutMs?: number;
+	timeoutMs: number;
 }): Promise<SubagentPresentationRegistrationStatus> {
 	const replyChannel = `${REPLY_CHANNEL_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
 	return new Promise((resolve) => {
-		let settled = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		const unsubscribe = options.events.on(replyChannel, (payload) => {
-			if (settled) return;
-			settled = true;
-			if (timer !== undefined) clearTimeout(timer);
+			clearTimeout(timer);
 			unsubscribe();
 			resolve(payload as SubagentPresentationRegistrationStatus);
 		});
-		if (options.timeoutMs !== undefined) {
-			timer = setTimeout(() => {
-				if (settled) return;
-				settled = true;
-				unsubscribe();
-				resolve({ status: "not-ready", reason: "registration handshake timed out" });
-			}, options.timeoutMs);
-			timer.unref?.();
-		}
+		const timer = setTimeout(() => {
+			unsubscribe();
+			resolve({ status: "not-ready", reason: "registration handshake timed out" });
+		}, options.timeoutMs);
+		timer.unref?.();
 		options.events.emit(SUBAGENT_PRESENTATION_REGISTER_EVENT, {
 			protocol: SUBAGENT_PRESENTATION_PROTOCOL_VERSION,
 			replyChannel,
@@ -353,7 +345,7 @@ export class SubagentPresentationBridge {
 	private session: string | null = null;
 	private state: SubagentPresentationBridgeStatus = "off";
 	private registerSeq = 0;
-	private probeTimer: ReturnType<typeof setTimeout> | null = null;
+	private probeTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly unsubscribers: Array<() => void> = [];
 
 	constructor(options: SubagentPresentationBridgeOptions) {
@@ -369,10 +361,8 @@ export class SubagentPresentationBridge {
 
 	stop(): void {
 		this.registerSeq++;
-		if (this.probeTimer !== null) {
-			clearTimeout(this.probeTimer);
-			this.probeTimer = null;
-		}
+		clearTimeout(this.probeTimer);
+		this.probeTimer = undefined;
 		this.withdraw();
 		this.session = null;
 		this.setStatus("off");
@@ -403,10 +393,8 @@ export class SubagentPresentationBridge {
 				this.setStatus("unsupported");
 				return;
 			}
-			if (this.probeTimer !== null) {
-				clearTimeout(this.probeTimer);
-				this.probeTimer = null;
-			}
+			clearTimeout(this.probeTimer);
+			this.probeTimer = undefined;
 			void this.register(ready);
 		}));
 		this.unsubscribers.push(this.options.events.on(SUBAGENT_PRESENTATION_DIAGNOSTIC_EVENT, (payload) => {
@@ -419,9 +407,9 @@ export class SubagentPresentationBridge {
 	private probe(): void {
 		// A start can come before the host answered the previous probe (a session switch while the
 		// host is still loading): one wait at a time, or the old one reports no-host after a ready.
-		if (this.probeTimer !== null) clearTimeout(this.probeTimer);
+		clearTimeout(this.probeTimer);
 		this.probeTimer = setTimeout(() => {
-			this.probeTimer = null;
+			this.probeTimer = undefined;
 			if (this.state === "registering") this.setStatus("no-host");
 		}, this.options.handshakeTimeoutMs ?? 250);
 		this.probeTimer.unref?.();
@@ -443,29 +431,27 @@ export class SubagentPresentationBridge {
 			runtimeGeneration: ready.runtimeGeneration,
 			timeoutMs: this.options.handshakeTimeoutMs ?? 250,
 		});
-		if (this.state === "off" || seq !== this.registerSeq) {
-			this.releaseHandle(result);
-			return;
-		}
+		const dropped = this.state === "off" || seq !== this.registerSeq;
 		if (result.status === "activated" || result.status === "replaced") {
+			if (dropped) {
+				// A handle granted to a handshake that was stopped or superseded while it waited
+				// is registered in the host until something disposes it.
+				try {
+					result.handle.dispose();
+				} catch {
+				}
+				return;
+			}
 			this.withdraw();
 			this.handle = result.handle;
 			this.setStatus("active");
-		} else if (result.status === "not-ready") {
-			this.withdraw();
-			this.setStatus("registering");
-		} else {
-			this.setStatus("unsupported");
-		}
-	}
-
-	// A handle granted to a handshake that was stopped or superseded while it waited
-	// is registered in the host until something disposes it.
-	private releaseHandle(result: SubagentPresentationRegistrationStatus): void {
-		if (result.status !== "activated" && result.status !== "replaced") return;
-		try {
-			result.handle.dispose();
-		} catch {
+		} else if (!dropped) {
+			if (result.status === "not-ready") {
+				this.withdraw();
+				this.setStatus("registering");
+			} else {
+				this.setStatus("unsupported");
+			}
 		}
 	}
 

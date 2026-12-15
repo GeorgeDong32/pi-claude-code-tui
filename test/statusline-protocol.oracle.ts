@@ -213,6 +213,8 @@ oracleProperty<JsonHistory, JsonExpected, JsonPlan>({
 		},
 	],
 });
+// `pwd` prints the physical path, whatever the checkout was reached through.
+const PROCESS_CWD = realpathSync(process.cwd());
 
 // runner-defaults ----------------------------------------------------------------------------------
 
@@ -299,7 +301,7 @@ const runnerStates = (h: History): string[] => {
 const runnerResolve = (h: History): Plan => ({
 	h,
 	command: COMMANDS[h.script],
-	cwd: h.cwd === "own" ? join(realpathSync(tmpdir()), "cc-tui-statusline-" + h.script) : h.cwd === "none" ? undefined : process.cwd(), // pwd reports the physical path
+	cwd: h.cwd === "own" ? join(realpathSync(tmpdir()), "cc-tui-statusline-" + h.script) : h.cwd === "none" ? undefined : PROCESS_CWD,
 	states: runnerStates(h),
 });
 
@@ -315,7 +317,7 @@ const runnerModel = (plan: Plan): Expected => {
 				: h.script === "big-output"
 					? [LONG_LINE, LONG_LINE]
 					: h.script === "real-place"
-						? [String(h.width), plan.cwd ?? process.cwd(), inputOf(h)]
+						? [String(h.width), plan.cwd ?? PROCESS_CWD, inputOf(h)]
 						: h.script === "real-noisy"
 							? ["out"]
 							: [];
@@ -328,7 +330,7 @@ const runnerModel = (plan: Plan): Expected => {
 		clearedAtLeast: withdraw ? 2 : 1,
 		timersUnrefd: true,
 		stdin: isReal(h.script) ? null : inputOf(h),
-		spawnCwd: isReal(h.script) ? null : (plan.cwd ?? process.cwd()),
+		spawnCwd: isReal(h.script) ? null : (plan.cwd ?? PROCESS_CWD),
 		spawnWidth: isReal(h.script) ? null : h.width,
 		spawnArgs: isReal(h.script) ? null : ["-c", plan.command],
 	};
