@@ -219,23 +219,29 @@ const model = (plan: Plan): Expected => {
 
 const driver = (plan: Plan, observe: (checkpoint: string, value: unknown) => void): void => {
 	for (const s of plan.states) observe("reach", s);
-	observe("status", statusRowLayout(plan.left, plan.right, plan.width)[0]);
-	observe("pinned", pinnedRightLayout(plan.left, plan.right, plan.width));
-	observe("badgeValue", appendBadge(plan.left, plan.footer.badge, plan.width));
-	observe(
-		"footer",
-		composeFooterLines({
-			statuslineOn: plan.footer.statuslineOn,
-			badgeOn: plan.footer.badgeOn,
-			lines: plan.footer.lines,
-			badgeText: plan.footer.badge,
-			badgePaint: (s) => s,
-			hints: plan.footer.hints,
-			coreFooter: plan.footer.coreFooter,
-			width: plan.width,
-		}),
-	);
-	observe("returned", ["statusRowLayout", "pinnedRightLayout", "composeFooterLines"]);
+	try {
+		observe("status", statusRowLayout(plan.left, plan.right, plan.width)[0]);
+		observe("pinned", pinnedRightLayout(plan.left, plan.right, plan.width));
+		observe("badgeValue", appendBadge(plan.left, plan.footer.badge, plan.width));
+		observe(
+			"footer",
+			composeFooterLines({
+				statuslineOn: plan.footer.statuslineOn,
+				badgeOn: plan.footer.badgeOn,
+				lines: plan.footer.lines,
+				badgeText: plan.footer.badge,
+				badgePaint: (s) => s,
+				hints: plan.footer.hints,
+				// No core lines is the footer input's absent optional, not an empty list.
+			coreFooter: plan.footer.coreFooter.length === 0 ? undefined : plan.footer.coreFooter,
+				width: plan.width,
+			}),
+		);
+		observe("returned", ["statusRowLayout", "pinnedRightLayout", "composeFooterLines"]);
+	} catch (thrown) {
+		// A throw is an observation like any other, so a law decides it.
+		observe("error", String((thrown as Error)?.message ?? thrown));
+	}
 };
 
 const value = (obs: ReadonlyArray<Observation>, checkpoint: string): unknown => obs.find((o) => o.checkpoint === checkpoint)?.value;
@@ -295,6 +301,8 @@ owns: [
 	model,
 	driver,
 	check: (_plan, obs, expected) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "rows-fit");
 		const status = value(obs, "status");
 		const pinned = value(obs, "pinned");
 		const footer = value(obs, "footer");
@@ -337,6 +345,8 @@ owns: [
 	model,
 	driver,
 	check: (_plan, obs) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "no-throw");
 		const returned = value(obs, "returned");
 		if (JSON.stringify(returned) !== JSON.stringify(["statusRowLayout", "pinnedRightLayout", "composeFooterLines"])) return violation("returned", "a call did not return", "no-throw");
 		return pass;
@@ -370,6 +380,8 @@ owns: [
 	model,
 	driver,
 	check: (plan, obs) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "right-part-survives");
 		const pinned = value(obs, "pinned");
 		if (typeof pinned !== "string") return violation("pinned", "the driver did not report the row");
 		if (plan.right === "" || plan.width < plan.rightW) return pass;
@@ -405,6 +417,8 @@ owns: [
 	model,
 	driver,
 	check: (_plan, obs, expected) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "right-part-at-right-edge");
 		if (expected.rightAligned === null) return pass;
 		const status = value(obs, "status");
 		const pinned = value(obs, "pinned");
@@ -441,6 +455,8 @@ owns: [
 	model,
 	driver,
 	check: (plan, obs) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "cut-keeps-the-order");
 		if (plan.right === "" || plan.width >= plan.leftW + plan.rightW + 2) return pass;
 		const status = value(obs, "status");
 		const pinned = value(obs, "pinned");
@@ -487,6 +503,8 @@ owns: [
 	model,
 	driver,
 	check: (plan, obs) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "no-right-part");
 		if (plan.right !== "") return pass;
 		const status = value(obs, "status");
 		const pinned = value(obs, "pinned");
@@ -525,6 +543,8 @@ oracleProperty<History, Expected, Plan>({
 	model,
 	driver,
 	check: (_plan, obs, expected) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("rows", `a call threw: ${thrown}`, "badge-when-it-fits");
 		if (expected.firstFooterRow === null) return pass;
 		const rows = value(obs, "footer");
 		if (!Array.isArray(rows)) return violation("footer[0]", "the driver did not report the footer rows");
@@ -554,7 +574,11 @@ oracleProperty<History, Expected, Plan>({
 	resolve,
 	model,
 	driver,
-	check: (_plan, obs, expected) => differs("badgeValue", "badge-value", value(obs, "badgeValue"), expected.badgeValue, "the badge's return") ?? pass,
+	check: (_plan, obs, expected) => {
+		const thrown = value(obs, "error");
+		if (thrown !== undefined) return violation("badgeValue", `appendBadge threw: ${thrown}`, "badge-value");
+		return differs("badgeValue", "badge-value", value(obs, "badgeValue"), expected.badgeValue, "the badge's return") ?? pass;
+	},
 	calibrations: [
 		{
 			name: "a null returned as undefined is rejected",

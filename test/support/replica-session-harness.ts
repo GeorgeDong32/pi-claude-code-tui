@@ -30,6 +30,9 @@ export type HostFake = { patch: HostPatch | null; usage: unknown; throws: boolea
 /** A collaboration point of `setup` that a test can make throw once (a one-shot fault). */
 export type Fault = "bus" | "patches" | "editor" | "statusline";
 
+/** What an armed fault throws: an `Error`, a bare string, or `undefined` — a setup must roll back for any of them. */
+export type FaultKind = "error" | "string" | "undefined";
+
 /** What the host is left holding: derived from what the fakes recorded, last event per collaborator. */
 export interface HostView {
 	bridgeLast: "start" | "stop" | "dispose" | null;
@@ -58,7 +61,11 @@ export interface HostView {
 
 export interface Recording {
 	events: string[];
+	/** Slot writes, collaborator calls and notices in one order; `setupSession` owns it. */
+	timeline: string[];
 	widgetContent: Map<string, unknown>;
+	/** The options the last `setWidget` of each key carried (`null` for none): where pi places the widget. */
+	widgetOptions: Map<string, unknown>;
 	/** The placement each live widget was registered with; null for the default. */
 	widgetPlacement: Map<string, unknown>;
 	headerFactory: ((tui: unknown, theme: unknown) => unknown) | null;
@@ -89,72 +96,84 @@ export interface SlotInputs {
 	branch: unknown[];
 }
 
-export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: ThemeLike = { fg: (_c, s) => s, bold: (s) => s }, inputs: SlotInputs = { branch: [] }): UiSlots => ({
-	mode,
-	notify: (msg, level) => rec.notified.push({ msg, level }),
-	setHeader: (factory) => {
-		rec.events.push("setHeader");
-		rec.headerFactory = factory as never;
-		// pi builds the header eagerly; so does the harness, so the session's active header
-		// is a real component whose dispose the harness counts.
-		if (typeof factory === "function") {
-			const component = factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }) as { dispose?: () => void };
-			rec.headerBuilt++;
-			const dispose = component.dispose?.bind(component);
-			component.dispose = () => {
-				rec.headerDisposed++;
-				dispose?.();
-			};
-		}
-	},
-	setTitle: () => {
-		rec.titles++;
-		rec.events.push("setTitle");
-	},
-	setEditorComponent: (factory) => {
-		rec.events.push("setEditorComponent");
-		rec.editorFactory = factory;
-		// pi builds the editor eagerly; so does the harness, so the session's
-		// active editor is the injected fake.
-		if (typeof factory === "function") factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {});
-	},
-	setWidget: (key, content, options) => {
-		rec.events.push(`setWidget:${key}${content === undefined ? ":off" : ""}`);
-		rec.widgetContent.set(key, content);
-		if (content === undefined) rec.widgetPlacement.delete(key);
-		else rec.widgetPlacement.set(key, options?.placement ?? null);
-	},
-	setFooter: (factory) => {
-		rec.events.push(`setFooter${factory === undefined ? ":stock" : ""}`);
-		rec.footerSlot.push(factory);
-	},
-	setWorkingVisible: (visible) => {
-		rec.events.push(`setWorkingVisible:${visible}`);
-		rec.workingVisible = visible;
-	},
-	setHiddenThinkingLabel: (label) => {
-		rec.events.push("setHiddenThinkingLabel");
-		rec.thinkingLabel = label !== undefined && label !== null;
-		rec.thinkingLabelText = label ?? null;
-	},
-	setWorkingIndicator: () => {
-		rec.events.push("setWorkingIndicator");
-		rec.workingIndicatorResets++;
-	},
-	setWorkingMessage: () => {
-		rec.events.push("setWorkingMessage");
-		rec.workingMessageResets++;
-	},
-	theme,
-	model: { name: "GLM 5.3", id: "glm-5.3", provider: "zai", contextWindow: 200_000 },
-	cwd: "/tmp/proj",
-	branch: () => inputs.branch,
-	sessionId: () => "s-1",
-});
+export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: ThemeLike = { fg: (_c, s) => s, bold: (s) => s }, inputs: SlotInputs = { branch: [] }): UiSlots => {
+	const say = (event: string): void => {
+		rec.timeline.push(event);
+		rec.events.push(event);
+	};
+	return {
+		mode,
+		notify: (msg, level) => {
+			rec.timeline.push(`notify:${msg}`);
+			rec.notified.push({ msg, level });
+		},
+		setHeader: (factory) => {
+			say("setHeader");
+			rec.headerFactory = factory as never;
+			// pi builds the header eagerly; so does the harness, so the session's active header
+			// is a real component whose dispose the harness counts.
+			if (typeof factory === "function") {
+				const component = factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }) as { dispose?: () => void };
+				rec.headerBuilt++;
+				const dispose = component.dispose?.bind(component);
+				component.dispose = () => {
+					rec.headerDisposed++;
+					dispose?.();
+				};
+			}
+		},
+		setTitle: () => {
+			rec.titles++;
+			say("setTitle");
+		},
+		setEditorComponent: (factory) => {
+			say("setEditorComponent");
+			rec.editorFactory = factory;
+			// pi builds the editor eagerly; so does the harness, so the session's
+			// active editor is the injected fake.
+			if (typeof factory === "function") factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {});
+		},
+		setWidget: (key, content, options) => {
+			say(`setWidget:${key}${content === undefined ? ":off" : ""}`);
+			rec.widgetContent.set(key, content);
+			rec.widgetOptions.set(key, options ?? null);
+			if (content === undefined) rec.widgetPlacement.delete(key);
+			else rec.widgetPlacement.set(key, options?.placement ?? null);
+		},
+		setFooter: (factory) => {
+			say(`setFooter${factory === undefined ? ":stock" : ""}`);
+			rec.footerSlot.push(factory);
+		},
+		setWorkingVisible: (visible) => {
+			say(`setWorkingVisible:${visible}`);
+			rec.workingVisible = visible;
+		},
+		setHiddenThinkingLabel: (label) => {
+			say("setHiddenThinkingLabel");
+			rec.thinkingLabel = label !== undefined && label !== null;
+			rec.thinkingLabelText = label ?? null;
+		},
+		setWorkingIndicator: () => {
+			say("setWorkingIndicator");
+			rec.workingIndicatorResets++;
+		},
+		setWorkingMessage: () => {
+			say("setWorkingMessage");
+			rec.workingMessageResets++;
+		},
+		theme,
+		model: { name: "GLM 5.3", id: "glm-5.3", provider: "zai", contextWindow: 200_000 },
+		cwd: "/tmp/proj",
+		branch: () => inputs.branch,
+		sessionId: () => "s-1",
+	};
+};
 
 export interface Harness {
 	session: ReplicaSession;
 	rec: Recording;
+	/** One ordered log of everything the session did: slot writes and collaborator calls under the names the fakes give them, notices as `notify:<message>`, and a branch scan as `obs:scan:<entries>`. */
+	timeline: string[];
 	slots: UiSlots;
 	/** The same recording slots in rpc mode: what a non-TUI process hands the session. */
 	rpc: UiSlots;
@@ -171,6 +190,8 @@ export interface Harness {
 		editorThrows: boolean;
 		poisonPi: boolean;
 		faults: Set<Fault>;
+		/** What the next armed fault throws; `"error"` unless a test says otherwise. */
+		faultKind: FaultKind;
 	};
 	agentDir: string;
 	prefsPath: string;
@@ -181,7 +202,7 @@ export interface Harness {
 	setBranch(entries: unknown[]): void;
 }
 
-export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike; now?: () => number; bareHostRead?: boolean } = {}): Harness => {
+export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -191,7 +212,9 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 	if (!over.keepPhaseSnapshot) delete (globalThis as unknown as { [PHASE_KEY]?: unknown })[PHASE_KEY];
 	const rec: Recording = {
 		events: [],
+		timeline: [],
 		widgetContent: new Map(),
+		widgetOptions: new Map(),
 		widgetPlacement: new Map(),
 		headerFactory: null,
 		headerBuilt: 0,
@@ -210,6 +233,13 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		workingMessageResets: 0,
 	};
 	const depEvents: string[] = [];
+	// The timeline mirrors both recordings and the notices in one order, so an oracle can judge
+	// slot writes against collaborator calls (rec.events and deps.events alone cannot).
+	const timeline = rec.timeline;
+	const say = (event: string): void => {
+		timeline.push(event);
+		depEvents.push(event);
+	};
 	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null, lines: [] as string[], persistentError: false };
 	const inputs: SlotInputs = { branch: [] };
 	const tools = over.owner
@@ -218,6 +248,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 	const host: HostFake = { patch: null, usage: UNSET, throws: false, thrown: undefined, thinking: null };
 	const h: Harness = {
 		rec,
+		timeline,
 		deps: {
 			events: depEvents,
 			tools,
@@ -230,6 +261,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			editorThrows: false,
 			poisonPi: false,
 			faults: new Set(),
+			faultKind: "error",
 		},
 		agentDir,
 		prefsPath,
@@ -237,6 +269,12 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		slots: makeSlots("tui", rec, over.theme, inputs),
 		rpc: makeSlots("rpc", rec, over.theme, inputs),
 	} as Harness;
+	// Every armed fault throws the way `faultKind` says: the rollback must hold for a thrown value that is not an Error.
+	const boom = (what: string): never => {
+		if (h.deps.faultKind === "string") throw `boom: ${what}`;
+		if (h.deps.faultKind === "undefined") throw undefined;
+		throw new Error(`boom: ${what}`);
+	};
 	const deps: ReplicaSessionDeps = {
 		pi: {
 			getCommands: () => {
@@ -255,20 +293,26 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		},
 		coreBus: {
 			activate: () => {
-				if (h.deps.boomBus || h.deps.faults.delete("bus")) throw new Error("boom: bus activate");
-				depEvents.push("bus:activate");
+				if (h.deps.boomBus || h.deps.faults.delete("bus")) boom("bus activate");
+				say("bus:activate");
 			},
 			retry: () => {
-				depEvents.push("bus:retry");
+				say("bus:retry");
 				return true;
 			},
-			close: () => depEvents.push("bus:close"),
+			close: () => say("bus:close"),
 		},
-		obsAdapter: { adapter: {}, resetSeenFromBranch: () => depEvents.push("obs:scan") },
+		obsAdapter: {
+			adapter: {},
+			resetSeenFromBranch: (branch) => {
+				timeline.push(`obs:scan:${Array.isArray(branch) ? branch.length : -1}`);
+				depEvents.push("obs:scan");
+			},
+		},
 		noticeCenter: createNoticeCenter({ now: () => 0, columns: () => 80 }),
 		...(over.noticeChip ? { noticeChip: over.noticeChip } : {}),
 		editorFactory: ((_tui: unknown, _theme: unknown, _keybindings: unknown, accentOpenAnsi?: string) => {
-			if (h.deps.faults.delete("editor")) throw new Error("boom: editor factory");
+			if (h.deps.faults.delete("editor")) boom("editor factory");
 			rec.editorAccent = accentOpenAnsi ?? null;
 			return {
 				release: () => void (rec.editorReleased++),
@@ -291,17 +335,17 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			return host.patch ? { ...base, ...host.patch } : base;
 		},
 		bridge: {
-			start: (id) => depEvents.push(`bridge:start:${id}`),
-			stop: () => depEvents.push("bridge:stop"),
-			dispose: () => depEvents.push("bridge:dispose"),
+			start: (id) => say(`bridge:start:${id}`),
+			stop: () => say("bridge:stop"),
+			dispose: () => say("bridge:dispose"),
 		},
 		patches: {
 			applyAll: (fg) => {
-				if (h.deps.boomPatches || h.deps.faults.delete("patches")) throw new Error("boom: patches apply");
+				if (h.deps.boomPatches || h.deps.faults.delete("patches")) boom("patches apply");
 				rec.patchThemeGetter = fg as () => ((c: string, s: string) => string) | null;
-				depEvents.push("patches:apply");
+				say("patches:apply");
 			},
-			restoreAll: () => depEvents.push("patches:restore"),
+			restoreAll: () => say("patches:restore"),
 		},
 		prefsPath,
 		thinkingPrefExplicit: () => over.thinkingPref ?? true,
@@ -310,7 +354,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			return over.silenceResult ?? true;
 		},
 		statuslineFactory: (command, cwd) => {
-			if (h.deps.faults.delete("statusline")) throw new Error("boom: statusline factory");
+			if (h.deps.faults.delete("statusline")) boom("statusline factory");
 			statusline.created.push(command);
 			statusline.createdCwds.push(cwd);
 			return {
@@ -330,7 +374,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		// records into the same `requests` well so the JSON-input assertions
 		// below stay backend-agnostic.
 		inProcessStatuslineFactory: (cwd) => {
-			if (h.deps.faults.delete("statusline")) throw new Error("boom: in-process statusline factory");
+			if (h.deps.faults.delete("statusline")) boom("in-process statusline factory");
 			statusline.createdInProcess++;
 			statusline.createdCwds.push(cwd);
 			return {

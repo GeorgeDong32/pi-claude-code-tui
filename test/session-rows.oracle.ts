@@ -116,6 +116,9 @@ type Op =
 	| { op: "enable" }
 	| { op: "disable" }
 	| { op: "pointThenDisable"; point: Point; times: number }
+	| { op: "pointDisableEnable" }
+	| { op: "startDisable" }
+	| { op: "startNative" }
 	| { op: "runStart" }
 	| { op: "runSettled" }
 	| { op: "compactionStart" }
@@ -274,6 +277,9 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 	fc.record({ op: fc.constant("enable" as const) }),
 	fc.record({ op: fc.constant("disable" as const) }),
 	fc.record({ op: fc.constant("pointThenDisable" as const), point: fc.constantFrom(...POINTS), times: fc.integer({ min: 1, max: 3 }) }),
+	fc.record({ op: fc.constant("pointDisableEnable" as const) }),
+	fc.record({ op: fc.constant("startDisable" as const) }),
+	fc.record({ op: fc.constant("startNative" as const) }),
 	fc.record({ op: fc.constant("runStart" as const) }),
 	fc.record({ op: fc.constant("runSettled" as const) }),
 	fc.record({ op: fc.constant("compactionStart" as const) }),
@@ -487,6 +493,7 @@ const release = (s: State): void => {
 	teardown(s);
 	s.lastGoodStatus = null;
 	s.lastGoodFooter = null;
+	s.dockTui = null;
 };
 const startTick = (s: State): void => {
 	s.run.ticking = true;
@@ -529,35 +536,61 @@ const advance = (s: State, ms: number): void => {
 	s.now = s.h.clock === "dep" ? s.now + 2 * ms : s.fakeNow;
 };
 const widgets = (s: State): { status: boolean; footer: boolean } => ({ status: s.enabled && !s.native, footer: s.enabled });
+// Every enable reads the model, its provider and its context window off the slots it was enabled with.
+const readModelOffSlots = (s: State): void => {
+	s.modelName = MODEL.name;
+	s.provider = MODEL.provider;
+	s.ctxWindow = WINDOWS[2]!;
+};
+const startSession = (s: State): void => {
+	if (s.enabled) release(s);
+	s.enabled = true;
+	readModelOffSlots(s);
+	observe(s);
+	ensureSource(s);
+	if (s.statuslineWidth > 0) refresh(s);
+	s.busRetries += 1;
+	s.footerRegistrations += 1;
+};
+const enableDirectly = (s: State): void => {
+	if (s.enabled) release(s);
+	s.enabled = true;
+	readModelOffSlots(s);
+	ensureSource(s);
+	if (s.statuslineWidth > 0) refresh(s);
+	s.footerRegistrations += 1;
+};
 
 const step = (s: State, op: Op): string[] => {
 	const states: string[] = [];
 	switch (op.op) {
 		case "start":
-			if (s.enabled) release(s);
-			s.enabled = true;
-			// Every enable reads the model, its provider and its context window off the slots it was enabled with.
-			s.modelName = MODEL.name;
-			s.provider = MODEL.provider;
-			s.ctxWindow = WINDOWS[2]!;
-			observe(s);
-			ensureSource(s);
-			if (s.statuslineWidth > 0) refresh(s);
-			s.busRetries += 1;
-			s.footerRegistrations += 1;
+			startSession(s);
 			states.push("enabled");
 			break;
 		case "enable":
 			// enable() alone feeds no tracker and retries no bus: what the session kept while disabled shows.
-			if (s.enabled) release(s);
-			s.enabled = true;
-			s.modelName = MODEL.name;
-			s.provider = MODEL.provider;
-			s.ctxWindow = WINDOWS[2]!;
-			ensureSource(s);
-			if (s.statuslineWidth > 0) refresh(s);
-			s.footerRegistrations += 1;
+			enableDirectly(s);
 			states.push("enabled-directly");
+			break;
+		case "pointDisableEnable":
+			// All in one tick: the deferred redraw is withdrawn by the release, the enable builds a new source.
+			usagePoint(s, "message_end", 2, false);
+			release(s);
+			enableDirectly(s);
+			states.push("point-disable-enable");
+			break;
+		case "startDisable":
+			startSession(s);
+			release(s);
+			states.push("start-disable");
+			break;
+		case "startNative":
+			// The native footer switched on in the enable's own tick: the status widget's requeue must then leave it withdrawn.
+			startSession(s);
+			s.native = true;
+			s.footerRegistrations += 1;
+			states.push("start-native");
 			break;
 		case "disable":
 			release(s);
@@ -871,6 +904,19 @@ const driver = async (plan: History, observe: (checkpoint: string, value: unknow
 							for (let i = 0; i < op.times; i++) session.onUsagePoint(op.point, slots);
 							session.disable(slots);
 							break;
+						case "pointDisableEnable":
+							for (let i = 0; i < 2; i++) session.onUsagePoint("message_end", slots);
+							session.disable(slots);
+							session.enable(slots);
+							break;
+						case "startDisable":
+							session.onSessionStart(slots);
+							session.disable(slots);
+							break;
+						case "startNative":
+							session.onSessionStart(slots);
+							session.setFooterModeFromCommand("on", slots);
+							break;
 						case "disable":
 							session.disable(slots);
 							break;
@@ -1073,10 +1119,13 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "the script's lines with and without the badge", enters: ["script-lines", "script-owns-footer", "statusline-setting"], build: (): History => history({}, [{ op: "start" }, { op: "effort", level: 2 }, { op: "script", lines: 2, error: false }, { op: "render", width: 240, bare: false }, { op: "statusline", setting: "badge off" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "a good frame, then an unreadable host", enters: ["drawn", "unreadable-draw"], build: (): History => history({}, [{ op: "start" }, { op: "render", width: 120, bare: false }, { op: "host", throws: true, thrown: "error" }, { op: "render", width: 40, bare: false }, { op: "host", throws: false, thrown: "error" }, { op: "render", width: 40, bare: false }]) },
 	{ name: "points while disabled, then enabled directly", enters: ["point-while-disabled", "enabled-directly", "usage"], build: (): History => history({ hostRead: "real" }, [{ op: "start" }, { op: "disable" }, { op: "usage", shape: 1 }, { op: "usagePoint", point: "message_end", times: 1 }, { op: "enable" }, { op: "render", width: 240, bare: false }]) },
+	{ name: "a point, a disable and an enable in one tick", enters: ["point-disable-enable"], build: (): History => history({}, [{ op: "start" }, { op: "render", width: 120, bare: false }, { op: "pointDisableEnable" }, { op: "usagePoint", point: "agent_settled", times: 1 }]) },
+	{ name: "enabled and switched to the native footer in one tick", enters: ["start-native", "draw-without-widgets"], build: (): History => history({}, [{ op: "startNative" }, { op: "draw", width: 240 }, { op: "footerMode", native: false }, { op: "draw", width: 240 }]) },
+	{ name: "enabled and disabled in one tick", enters: ["start-disable"], build: (): History => history({}, [{ op: "startDisable" }, { op: "start" }, { op: "startDisable" }]) },
 	{ name: "a point, then disabled in the same tick", enters: ["point-then-disabled", "coalesced-points"], build: (): History => history({}, [{ op: "start" }, { op: "pointThenDisable", point: "message_end", times: 2 }, { op: "start" }, { op: "usagePoint", point: "message_end", times: 2 }]) },
 ];
 
-const states: ReadonlyArray<string> = ["enabled", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
+const states: ReadonlyArray<string> = ["enabled", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "point-disable-enable", "start-disable", "start-native", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
 
 const histories: GeneratedHistories<History> = { arbitrary: historyArb, runs: 60, fixedSeeds: [9], constructed, states };
 
@@ -1143,6 +1192,7 @@ oracleProperty<History, Expected>({
 		"extensions/lib/replica-session.ts#ReplicaSession.ensureStatuslineRunner",
 		"extensions/lib/replica-session.ts#ReplicaSession.teardownStatusline",
 		"extensions/lib/replica-session.ts#ReplicaSession.statuslineCommand",
+		"extensions/lib/replica-session.ts#ReplicaSession.release",
 	],
 	model,
 	driver,

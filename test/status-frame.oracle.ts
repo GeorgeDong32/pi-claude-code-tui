@@ -28,8 +28,7 @@ renderFooterRows(frame({ mode: "plan", shells: 2, chip: "⚠ core" }), theme, tr
 renderFooterRows(frame({ script: ["a", "b"], badge: true, effort: "low" }), theme, true) // → `a                     ○ low · /effort`, `b`, then the package's line
 ```
 
-A frame is described by small choices: the row width (ample, so nothing is cut, or tight, so
-only the width bound holds), the model name and effort, the run (idle, running or compacting,
+A frame is described by small choices: the row width (ample, or tight, so rows are cut), the model name and effort, the run (idle, running or compacting,
 how long ago it started, its verb in ASCII or wide cells, the spinner index, the last completion
 line), the usage (plain or structured, used tokens, the context window, the cost, a known or
 unknown percentage), the permission mode (ask, plan, auto, bypass, another mode or none; the
@@ -42,7 +41,8 @@ own SGR code, so a row says both its text and its colours; the literal colours o
 modes are CC's own and are part of the promise. The model states each rule with its own
 arithmetic (token and cost formats, durations, the spinner cycle and the shimmer band, the
 badge's place) and lays the parts out for an ample width; pi-tui's `visibleWidth` measures both
-sides. For a tight width the model only says that no row is wider than the row.
+sides, and lays the rows out with the width oracle's layout functions and pi-tui's truncation,
+which it treats as given.
 
 Limits: how a row is cut is the width oracle's (test/cc-status-line.oracle.ts), not this one's:
 tight widths are judged on the width bound alone. The shimmer's place in the verb is part of the
@@ -52,9 +52,10 @@ error, not judged: the oracle file imports the module statically, as every calle
 */
 
 import { differs, oracleProperty, pass, violation, type GeneratedHistories, type Observation } from "@tanstack/oracles";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import fc from "fast-check";
-import { renderFooterRows, renderStatusRow, type StatusFrame } from "../extensions/lib/cc-status-line.ts";
+import { pinnedRightLayout, renderFooterRows, renderStatusRow, statusRowLayout, type StatusFrame } from "../extensions/lib/cc-status-line.ts";
+import { appendBadge } from "../extensions/lib/statusline.ts";
 
 type Effort = "none" | "off" | "minimal" | "low" | "medium" | "high" | "max";
 type Mode = "none" | "ask" | "plan" | "auto" | "bypass" | "custom";
@@ -84,7 +85,7 @@ interface History {
 	sTps: number;
 	mode: Mode;
 	meta: Meta;
-	stats: "none" | "money-ctx" | "plain";
+	stats: "none" | "money-ctx" | "plain" | "gaps";
 	bgShells: number;
 	scriptOn: boolean;
 	badgeOn: boolean;
@@ -157,7 +158,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 	sTps: fc.constantFrom(...TPS),
 	mode: fc.constantFrom<Mode>("none", "ask", "plan", "auto", "bypass", "custom"),
 	meta: fc.constantFrom<Meta>("absent", "covers", "lacks"),
-	stats: fc.constantFrom<History["stats"]>("none", "money-ctx", "plain"),
+	stats: fc.constantFrom<History["stats"]>("none", "money-ctx", "plain", "gaps"),
 	bgShells: fc.nat({ max: 3 }),
 	scriptOn: fc.boolean(),
 	badgeOn: fc.boolean(),
@@ -181,7 +182,9 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	{ name: "idle after a turn", enters: ["last-completion-line", "whole-right-group"], build: (): History => history({ workedLen: 6, effort: "high", used: 46_000, cost: COSTS[2] }) },
 	{ name: "running with structured usage over a wide verb", enters: ["running", "structured-stats", "shimmer-over-wide-cells"], build: (): History => history({ phase: "running", agoMs: 65_000, verbWide: true, structured: true, sInput: 1500, sOutput: 300, sCacheRead: 200, sTps: TPS[2], spinnerIdx: 5 }) },
 	{ name: "running with the mode's statistics stripped", enters: ["running", "pm-stats-stripped"], build: (): History => history({ phase: "running", agoMs: 9_000, stats: "money-ctx", cost: COSTS[2] }) },
-	{ name: "running with the mode's statistics kept", enters: ["running", "pm-stats-kept"], build: (): History => history({ phase: "running", agoMs: 1_400, stats: "plain" }) },
+	{ name: "running with the mode's duplicates kept", enters: ["running", "pm-stats-kept"], build: (): History => history({ phase: "running", agoMs: 1_400, stats: "money-ctx" }) },
+	{ name: "running with the mode's duplicates stripped by the percentage", enters: ["running", "pm-stats-stripped"], build: (): History => history({ phase: "running", agoMs: 1_400, stats: "money-ctx", percentKnown: true, percent: 23 }) },
+	{ name: "running with a gap in the mode's statistics", enters: ["running", "pm-stats-kept"], build: (): History => history({ phase: "running", agoMs: 1_400, stats: "gaps" }) },
 	{ name: "compacting", enters: ["compacting"], build: (): History => history({ phase: "compacting", agoMs: 1_000, spinnerIdx: 3 }) },
 	{ name: "the script printed", enters: ["script-owns-numbers", "badge-closes-first-line"], build: (): History => history({ scriptOn: true, scriptLines: 2, scriptHasOutput: true, used: 1000, cost: COSTS[2], effort: "low", badgeOn: true, coreLines: 1 }) },
 	{ name: "a known percentage without a window", enters: ["pct-without-window"], build: (): History => history({ percentKnown: true, percent: 37, window: 0 }) },
@@ -242,7 +245,7 @@ const model_ = (h: History): string => (h.modelEmpty ? "" : "m".repeat(h.modelLe
 const effortOf = (h: History): string | undefined => (h.effort === "none" ? undefined : h.effort);
 const verbOf = (h: History): string => (h.verbWide ? "漢" : "v").repeat(h.verbLen);
 const workedOf = (h: History): string => (h.workedLen > 0 ? `✻ W${"o".repeat(h.workedLen)}` : "");
-const statsOf = (h: History): string => (h.stats === "none" ? "" : h.stats === "money-ctx" ? "$0.042 · 23% ctx · ↑1k" : "↑1k · ↓2k");
+const statsOf = (h: History): string => (h.stats === "none" ? "" : h.stats === "money-ctx" ? "$0.042 · 23% ctx · ↑1k" : h.stats === "plain" ? "↑1k · ↓2k" : "↑1k ·  · ↓2k");
 const scriptLinesOf = (h: History): string[] => Array.from({ length: h.scriptLines }, (_, i) => `s${i}`.repeat(3));
 const coreOf = (h: History): string[] => Array.from({ length: h.coreLines }, (_, i) => `core ${i}`);
 const chipOf = (h: History): string => "c".repeat(h.chipLen);
@@ -331,9 +334,7 @@ const statusRow = (h: History, width: number): string => {
 				: workedOf(h)
 					? dim(workedOf(h))
 					: "";
-	if (scriptOwns) return left;
-	const right = rightGroup(h, sep);
-	return `${left}${" ".repeat(Math.max(2, width - visibleWidth(left) - visibleWidth(right)))}${right}`;
+	return statusRowLayout(left, scriptOwns ? "" : rightGroup(h, sep), width)[0]!;
 };
 
 /** The package's own footer line: the mode, the shell pill, the hints, and a chip at the right edge. */
@@ -341,21 +342,20 @@ const ownLine = (h: History, width: number): string => {
 	const label = h.mode === "none" ? "" : `${(PM_PAINT[h.mode] ?? gray)(`${h.meta === "covers" ? META[h.mode]!.icon : "●"} ${h.meta === "covers" ? META[h.mode]!.label.toLowerCase() : h.mode} mode on`)}${gray(" (shift+tab to cycle)")}`;
 	const pill = h.bgShells > 0 ? ` ${accent(`· ${h.bgShells === 1 ? "1 shell" : `${h.bgShells} shells`}`)}` : "";
 	const chip = chipOf(h);
-	if (chip === "") return h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`;
-	const left = h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`;
-	return left === "" ? chip : `${left}${" ".repeat(width - visibleWidth(left) - visibleWidth(chip))}${chip}`;
+	if (chip === "") return truncateToWidth(h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`, width, h.editorHasText ? "" : undefined);
+	return pinnedRightLayout(h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`, chip, width);
 };
 
 const footerRows = (h: History, width: number): string[] => {
 	const rows: string[] = [];
 	const lines = scriptLinesOf(h);
 	if (scriptRows(h)) {
-		let line0 = lines[0]!;
+		const first = truncateToWidth(lines[0]!, width, "…");
 		const badgeText = h.badgeOn && effortOf(h) !== undefined && h.effort !== "off" ? `${badgeSymbol(h.effort)} ${h.effort} · /effort` : "";
-		if (h.badgeOn && badgeText !== "") line0 = `${line0}${" ".repeat(width - visibleWidth(line0) - visibleWidth(badgeText))}${muted(badgeText)}`;
-		rows.push(line0, ...lines.slice(1));
+		const line0 = h.badgeOn && badgeText !== "" ? (appendBadge(first, muted(badgeText), width) ?? first) : first;
+		rows.push(line0, ...lines.slice(1).map((line) => truncateToWidth(line, width, "…")));
 	}
-	rows.push(...coreOf(h).map((line) => dim(line)));
+	rows.push(...coreOf(h).map((line) => truncateToWidth(dim(line), width, "…")));
 	if (h.includeHints) {
 		const own = ownLine(h, width);
 		if (own !== "") rows.push(own);
@@ -366,7 +366,7 @@ const footerRows = (h: History, width: number): string[] => {
 const model = (plan: Plan): Expected => {
 	const { h } = plan;
 	const width = h.tight ? h.width : AMPLE;
-	return { status: h.tight ? null : [statusRow(h, width)], footer: h.tight ? null : footerRows(h, width), width };
+	return { status: [statusRow(h, width)], footer: footerRows(h, width), width };
 };
 
 // Driver ---------------------------------------------------------------------------------------------
@@ -397,15 +397,7 @@ const checkRows = (obs: ReadonlyArray<Observation>, expected: Expected, law: "st
 	if (error !== undefined) return violation("rows", `the renderer threw: ${error}`, law);
 	const rows = rowsOf(obs, CHECKPOINT[law]);
 	if (!rows) return violation(law, "the driver did not report the rows", law);
-	const expectedRows = expected[CHECKPOINT[law]];
-	if (expectedRows === null) {
-		for (const [i, row] of rows.entries()) {
-			const w = visibleWidth(row);
-			if (w > expected.width) return violation(`${law}[${i}]`, `visible width ${w} exceeds the row width ${expected.width}`, law, { actual: row, expected: `≤ ${expected.width} cells` });
-		}
-		return undefined;
-	}
-	return differs(law, law, rows, expectedRows, law === "status-row-content" ? "the status row" : "the footer rows");
+	return differs(law, law, rows, expected[CHECKPOINT[law]], law === "status-row-content" ? "the status row" : "the footer rows");
 };
 
 const replace = (obs: ReadonlyArray<Observation>, checkpoint: string, value_: unknown): ReadonlyArray<Observation> => obs.map((o) => (o.checkpoint === checkpoint ? { checkpoint, value: value_ } : o));
@@ -416,7 +408,7 @@ oracleProperty<History, Expected, Plan>({
 		statement:
 			"For every frame, the status row's left part is `Compacting context…` with `(esc to cancel)` while a compaction is under way; the spinner frame, the verb under its shimmer and `(elapsed · esc to interrupt)`, followed by the usage statistics when there are any, while a run is under way; the last completion line otherwise, or nothing. Its right part is `model·effort│Ctx p% (used/window)│$cost`, each part only when it has something to show, and there is no right part when the statusline script printed.",
 		authority: "test/cc-status-line.test.ts, the `frame status row: …` tests; README, \"Working indicators and session information\".",
-		limits: "How a row is cut is the width oracle's (test/cc-status-line.oracle.ts); a tight width is judged on the width bound alone.",
+		limits: "How a row is cut is the width oracle's (test/cc-status-line.oracle.ts): its layout functions and pi-tui's truncation are given here. The ask entry of the mode paints is the fallback paint, and a badge text computed while the badge is off is never read: neither can be told from its absence.",
 	},
 	histories,
 	owns: ["extensions/lib/cc-status-line.ts#renderStatusRow", "extensions/lib/cc-status-line.ts#buildStatusRightGroup"],
@@ -444,7 +436,7 @@ oracleProperty<History, Expected, Plan>({
 		statement:
 			"For every frame, the footer rows are, in order, the statusline script's lines (the effort badge closing the first line when the badge is on and the effort is known), the core footer's lines, and the package's own line: the permission mode with `(shift+tab to cycle)`, the background-shell pill and the hints, the hints alone dropped while the editor has text; a notice chip sits at the right edge of that line. A frame with nothing to show still yields one blank row.",
 		authority: "test/cc-status-line.test.ts, the `frame footer: …` tests; test/statusline.test.ts, `composeFooterLines: …`; README, \"Working indicators and session information\".",
-		limits: "How a row is cut is the width oracle's (test/cc-status-line.oracle.ts); a tight width is judged on the width bound alone.",
+		limits: "How a row is cut is the width oracle's (test/cc-status-line.oracle.ts): its layout functions and pi-tui's truncation are given here. The ask entry of the mode paints is the fallback paint, and a badge text computed while the badge is off is never read: neither can be told from its absence.",
 	},
 	histories,
 	owns: ["extensions/lib/cc-status-line.ts#renderFooterRows"],
