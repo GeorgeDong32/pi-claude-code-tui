@@ -838,7 +838,13 @@ export class ReplicaSession {
 
 	private refreshStatusline(): void {
 		if (!this.statuslineSource) return;
-		this.statuslineSource.request(this.buildStatuslineInput(), this.statuslineWidth || 100);
+		try {
+			this.statuslineSource.request(this.buildStatuslineInput(), this.statuslineWidth || 100);
+		} catch (error) {
+			// The host is unreadable across a session switch or /reload (AGENTS trap 3), and this runs
+			// from pi's handlers and from a setImmediate, where nothing catches a throw.
+			diag.warn(`[claude-tui] statusline refresh skipped: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 
 	private buildStatuslineInput(): string {
@@ -875,7 +881,13 @@ export class ReplicaSession {
 	}
 
 	onBusSnapshot(): void {
-		const usage = this.hostState().usageCore;
+		let usage: HostState["usageCore"];
+		try {
+			usage = this.hostState().usageCore;
+		} catch {
+			// Unreadable host as in refreshStatusline; this runs inside the core bus's own notification.
+			return;
+		}
 		if (usage === this.lastSeenCoreUsage) return;
 		this.lastSeenCoreUsage = usage;
 		if (this.enabled) {
