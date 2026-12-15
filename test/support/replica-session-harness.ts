@@ -69,6 +69,9 @@ export interface Recording {
 	footerSlot: unknown[];
 	workingVisible: boolean | null;
 	thinkingLabel: boolean;
+	thinkingLabelText: string | null;
+	editorAccent: string | null;
+	patchThemeGetter: (() => ((c: string, s: string) => string) | null) | null;
 	workingIndicatorResets: number;
 	workingMessageResets: number;
 }
@@ -77,7 +80,9 @@ export const PHASE_KEY = Symbol.for("pi-cc-tui.channelPhase");
 export type Holder = { [PHASE_KEY]?: { phase: string } };
 
 
-export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots => ({
+type ThemeLike = { fg(c: string, s: string): string; bold(s: string): string };
+
+export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: ThemeLike = { fg: (_c, s) => s, bold: (s) => s }): UiSlots => ({
 	mode,
 	notify: (msg, level) => rec.notified.push({ msg, level }),
 	setHeader: (factory) => {
@@ -121,6 +126,7 @@ export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots 
 	setHiddenThinkingLabel: (label) => {
 		rec.events.push("setHiddenThinkingLabel");
 		rec.thinkingLabel = label !== undefined && label !== null;
+		rec.thinkingLabelText = label ?? null;
 	},
 	setWorkingIndicator: () => {
 		rec.events.push("setWorkingIndicator");
@@ -130,7 +136,7 @@ export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording): UiSlots 
 		rec.events.push("setWorkingMessage");
 		rec.workingMessageResets++;
 	},
-	theme: { fg: (_c, s) => s, bold: (s) => s },
+	theme,
 	model: { name: "GLM 5.3", id: "glm-5.3", provider: "zai", contextWindow: 200_000 },
 	cwd: "/tmp/proj",
 	branch: () => [],
@@ -146,7 +152,7 @@ export interface Harness {
 	deps: {
 		events: string[];
 		tools: Array<{ name: string; sourceInfo?: { source?: string } }>;
-		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]>; onUpdate: (() => void) | null };
+		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]>; onUpdate: (() => void) | null; lines: string[]; persistentError: boolean };
 		silence: number;
 		boomBus?: boolean;
 		boomPatches?: boolean;
@@ -163,7 +169,7 @@ export interface Harness {
 	setUsage(usage: unknown): void;
 }
 
-export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean } = {}): Harness => {
+export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -184,11 +190,14 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		footerSlot: [],
 		workingVisible: null,
 		thinkingLabel: false,
+		thinkingLabelText: null,
+		editorAccent: null,
+		patchThemeGetter: null,
 		workingIndicatorResets: 0,
 		workingMessageResets: 0,
 	};
 	const depEvents: string[] = [];
-	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null };
+	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null, lines: [] as string[], persistentError: false };
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
 		: [{ name: "read", sourceInfo: { source: "builtin" } }];
@@ -210,8 +219,8 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		agentDir,
 		prefsPath,
 		dispose: () => rmSync(agentDir, { recursive: true, force: true }),
-		slots: makeSlots("tui", rec),
-		rpc: makeSlots("rpc", rec),
+		slots: makeSlots("tui", rec, over.theme),
+		rpc: makeSlots("rpc", rec, over.theme),
 	} as Harness;
 	const deps: ReplicaSessionDeps = {
 		pi: {
@@ -243,8 +252,9 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		obsAdapter: { adapter: {}, resetSeenFromBranch: () => depEvents.push("obs:scan") },
 		noticeCenter: createNoticeCenter({ now: () => 0, columns: () => 80 }),
 		...(over.noticeChip ? { noticeChip: over.noticeChip } : {}),
-		editorFactory: (() => {
+		editorFactory: ((_tui: unknown, _theme: unknown, _keybindings: unknown, accentOpenAnsi?: string) => {
 			if (h.deps.faults.delete("editor")) throw new Error("boom: editor factory");
+			rec.editorAccent = accentOpenAnsi ?? null;
 			return { release: () => void (rec.editorReleased++), getText: () => h.deps.editorText };
 		}) as never,
 		readHostState: (input) => {
@@ -264,8 +274,9 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			dispose: () => depEvents.push("bridge:dispose"),
 		},
 		patches: {
-			applyAll: () => {
+			applyAll: (fg) => {
 				if (h.deps.boomPatches || h.deps.faults.delete("patches")) throw new Error("boom: patches apply");
+				rec.patchThemeGetter = fg as () => ((c: string, s: string) => string) | null;
 				depEvents.push("patches:apply");
 			},
 			restoreAll: () => depEvents.push("patches:restore"),
@@ -285,8 +296,8 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 					statusline.onUpdate = cb;
 				},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
-				getRenderLines: () => [],
-				hasPersistentError: () => false,
+				getRenderLines: () => statusline.lines,
+				hasPersistentError: () => statusline.persistentError,
 				dispose: () => {
 					statusline.disposed++;
 					statusline.onUpdate = null;
@@ -305,8 +316,8 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 					statusline.onUpdate = cb;
 				},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
-				getRenderLines: () => [],
-				hasPersistentError: () => false,
+				getRenderLines: () => statusline.lines,
+				hasPersistentError: () => statusline.persistentError,
 				dispose: () => {
 					statusline.disposed++;
 					statusline.onUpdate = null;
@@ -321,6 +332,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		delete deps.statuslineFactory;
 		delete deps.inProcessStatuslineFactory;
 	}
+	if (over.noThinkingPrefDep === true) delete deps.thinkingPrefExplicit;
 	h.session = new ReplicaSession(deps);
 	h.hostState = () => {
 		const lastOf = (...labels: string[]): string | null => depEvents.filter((e) => labels.some((l) => e === l || e.startsWith(l))).at(-1) ?? null;
