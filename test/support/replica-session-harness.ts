@@ -25,7 +25,7 @@ setDiagSinkForTest((level, message) => {
 // reader at construction; tests steer it through h.setHost / h.setUsage.
 export const UNSET = Symbol.for("test.host-usage.unset");
 export type HostPatch = Partial<HostState>;
-export type HostFake = { patch: HostPatch | null; usage: unknown; throws: boolean; thinking: (() => string) | null };
+export type HostFake = { patch: HostPatch | null; usage: unknown; throws: boolean; /** What an unreadable host throws; an Error when unset. */ thrown: unknown; thinking: (() => string) | null };
 
 /** A collaboration point of `setup` that a test can make throw once (a one-shot fault). */
 export type Fault = "bus" | "patches" | "editor" | "statusline";
@@ -59,6 +59,8 @@ export interface HostView {
 export interface Recording {
 	events: string[];
 	widgetContent: Map<string, unknown>;
+	/** The placement each live widget was registered with; null for the default. */
+	widgetPlacement: Map<string, unknown>;
 	headerFactory: ((tui: unknown, theme: unknown) => unknown) | null;
 	headerBuilt: number;
 	headerDisposed: number;
@@ -82,7 +84,12 @@ export type Holder = { [PHASE_KEY]?: { phase: string } };
 
 type ThemeLike = { fg(c: string, s: string): string; bold(s: string): string };
 
-export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: ThemeLike = { fg: (_c, s) => s, bold: (s) => s }): UiSlots => ({
+export interface SlotInputs {
+	/** The session's branch, as pi would hand it to a usage point. */
+	branch: unknown[];
+}
+
+export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: ThemeLike = { fg: (_c, s) => s, bold: (s) => s }, inputs: SlotInputs = { branch: [] }): UiSlots => ({
 	mode,
 	notify: (msg, level) => rec.notified.push({ msg, level }),
 	setHeader: (factory) => {
@@ -111,9 +118,11 @@ export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: Th
 		// active editor is the injected fake.
 		if (typeof factory === "function") factory({ requestRender: () => {} }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {});
 	},
-	setWidget: (key, content) => {
+	setWidget: (key, content, options) => {
 		rec.events.push(`setWidget:${key}${content === undefined ? ":off" : ""}`);
 		rec.widgetContent.set(key, content);
+		if (content === undefined) rec.widgetPlacement.delete(key);
+		else rec.widgetPlacement.set(key, options?.placement ?? null);
 	},
 	setFooter: (factory) => {
 		rec.events.push(`setFooter${factory === undefined ? ":stock" : ""}`);
@@ -139,7 +148,7 @@ export const makeSlots = (mode: "tui" | "rpc" = "tui", rec: Recording, theme: Th
 	theme,
 	model: { name: "GLM 5.3", id: "glm-5.3", provider: "zai", contextWindow: 200_000 },
 	cwd: "/tmp/proj",
-	branch: () => [],
+	branch: () => inputs.branch,
 	sessionId: () => "s-1",
 });
 
@@ -158,6 +167,8 @@ export interface Harness {
 		boomPatches?: boolean;
 		host: HostFake;
 		editorText: string;
+		/** The fake editor's getText throws while true. */
+		editorThrows: boolean;
 		poisonPi: boolean;
 		faults: Set<Fault>;
 	};
@@ -167,9 +178,10 @@ export interface Harness {
 	hostState(): HostView;
 	setHost(patch: HostPatch): void;
 	setUsage(usage: unknown): void;
+	setBranch(entries: unknown[]): void;
 }
 
-export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
+export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike; now?: () => number; bareHostRead?: boolean } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -180,6 +192,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 	const rec: Recording = {
 		events: [],
 		widgetContent: new Map(),
+		widgetPlacement: new Map(),
 		headerFactory: null,
 		headerBuilt: 0,
 		headerDisposed: 0,
@@ -198,10 +211,11 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 	};
 	const depEvents: string[] = [];
 	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null, lines: [] as string[], persistentError: false };
+	const inputs: SlotInputs = { branch: [] };
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
 		: [{ name: "read", sourceInfo: { source: "builtin" } }];
-	const host: HostFake = { patch: null, usage: UNSET, throws: false, thinking: null };
+	const host: HostFake = { patch: null, usage: UNSET, throws: false, thrown: undefined, thinking: null };
 	const h: Harness = {
 		rec,
 		deps: {
@@ -213,14 +227,15 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			boomPatches: over.boomPatches === true,
 			host,
 			editorText: "",
+			editorThrows: false,
 			poisonPi: false,
 			faults: new Set(),
 		},
 		agentDir,
 		prefsPath,
 		dispose: () => rmSync(agentDir, { recursive: true, force: true }),
-		slots: makeSlots("tui", rec, over.theme),
-		rpc: makeSlots("rpc", rec, over.theme),
+		slots: makeSlots("tui", rec, over.theme, inputs),
+		rpc: makeSlots("rpc", rec, over.theme, inputs),
 	} as Harness;
 	const deps: ReplicaSessionDeps = {
 		pi: {
@@ -255,17 +270,24 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		editorFactory: ((_tui: unknown, _theme: unknown, _keybindings: unknown, accentOpenAnsi?: string) => {
 			if (h.deps.faults.delete("editor")) throw new Error("boom: editor factory");
 			rec.editorAccent = accentOpenAnsi ?? null;
-			return { release: () => void (rec.editorReleased++), getText: () => h.deps.editorText };
+			return {
+				release: () => void (rec.editorReleased++),
+				getText: () => {
+					if (h.deps.editorThrows) throw new Error("boom: editor getText");
+					return h.deps.editorText;
+				},
+			};
 		}) as never,
 		readHostState: (input) => {
-			if (host.throws) throw new Error("stale bus");
+			if (host.throws) throw host.thrown ?? new Error("stale bus");
 			const store =
 				host.usage === UNSET
 					? input.store
 					: host.usage === null
 						? {}
 						: { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { usage: host.usage } } };
-			const base = readHostState({ ...input, pi: { getThinkingLevel: host.thinking ?? (() => "medium") }, store });
+			// The session's own pi flows through unless a test steers the thinking level itself.
+			const base = readHostState({ ...input, pi: host.thinking ? { getThinkingLevel: host.thinking } : input.pi, store });
 			return host.patch ? { ...base, ...host.patch } : base;
 		},
 		bridge: {
@@ -326,6 +348,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		},
 		pickRunVerb: () => "Baking",
 		pickCompletionVerb: () => "Baked",
+		...(over.now ? { now: over.now } : {}),
 	};
 	// Without factories the session constructs the real StatuslineRunner / InProcessStatusline classes, the way it does under pi.
 	if (over.bareStatusline === true) {
@@ -333,6 +356,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		delete deps.inProcessStatuslineFactory;
 	}
 	if (over.noThinkingPrefDep === true) delete deps.thinkingPrefExplicit;
+	if (over.bareHostRead === true) delete deps.readHostState;
 	h.session = new ReplicaSession(deps);
 	h.hostState = () => {
 		const lastOf = (...labels: string[]): string | null => depEvents.filter((e) => labels.some((l) => e === l || e.startsWith(l))).at(-1) ?? null;
@@ -363,6 +387,9 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 	};
 	h.setUsage = (usage) => {
 		host.usage = usage;
+	};
+	h.setBranch = (entries) => {
+		inputs.branch = entries;
 	};
 	return h;
 };

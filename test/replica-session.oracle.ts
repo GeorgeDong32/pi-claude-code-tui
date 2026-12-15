@@ -54,8 +54,12 @@ throws outside its slot, is outside them. A `shutdown` is judged on the bridge,
 the bus, the patches, the statusline source, the header and the editor: whether it
 should also restore the footer and widgets is not decided here, and the model
 follows what the session does (leaves them). What the stale-refs slot clears is
-judged only through the phase snapshot, since nothing renders here. A history has
-at most ten steps; the four fault points are the only ones the grammar can arm.
+judged only through the phase snapshot, since nothing renders here (the rows it
+draws are test/session-rows.oracle.ts's). A history has at most ten steps; the
+four fault points are the only ones the grammar can arm. Two hush guards are
+limits: the retry timer's `unref` leaves no trace under the driven clock (the
+lint `timers-unrefd` owns it), and clearing a hush that never armed is a no-op
+with or without its guard.
 */
 
 import { differs, oracleProperty, pass, useOracleClock, violation, type GeneratedHistories, type Observation } from "@tanstack/oracles";
