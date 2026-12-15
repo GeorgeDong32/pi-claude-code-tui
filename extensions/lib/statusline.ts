@@ -87,7 +87,7 @@ interface RunnerTimerHandle {
 
 export interface RunnerScheduler {
 	setTimeout(fn: () => void, ms: number): RunnerTimerHandle;
-	clearTimeout(handle: RunnerTimerHandle | null): void;
+	clearTimeout(handle: RunnerTimerHandle): void;
 }
 
 const realScheduler: RunnerScheduler = {
@@ -97,7 +97,7 @@ const realScheduler: RunnerScheduler = {
 		return handle;
 	},
 	clearTimeout: (handle) => {
-		if (handle) clearTimeout(handle as NodeJS.Timeout);
+		clearTimeout(handle as NodeJS.Timeout);
 	},
 };
 

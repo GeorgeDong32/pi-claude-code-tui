@@ -6,7 +6,7 @@ places while the row shrinks. It is checked on the strings those three calls
 return. It owns `extensions/lib/cc-status-line.ts#statusRowLayout`,
 `extensions/lib/cc-status-line.ts#pinnedRightLayout`,
 `extensions/lib/cc-status-line.ts#composeFooterLines` and
-`extensions/lib/statusline.ts#appendBadge`.
+`extensions/lib/statusline.ts#appendBadge` (the badge's own return, by `badge-value`).
 
 ```ts
 statusRowLayout("ab", "cd", 10) // → ["ab      cd"]: the right part sits at the right edge, gap ≥ 2
@@ -66,6 +66,7 @@ import { differs, oracleProperty, pass, violation, type FixedHistory, type Gener
 import { visibleWidth } from "@earendil-works/pi-tui";
 import fc from "fast-check";
 import { composeFooterLines, pinnedRightLayout, statusRowLayout } from "../extensions/lib/cc-status-line.ts";
+import { appendBadge } from "../extensions/lib/statusline.ts";
 
 interface Text {
 	ascii: number;
@@ -114,6 +115,7 @@ interface Expected {
 	rightW: number;
 	rightAligned: string | null;
 	firstFooterRow: string | null;
+	badgeValue: string | null;
 }
 
 const textOf = (t: Text): string => {
@@ -211,6 +213,7 @@ const model = (plan: Plan): Expected => {
 					? `${plan.footer.lines[0]}${" ".repeat(plan.width - plan.footer.line0W - plan.footer.badgeW)}${plan.footer.badge}`
 					: plan.footer.lines[0]!
 				: null,
+		badgeValue: plan.footer.badge === "" || plan.width <= 0 || plan.leftW + 2 + plan.footer.badgeW > plan.width ? null : plan.left + " ".repeat(plan.width - plan.leftW - plan.footer.badgeW) + plan.footer.badge,
 	};
 };
 
@@ -218,6 +221,7 @@ const driver = (plan: Plan, observe: (checkpoint: string, value: unknown) => voi
 	for (const s of plan.states) observe("reach", s);
 	observe("status", statusRowLayout(plan.left, plan.right, plan.width)[0]);
 	observe("pinned", pinnedRightLayout(plan.left, plan.right, plan.width));
+	observe("badgeValue", appendBadge(plan.left, plan.footer.badge, plan.width));
 	observe(
 		"footer",
 		composeFooterLines({
@@ -272,6 +276,8 @@ const replace = (obs: ReadonlyArray<Observation>, checkpoint: string, value_: un
 
 oracleProperty<History, Expected, Plan>({
 	id: "rows-fit",
+	// The badge's early return for a row without width only saves work: the width law above sees the same null either way.
+	work: { ratio: 1.04 },
 	law: {
 		statement:
 			"For every left part, right part, footer input and integer row width from 0 up, every row returned by statusRowLayout, pinnedRightLayout and composeFooterLines has a visible width of at most the row width.",
@@ -530,6 +536,31 @@ oracleProperty<History, Expected, Plan>({
 			law: "badge-when-it-fits",
 			history: { constructed: "badge fits exactly" },
 			corrupt: (trace, plan) => replace(trace, "footer", plan.footer.lines.slice(0, 1)),
+			driver,
+		},
+	],
+});
+
+oracleProperty<History, Expected, Plan>({
+	id: "badge-value",
+	law: {
+		statement:
+			"For every line, badge and integer row width from 0 up, appendBadge returns null when the badge is empty, when the row has no width, or when the line, two cells and the badge do not fit the row; otherwise the line, spaces up to the row width, then the badge.",
+		authority: "test/statusline.test.ts, `appendBadge: right-aligns with at least a 2-column gap` and `appendBadge: no room → null (script output never mangled)`.",
+		limits: "A caller that never hands it an empty badge or a row without width sees only the fit rule; the return itself is judged because a caller may read it directly.",
+	},
+	histories,
+	owns: ["extensions/lib/statusline.ts#appendBadge"],
+	resolve,
+	model,
+	driver,
+	check: (_plan, obs, expected) => differs("badgeValue", "badge-value", value(obs, "badgeValue"), expected.badgeValue, "the badge's return") ?? pass,
+	calibrations: [
+		{
+			name: "a null returned as undefined is rejected",
+			law: "badge-value",
+			history: { constructed: "zero width" },
+			corrupt: (trace) => replace(trace, "badgeValue", undefined),
 			driver,
 		},
 	],
