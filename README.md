@@ -201,6 +201,10 @@ it the native roster stays — no timers, no blank placeholders. `/claude-tui of
 withdraws the adapter and restores the native roster immediately. See
 `spec/2026-10-05-cc-tui-subagent-presentation.md` and `docs/ARCHITECTURE.md` §7.
 
+#### Subagent mirror (Inspect)
+
+With a Rex inspector plugin that knows this package (`GeorgeDong32/pi-rex-inspector`), inspecting a subagent opens a pane that runs a second pi with this package and the bundled mirror entry (`mirror/cc-subagent-mirror.ts`): the child's conversation drawn exactly like the main session — the `❯` prompt bar, CC tool rows with their `⎿` results, flipping from running to done as the child works — instead of pi-subagents' plain-text runner. Inside the pane, `Enter` steers the child, `option+enter` queues the message for the next turn boundary, `/stop` stops it, `ctrl+t` expands thinking, `ctrl+o` expands tool output and `ctrl+d` leaves (an empty editor; `ctrl+c` only clears it). Steering and stopping follow the authority policy the parent computed for the run (read-only when it allows neither) and are refused once the run is complete; a child inside a long tool call reads a steer only when the tool returns, and the line above the editor shows how many steers are still unread. The pane never writes the child's session.
+
 For SoL-Pi, `/claude-tools on` can unify rows even when its tools register after startup detection. `obs_recall` gets a short call summary and its recall detail renders in the unified CC result slot (⎿ gutter with collapse/expand). Fused `write`/`edit` calls retain a visible `then_run` badge. These integrations do not alter Action Fusion or Observation Pack execution.
 
 ## Troubleshooting

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **子代理镜像（Inspect 分屏）**：新增 `mirror/cc-subagent-mirror.ts`（不在 `extensions/` 下，普通会话不加载）。Inspect 插件发现本包后，用父会话同一个 pi 在分屏里起镜像：tail 子任务的 `session.jsonl`，用本包的用户条、Markdown 正文和 `ccCall` / `ccResult` 工具行原样重画，工具结果到达时从转圈翻成 `⎿`。`Enter` = steer、`option+enter` = follow-up、`/stop`，能不能发由 run 的 authority policy 决定，run 结束后只读；子任务在长工具调用里时，提示行显示未读的 steer 数。插件找不到本包时仍回退 pi-subagents 自带的 runner。
+
 ### Fixed
 - **强制工具行模式（`toolRows: true`）下，pi-subagents 的其余 typed 工具的结果行不再被压成 3 行预览**：上游 post-v0.90.0 把 `subagent` 拆成九个工具并各自渲染 `⎿` 结果槽与 live 卡片，而让路规则只豁免了 `subagent` 一个名字；现在整个 `subagent…` 命名空间的结果行都让给 pi-subagents（调用行仍由本包接管）。
 - Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。宿主把 async step 的 label 拼成 `<label> (<agent>)`，行首已经显示 agent 时，结尾重复的 `(agent)` 不再显示。

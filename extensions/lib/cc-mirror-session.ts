@@ -1,0 +1,181 @@
+import type { MirrorEvent } from "./cc-mirror-transcript.ts";
+import { createMirrorTranscript, reduceSessionEntry } from "./cc-mirror-transcript.ts";
+import type { MirrorHintInfo } from "./cc-mirror-rows.ts";
+import type { TailRead } from "./cc-mirror-tail.ts";
+
+export interface MirrorHost {
+	appendEntry(event: MirrorEvent): void;
+	appendUsage(record: { kind: "subagent"; provider: string; model: string; usage: unknown; note: string }): void;
+	notify(message: string, type?: "info" | "warning" | "error"): void;
+}
+
+/** pi-subagents' control channel: the child's own process is the only writer of its session, so this is how the mirror talks to it. */
+export interface MirrorControls {
+	steer(asyncDir: string, payload: { message: string; mode: "steer" | "follow_up" | "auto"; targetIndex?: number; source: string }): string;
+	stop(asyncDir: string, payload: { source: string }): string;
+}
+
+export interface MirrorStatus {
+	runId: string;
+	state: string;
+	terminal: boolean;
+	sessionFile: string;
+	title: string;
+	/** Steer messages the child has not read yet; a child inside a long tool call reads them only when it returns. */
+	steerPending: number;
+}
+
+// pi's InputEventResult: "handled" means the mirror consumed the input and no agent turn starts.
+const HANDLED = { action: "handled" } as const;
+
+type Dict = Record<string, unknown>;
+const dict = (v: unknown): Dict | undefined => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Dict) : undefined);
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+
+// pi-subagents' AsyncStatus.state; everything but queued and running has no live child to talk to.
+const TERMINAL = new Set(["complete", "failed", "partial", "paused", "stopped", "rejected"]);
+
+/** What the mirror needs from a run's status.json, for the run itself or for one child of it. */
+export const parseMirrorStatus = (json: string, index: number | undefined): MirrorStatus | undefined => {
+	let root: Dict;
+	try {
+		root = dict(JSON.parse(json))!;
+	} catch {
+		return undefined;
+	}
+	if (!root) return undefined;
+	const steps = Array.isArray(root.steps) ? root.steps.map(dict) : [];
+	const step = index === undefined ? undefined : steps[index];
+	if (index !== undefined && !step) return undefined;
+	// A run with several children has no transcript of its own; the root view names them, a child view follows one.
+	const only = steps.length === 1 ? steps[0] : undefined;
+	const viewed = step ?? only;
+	const sessionFile = index === undefined ? text(root.sessionFile) || text(viewed?.sessionFile) : text(step!.sessionFile);
+	const state = text(root.state) || text(viewed?.status);
+	const named = viewed ? [text(viewed.agent), text(viewed.label)].filter(Boolean).join(" · ") : "";
+	const title = named || (steps.length > 1 ? `${steps.length} steps` : "subagent");
+	const steering = dict(root.steering);
+	return {
+		runId: text(root.runId),
+		state,
+		terminal: TERMINAL.has(state) || (step !== undefined && TERMINAL.has(text(step.status))),
+		sessionFile,
+		title,
+		steerPending: typeof steering?.pending === "number" ? steering.pending : 0,
+	};
+};
+
+export interface MirrorSessionInput {
+	asyncDir: string;
+	index?: number;
+	allowSteer: boolean;
+	allowStop: boolean;
+	host: MirrorHost;
+	tail: { read(): TailRead };
+	readStatus: () => MirrorStatus | undefined;
+	controls: MirrorControls | undefined;
+}
+
+export const createMirrorSession = (input: MirrorSessionInput) => {
+	const transcript = createMirrorTranscript();
+	let thinkingExpanded = false;
+	let toolsExpanded = false;
+
+	/** New session lines become mirror entries; a tool result re-renders the row it belongs to instead of adding one. */
+	const pump = (): { appended: number; settledTools: string[] } => {
+		const read = input.tail.read();
+		if (read.missing) return { appended: 0, settledTools: [] };
+		let appended = 0;
+		const settledTools: string[] = [];
+		if (read.rewritten) {
+			input.host.appendEntry({ kind: "note", text: "session file rewritten; showing what follows" });
+			appended++;
+		}
+		const status = input.readStatus();
+		for (const entry of read.entries) {
+			for (const event of reduceSessionEntry(entry, transcript)) {
+				if (event.kind === "tool-settled") {
+					settledTools.push(event.toolCallId);
+					continue;
+				}
+				if (event.kind === "usage") {
+					input.host.appendUsage({ kind: "subagent", provider: event.provider, model: event.model, usage: event.usage, note: status?.title ?? "" });
+					continue;
+				}
+				input.host.appendEntry(event);
+				appended++;
+			}
+		}
+		return { appended, settledTools };
+	};
+
+	/**
+	 * pi runs its own slash commands before any input handler sees them, so the mirror has to refuse them at the key level:
+	 * true when the editor's text must not be submitted.
+	 */
+	const guardSubmit = (editorText: string): boolean => {
+		const body = editorText.trim();
+		if (!body.startsWith("/") || body === "/stop") return false;
+		input.host.notify(`mirror: only /stop is available here (${body.split(/\s+/)[0]} was not run).`);
+		return true;
+	};
+
+	/** Everything typed here is answered here: pi-subagents carries it to the child, or the mirror says why it cannot. */
+	const submit = (text: string, streamingBehavior?: "steer" | "followUp"): { action: "handled" } => {
+		const status = input.readStatus();
+		const body = text.trim();
+		if (body === "/stop") {
+			if (!input.allowStop) input.host.notify("Stopping is not allowed for this run (authority policy).");
+			else if (!input.controls) input.host.notify("Stop is unavailable: pi-subagents' control channel was not found.");
+			else if (!status || status.terminal) input.host.notify("The run is complete; there is nothing to stop.");
+			else {
+				input.controls.stop(input.asyncDir, { source: "cc-mirror" });
+				input.host.notify("Stop requested.", "info");
+			}
+			return HANDLED;
+		}
+		if (body.startsWith("/")) {
+			input.host.notify(`mirror: only /stop is available here (${body.split(/\s+/)[0]} was not run).`);
+			return HANDLED;
+		}
+		if (!body) return HANDLED;
+		if (!input.allowSteer) input.host.notify("This mirror is read-only: steering is not allowed for this run (authority policy).");
+		else if (!input.controls) input.host.notify("Steering is unavailable: pi-subagents' control channel was not found.");
+		else if (!status || status.terminal) input.host.notify(`The run is ${status?.state ?? "unavailable"}; nothing to steer.`);
+		else {
+			const mode = streamingBehavior === "followUp" ? "follow_up" : "steer";
+			input.controls.steer(input.asyncDir, { message: body, mode, ...(input.index !== undefined ? { targetIndex: input.index } : {}), source: "cc-mirror" });
+			transcript.sent.push(body);
+			input.host.appendEntry({ kind: "steer", text: body, mode });
+		}
+		return HANDLED;
+	};
+
+	return {
+		transcript,
+		pump,
+		submit,
+		guardSubmit,
+		get thinkingExpanded(): boolean {
+			return thinkingExpanded;
+		},
+		get toolsExpanded(): boolean {
+			return toolsExpanded;
+		},
+		toggleThinking: (): boolean => (thinkingExpanded = !thinkingExpanded),
+		toggleTools: (): boolean => (toolsExpanded = !toolsExpanded),
+		// The running dot blinks only while frames keep coming.
+		animating: (): boolean => [...transcript.tools.values()].some((tool) => tool.status === "running"),
+		hint: (): MirrorHintInfo => {
+			const status = input.readStatus();
+			const live = status !== undefined && !status.terminal && input.controls !== undefined;
+			return {
+				title: status?.title ?? "subagent",
+				state: status?.state ?? "unknown",
+				steerPending: status?.steerPending ?? 0,
+				canSteer: live && input.allowSteer,
+				canStop: live && input.allowStop,
+			};
+		},
+	};
+};

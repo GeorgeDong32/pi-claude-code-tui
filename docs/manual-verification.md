@@ -151,6 +151,19 @@ file; badge overlapping wide CJK output.
 - [ ] **async widget**（`subagent-async` 下方面板，多开后台任务时可见）：CC 视觉语言——`● subagents · background` 头、树连接符 `├─/└─`、detail 行 CC `⎿` gutter、折叠态单行 `● subagents (N/M running, …)`；`/claude-tui off` 后回到原生 `⠋ Async agents · background` 形态。极窄终端（<22 行）下是原生渐进卡片（v1 已知降级，见 spec/notes/async-surface-plan.md）。
 - [ ] 对应 async 树被 Fleet 完整覆盖时折叠（coverage），不完整时保持双显——中途 resize/展开不应闪烁丢行。
 
+## 11. 子代理镜像（Inspect 分屏）
+
+前置：装了 `pi-rex-inspector`，本包装在 `<agent dir>/git/…/pi-claude-code-tui` 且含 `mirror/`；pi-subagents 有一个进行中或刚结束的 async run。
+
+- [ ] 对子任务按 Enter（inspect）→ 右侧分屏是 CC 头图 + 子任务的 `❯` 任务条 + CC 工具行，不是 pi-subagents 的纯文本看板；编辑器上方一行 `⎿ mirror · <agent> · <label> · <state> · …`。
+- [ ] 子任务正在跑工具时，工具行的圆点在转；结果到达后变成 `⎿` 结果槽。`ctrl+o` 展开 / 收起工具详情，`ctrl+t` 展开 / 收起 thinking。
+- [ ] 允许 steer 的 run：输入一句话回车 → 出现自己的 `❯` 条；子任务在下一次工具边界读到并回答，回答流进镜像，包装过的回显不重复显示。子任务在长工具调用里时，提示行先显示 `1 steer pending`。
+- [ ] `option+enter` → `❯` 条下方出现 `(queued for the next turn boundary)`。
+- [ ] `/stop` → 子任务停住，提示行变为结束态。`/model` 等其余斜杠命令被拒绝：`mirror: only /stop is available here`，命令本身没有执行。
+- [ ] 只读 run（policy 不允许 steer/stop）：提示行显示 `read-only`，输入任何文字回车只得到说明，不发消息。
+- [ ] run 结束后再输入：`The run is complete; nothing to steer.`，没有回合开始。
+- [ ] `ctrl+d`（空编辑器）关 pane，不影响 run；绑定文件 `<async dir>/inspectors/rex[-N].json` 被清掉。
+
 ## Executed verification ledgers
 
 Dated records of past verification runs (lifecycle, core tool display, usage numbers, core-bus handoff, notices, API error rows, in-process statusline, /resume tool rows) live in [archive/manual-verification-ledgers.md](archive/manual-verification-ledgers.md); they are history, not a checklist.
