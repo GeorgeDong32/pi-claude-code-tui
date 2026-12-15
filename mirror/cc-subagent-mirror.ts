@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assistantWhiteText, userMessageBar } from "../extensions/lib/cc-markdown.ts";
 import { ccCall, ccResult, callArgsFor, displayToolName, type CCTheme } from "../extensions/lib/cc-rows.ts";
-import { gray } from "../extensions/lib/cc-style.ts";
 import { createSessionTail } from "../extensions/lib/cc-mirror-tail.ts";
-import { markdownThemeFrom, mirrorHintRow, mirrorNoteRow, mirrorQueuedRow, mirrorThinkingRows } from "../extensions/lib/cc-mirror-rows.ts";
+import { markdownThemeFrom, mirrorFooterRow, mirrorNoteRow, mirrorQueuedRow, mirrorStatusRow, mirrorThinkingRows, type MirrorModelInfo } from "../extensions/lib/cc-mirror-rows.ts";
 import type { MirrorEvent } from "../extensions/lib/cc-mirror-transcript.ts";
 import { createMirrorSession, parseMirrorStatus, type MirrorControls, type MirrorStatus } from "../extensions/lib/cc-mirror-session.ts";
+import { gray } from "../extensions/lib/cc-style.ts";
+import { clearExternalDock, publishExternalDock } from "../extensions/lib/external-dock.ts";
+import { SPINNER_TICK_MS } from "../extensions/lib/spinner-shimmer.ts";
+import { pickCompletionVerb, weightedVerbSample } from "../extensions/lib/spinner-verbs.ts";
 
 // Launched on purpose by an Inspect plugin (`pi -ne -e <this package's entry> -e <this file>`), never auto-loaded.
 const ENTRY = "cc-mirror";
@@ -22,6 +25,8 @@ interface MirrorState {
 	session: Session | undefined;
 	/** pi's own ctrl+o state, handed to every entry renderer as `expanded`. */
 	expanded: boolean;
+	/** The child's model as pi's registry knows it: what the status row prints and the window its context is measured against. */
+	model: MirrorModelInfo | undefined;
 }
 
 // pi-tui runs render() outside any stack it can catch: one throwing row would take the whole mirror down.
@@ -76,8 +81,9 @@ const renderMirror = (state: MirrorState, event: MirrorEvent, theme: Theme): Com
 		case "tool": {
 			return { invalidate() {}, render: (width: number) => renderTool(state, theme, event.toolCallId, width) };
 		}
+		case "turn-done":
 		case "note":
-			return { invalidate() {}, render: (width: number) => [truncateToWidth(mirrorNoteRow(theme, event.text), width, "…")] };
+			return { invalidate() {}, render: (width: number) => [truncateToWidth(event.kind === "note" ? mirrorNoteRow(theme, event.text) : theme.fg("dim", event.line), width, "…")] };
 		default:
 			return { invalidate() {}, render: () => [] };
 	}
@@ -112,8 +118,40 @@ export default function (pi: ExtensionAPI): void {
 			return undefined;
 		}
 	};
-	const state: MirrorState = { session: undefined, expanded: false };
+	const state: MirrorState = { session: undefined, expanded: false, model: undefined };
 	let requestRender: () => void = () => {};
+	const models = new Map<string, MirrorModelInfo>();
+	const rememberModel = (ctx: ExtensionContext, model: { provider: string; id: string } | undefined): void => {
+		if (!model) return;
+		const key = `${model.provider}/${model.id}`;
+		let info = models.get(key);
+		if (!info) {
+			info = { label: model.id, contextWindow: 0 };
+			try {
+				const found = ctx.modelRegistry.find(model.provider, model.id);
+				if (found) info = { label: found.name || model.id, contextWindow: found.contextWindow || 0 };
+			} catch {
+				// A registry that cannot answer leaves the id and no window.
+			}
+			models.set(key, info);
+		}
+		state.model = info;
+	};
+
+	// Published before any session starts, so the package's setup sees it: the dock draws the status and footer rows and no statusline script runs.
+	const instance = {};
+	publishExternalDock({
+		version: 1,
+		instance,
+		renderStatus: (width, theme, host): string[] => {
+			requestRender = host.requestRender;
+			return state.session ? mirrorStatusRow(theme as unknown as Theme, state.session.dock(), state.model, width, Date.now()) : [];
+		},
+		renderFooter: (width, theme, host): string[] => {
+			requestRender = host.requestRender;
+			return state.session ? [mirrorFooterRow(theme as unknown as Theme, state.session.dock(), width)] : [];
+		},
+	});
 
 	pi.registerEntryRenderer<MirrorEvent>(ENTRY, (entry, options, theme) => {
 		if (!entry.data) return undefined;
@@ -121,6 +159,13 @@ export default function (pi: ExtensionAPI): void {
 		return guarded(renderMirror(state, entry.data, theme as unknown as Theme));
 	});
 	pi.on("input", (event) => (state.session ? state.session.submit(event.text, event.streamingBehavior) : ({ action: "handled" } as const)));
+	const timers: Array<ReturnType<typeof setInterval>> = [];
+	pi.on("session_shutdown", () => {
+		clearExternalDock(instance);
+		for (const timer of timers) clearInterval(timer);
+		timers.length = 0;
+		state.session = undefined;
+	});
 	pi.on("session_start", async (_event, ctx: ExtensionContext) => {
 		const status = readStatus();
 		if (!status?.sessionFile) {
@@ -140,12 +185,21 @@ export default function (pi: ExtensionAPI): void {
 			tail: createSessionTail(status.sessionFile),
 			readStatus,
 			controls: await loadControls(process.env.CC_MIRROR_FORK_DIR?.trim()),
+			pickRunVerb: weightedVerbSample,
+			pickCompletionVerb,
 		});
 		state.session = session;
-		ctx.ui.setWidget("cc-mirror-hint", (tui, theme) => {
-			requestRender = () => tui.requestRender();
-			return { invalidate() {}, render: (width: number) => [mirrorHintRow(theme as unknown as Theme, session.hint(), width)] };
-		});
+		let seenModel: string | undefined;
+		const follow = (): void => {
+			const { appended, settledTools } = session.pump();
+			const model = session.transcript.model;
+			const key = model ? `${model.provider}/${model.id}` : undefined;
+			if (key !== seenModel) {
+				seenModel = key;
+				rememberModel(ctx, model);
+			}
+			if (appended > 0 || settledTools.length > 0) requestRender();
+		};
 		ctx.ui.onTerminalInput((data) => {
 			if (/\r$/.test(data) && session.guardSubmit(ctx.ui.getEditorText())) return { consume: true };
 			if (data === "\x14") {
@@ -155,12 +209,14 @@ export default function (pi: ExtensionAPI): void {
 			}
 			return undefined;
 		});
-		const follow = (): void => {
-			const { appended, settledTools } = session.pump();
-			if (appended > 0 || settledTools.length > 0 || session.animating()) requestRender();
-		};
 		follow();
-		const timer = setInterval(follow, POLL_MS);
-		timer.unref?.();
+		timers.push(setInterval(follow, POLL_MS));
+		// The spinner and the shimmer move only while frames keep coming, and only while the child is on a turn.
+		timers.push(
+			setInterval(() => {
+				if (state.session?.animating()) requestRender();
+			}, SPINNER_TICK_MS),
+		);
+		for (const timer of timers) timer.unref?.();
 	});
 }

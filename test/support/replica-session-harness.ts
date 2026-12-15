@@ -146,7 +146,7 @@ export interface Harness {
 	deps: {
 		events: string[];
 		tools: Array<{ name: string; sourceInfo?: { source?: string } }>;
-		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]> };
+		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]>; onUpdate: (() => void) | null };
 		silence: number;
 		boomBus?: boolean;
 		boomPatches?: boolean;
@@ -163,7 +163,7 @@ export interface Harness {
 	setUsage(usage: unknown): void;
 }
 
-export const setupSession = (over: { prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean } = {}): Harness => {
+export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -188,7 +188,7 @@ export const setupSession = (over: { prefs?: string; owner?: string; thinkingPre
 		workingMessageResets: 0,
 	};
 	const depEvents: string[] = [];
-	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]> };
+	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null };
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
 		: [{ name: "read", sourceInfo: { source: "builtin" } }];
@@ -281,12 +281,15 @@ export const setupSession = (over: { prefs?: string; owner?: string; thinkingPre
 			statusline.created.push(command);
 			statusline.createdCwds.push(cwd);
 			return {
-				setOnUpdate: () => {},
+				setOnUpdate: (cb: () => void) => {
+					statusline.onUpdate = cb;
+				},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
 				getRenderLines: () => [],
 				hasPersistentError: () => false,
 				dispose: () => {
 					statusline.disposed++;
+					statusline.onUpdate = null;
 				},
 			} as unknown as StatuslineRunner;
 		},
@@ -298,18 +301,26 @@ export const setupSession = (over: { prefs?: string; owner?: string; thinkingPre
 			statusline.createdInProcess++;
 			statusline.createdCwds.push(cwd);
 			return {
-				setOnUpdate: () => {},
+				setOnUpdate: (cb: () => void) => {
+					statusline.onUpdate = cb;
+				},
 				request: (input: string, width: number) => statusline.requests.push([input, width]),
 				getRenderLines: () => [],
 				hasPersistentError: () => false,
 				dispose: () => {
 					statusline.disposed++;
+					statusline.onUpdate = null;
 				},
 			};
 		},
 		pickRunVerb: () => "Baking",
 		pickCompletionVerb: () => "Baked",
 	};
+	// Without factories the session constructs the real StatuslineRunner / InProcessStatusline classes, the way it does under pi.
+	if (over.bareStatusline === true) {
+		delete deps.statuslineFactory;
+		delete deps.inProcessStatuslineFactory;
+	}
 	h.session = new ReplicaSession(deps);
 	h.hostState = () => {
 		const lastOf = (...labels: string[]): string | null => depEvents.filter((e) => labels.some((l) => e === l || e.startsWith(l))).at(-1) ?? null;

@@ -63,3 +63,10 @@ export function weightedVerbSample(rng: () => number = Math.random): string {
 	}
 	return SPINNER_VERBS[SPINNER_VERBS.length - 1]!;
 }
+
+/** What a finished turn did, in the main session's words; the mirror draws the same line. */
+export const COMPLETION_VERBS: readonly string[] = ["Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked"];
+
+export function pickCompletionVerb(rng: () => number = Math.random): string {
+	return COMPLETION_VERBS[Math.floor(rng() * COMPLETION_VERBS.length)]!;
+}

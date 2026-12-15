@@ -1,6 +1,5 @@
 import type { MirrorEvent } from "./cc-mirror-transcript.ts";
-import { createMirrorTranscript, reduceSessionEntry } from "./cc-mirror-transcript.ts";
-import type { MirrorHintInfo } from "./cc-mirror-rows.ts";
+import { createMirrorTranscript, reduceSessionEntry, type MirrorTranscriptDeps, type MirrorUsage } from "./cc-mirror-transcript.ts";
 import type { TailRead } from "./cc-mirror-tail.ts";
 
 export interface MirrorHost {
@@ -20,17 +19,41 @@ export interface MirrorStatus {
 	state: string;
 	terminal: boolean;
 	sessionFile: string;
+	/** The agent's name alone: the label is the parent's free text and the pane title already shows it. */
+	agent: string;
 	title: string;
 	/** Steer messages the child has not read yet; a child inside a long tool call reads them only when it returns. */
 	steerPending: number;
+	startedAt: number | undefined;
+	endedAt: number | undefined;
 }
 
-// pi's InputEventResult: "handled" means the mirror consumed the input and no agent turn starts.
-const HANDLED = { action: "handled" } as const;
+export type MirrorPhase = "queued" | "running" | "idle" | "terminal" | "unavailable";
+
+/** Everything the status row and the footer row draw, read off the run and the transcript at one moment. */
+export interface MirrorDockView {
+	phase: MirrorPhase;
+	stateLabel: string;
+	agent: string;
+	model: { provider: string; id: string } | undefined;
+	effort: string | undefined;
+	usage: MirrorUsage;
+	steerPending: number;
+	canSteer: boolean;
+	canStop: boolean;
+	verb: string;
+	/** The turn in progress so far, or the run so far while it is queued. */
+	elapsedMs: number | undefined;
+	/** The completion line of the last turn that took a second or more. */
+	lastTurnLine: string | undefined;
+	/** The whole run, once it ended. */
+	runMs: number | undefined;
+}
 
 type Dict = Record<string, unknown>;
 const dict = (v: unknown): Dict | undefined => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Dict) : undefined);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 // pi-subagents' AsyncStatus.state; everything but queued and running has no live child to talk to.
 const TERMINAL = new Set(["complete", "failed", "partial", "paused", "stopped", "rejected"]);
@@ -52,7 +75,8 @@ export const parseMirrorStatus = (json: string, index: number | undefined): Mirr
 	const viewed = step ?? only;
 	const sessionFile = index === undefined ? text(root.sessionFile) || text(viewed?.sessionFile) : text(step!.sessionFile);
 	const state = text(root.state) || text(viewed?.status);
-	const named = viewed ? [text(viewed.agent), text(viewed.label)].filter(Boolean).join(" · ") : "";
+	const agent = text(viewed?.agent) || "subagent";
+	const named = viewed ? [agent, text(viewed.label)].filter(Boolean).join(" · ") : "";
 	const title = named || (steps.length > 1 ? `${steps.length} steps` : "subagent");
 	const steering = dict(root.steering);
 	return {
@@ -60,12 +84,15 @@ export const parseMirrorStatus = (json: string, index: number | undefined): Mirr
 		state,
 		terminal: TERMINAL.has(state) || (step !== undefined && TERMINAL.has(text(step.status))),
 		sessionFile,
+		agent,
 		title,
 		steerPending: typeof steering?.pending === "number" ? steering.pending : 0,
+		startedAt: num(root.startedAt),
+		endedAt: num(root.endedAt),
 	};
-};
+}
 
-export interface MirrorSessionInput {
+export interface MirrorSessionInput extends MirrorTranscriptDeps {
 	asyncDir: string;
 	index?: number;
 	allowSteer: boolean;
@@ -74,12 +101,23 @@ export interface MirrorSessionInput {
 	tail: { read(): TailRead };
 	readStatus: () => MirrorStatus | undefined;
 	controls: MirrorControls | undefined;
+	now?: () => number;
+	pickRunVerb?: () => string;
 }
 
+// pi's InputEventResult: "handled" means the mirror consumed the input and no agent turn starts.
+const HANDLED = { action: "handled" } as const;
+
 export const createMirrorSession = (input: MirrorSessionInput) => {
-	const transcript = createMirrorTranscript();
+	const now = input.now ?? ((): number => Date.now());
+	const pickRunVerb = input.pickRunVerb ?? ((): string => "Working");
+	const transcript = createMirrorTranscript(input);
 	let thinkingExpanded = false;
-	let toolsExpanded = false;
+	const mountedAt = now();
+	let lastTurnLine: string | undefined;
+	let runVerb = "";
+	let verbFor: unknown = null;
+	let runMs: number | undefined;
 
 	/** New session lines become mirror entries; a tool result re-renders the row it belongs to instead of adding one. */
 	const pump = (): { appended: number; settledTools: string[] } => {
@@ -93,7 +131,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 		}
 		const status = input.readStatus();
 		for (const entry of read.entries) {
-			for (const event of reduceSessionEntry(entry, transcript)) {
+			for (const event of reduceSessionEntry(entry, transcript, input)) {
 				if (event.kind === "tool-settled") {
 					settledTools.push(event.toolCallId);
 					continue;
@@ -102,6 +140,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 					input.host.appendUsage({ kind: "subagent", provider: event.provider, model: event.model, usage: event.usage, note: status?.title ?? "" });
 					continue;
 				}
+				if (event.kind === "turn-done") lastTurnLine = event.line;
 				input.host.appendEntry(event);
 				appended++;
 			}
@@ -151,31 +190,52 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 		return HANDLED;
 	};
 
+	/** What the two docked rows draw, at `at` (the clock now, or the one a test fixed). */
+	const dock = (at: number = now()): MirrorDockView => {
+		const status = input.readStatus();
+		const live = status !== undefined && !status.terminal && input.controls !== undefined;
+		const phase: MirrorPhase = status === undefined ? "unavailable" : status.terminal ? "terminal" : status.state === "queued" ? "queued" : transcript.turn !== undefined ? "running" : "idle";
+		let elapsedMs: number | undefined;
+		if (phase === "running") {
+			if (transcript.turn !== verbFor) {
+				verbFor = transcript.turn;
+				runVerb = pickRunVerb();
+			}
+			elapsedMs = Math.max(0, at - (transcript.turn?.startTs ?? status?.startedAt ?? transcript.startedTs ?? mountedAt));
+		} else if (phase === "queued") {
+			elapsedMs = Math.max(0, at - (status?.startedAt ?? transcript.startedTs ?? mountedAt));
+		} else if (phase === "terminal") {
+			// The run's length is read once: after it ended, status.json only keeps the last number.
+			runMs ??= Math.max(0, (status?.endedAt ?? transcript.lastTs ?? at) - (status?.startedAt ?? transcript.startedTs ?? mountedAt));
+		}
+		return {
+			phase,
+			stateLabel: status?.state ?? "unknown",
+			agent: status?.agent ?? "subagent",
+			model: transcript.model,
+			effort: transcript.effort,
+			usage: transcript.usage,
+			steerPending: status?.steerPending ?? 0,
+			canSteer: live && input.allowSteer,
+			canStop: live && input.allowStop,
+			verb: runVerb,
+			elapsedMs,
+			lastTurnLine,
+			runMs,
+		};
+	};
+
 	return {
 		transcript,
 		pump,
 		submit,
 		guardSubmit,
+		dock,
+		// The running dot blinks only while frames keep coming.
+		animating: (): boolean => transcript.turn !== undefined || input.readStatus()?.state === "queued",
 		get thinkingExpanded(): boolean {
 			return thinkingExpanded;
 		},
-		get toolsExpanded(): boolean {
-			return toolsExpanded;
-		},
 		toggleThinking: (): boolean => (thinkingExpanded = !thinkingExpanded),
-		toggleTools: (): boolean => (toolsExpanded = !toolsExpanded),
-		// The running dot blinks only while frames keep coming.
-		animating: (): boolean => [...transcript.tools.values()].some((tool) => tool.status === "running"),
-		hint: (): MirrorHintInfo => {
-			const status = input.readStatus();
-			const live = status !== undefined && !status.terminal && input.controls !== undefined;
-			return {
-				title: status?.title ?? "subagent",
-				state: status?.state ?? "unknown",
-				steerPending: status?.steerPending ?? 0,
-				canSteer: live && input.allowSteer,
-				canStop: live && input.allowStop,
-			};
-		},
 	};
 };

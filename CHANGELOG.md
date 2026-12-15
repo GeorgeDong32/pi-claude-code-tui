@@ -3,7 +3,8 @@
 ## Unreleased
 
 ### Added
-- **子代理镜像（Inspect 分屏）**：新增 `mirror/cc-subagent-mirror.ts`（不在 `extensions/` 下，普通会话不加载）。Inspect 插件发现本包后，用父会话同一个 pi 在分屏里起镜像：tail 子任务的 `session.jsonl`，用本包的用户条、Markdown 正文和 `ccCall` / `ccResult` 工具行原样重画，工具结果到达时从转圈翻成 `⎿`。`Enter` = steer、`option+enter` = follow-up、`/stop`，能不能发由 run 的 authority policy 决定，run 结束后只读；子任务在长工具调用里时，提示行显示未读的 steer 数。插件找不到本包时仍回退 pi-subagents 自带的 runner。
+- **子代理镜像（Inspect 分屏）**：新增 `mirror/cc-subagent-mirror.ts`（不在 `extensions/` 下，普通会话不加载）。Inspect 插件发现本包后，用父会话同一个 pi 在分屏里起镜像：tail 子任务的 `session.jsonl`，用本包的用户条、Markdown 正文和 `ccCall` / `ccResult` 工具行原样重画，工具结果到达时从转圈翻成 `⎿`，每轮结束留下与主界面同款的完成行。编辑器上方是主界面同款的状态行——子任务在跑时转圈计时（有未读 steer 时附在括号里），等待时显示上一轮的完成行，结束后显示 run 的结果和耗时——右侧是子任务的模型、thinking 等级、上下文和费用；编辑器下方只列这里有效的按键。`Enter` = steer、`option+enter` = follow-up、`/stop`，能不能发由 run 的 authority policy 决定，run 结束后只读。插件找不到本包时仍回退 pi-subagents 自带的 runner。
+- **外部停靠（`extensions/lib/external-dock.ts`）**：别的扩展可以替本包画状态行和底栏——在 globalThis 的版本化符号键上发布 `{ version: 1, instance, renderStatus, renderFooter }`。本包画这两行前先问它：有就画它给的行、不启动 statusline 脚本；没有、版本不对或它抛了，就和没有停靠时一模一样。主会话不受影响；law 在 `test/external-dock.oracle.ts`。
 
 ### Fixed
 - **强制工具行模式（`toolRows: true`）下，pi-subagents 的其余 typed 工具的结果行不再被压成 3 行预览**：上游 post-v0.90.0 把 `subagent` 拆成九个工具并各自渲染 `⎿` 结果槽与 live 卡片，而让路规则只豁免了 `subagent` 一个名字；现在整个 `subagent…` 命名空间的结果行都让给 pi-subagents（调用行仍由本包接管）。

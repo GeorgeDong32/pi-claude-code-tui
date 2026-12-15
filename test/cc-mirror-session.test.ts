@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { createMirrorSession, parseMirrorStatus, type MirrorHost } from "../extensions/lib/cc-mirror-session.ts";
 import type { TailRead } from "../extensions/lib/cc-mirror-tail.ts";
 
+const finishedStatus = { runId: "r1", state: "complete", startedAt: 1_000, endedAt: 61_000, steps: [{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" }, { agent: "scout", label: "look", status: "complete", sessionFile: "/s/look.jsonl" }] };
 const settled = (extra: Partial<TailRead> = {}): TailRead => ({ entries: [], rewritten: false, missing: false, ...extra });
 
-	const finished = { runId: "r1", state: "complete", steps: [{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" }, { agent: "scout", label: "look", status: "complete", sessionFile: "/s/look.jsonl" }] };
-
-function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?: boolean; status?: unknown } = {}) {
+function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?: boolean; status?: unknown; state?: string; pending?: number; now?: number } = {}) {
 	const appended: Array<{ kind: string; [key: string]: unknown }> = [];
 	const usage: unknown[] = [];
 	const notices: string[] = [];
@@ -20,6 +19,12 @@ function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?
 	};
 	let next: TailRead = settled();
 	const tail = { read: () => { const r = next; next = settled(); return r; } };
+	const steps = [
+		{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" },
+		{ agent: "scout", label: "look", status: options.state ?? "running", sessionFile: "/s/look.jsonl" },
+	];
+	const statusJson = JSON.stringify(options.status ?? { runId: "r1", mode: "workflow", state: options.state ?? "running", startedAt: 1_000, steps, ...(options.pending === undefined ? {} : { steering: { pending: options.pending } }) });
+	let clock = options.now ?? 70_000;
 	const session = createMirrorSession({
 		asyncDir: "/runs/r1",
 		index: 1,
@@ -27,33 +32,32 @@ function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?
 		allowStop: options.allowStop ?? true,
 		host,
 		tail,
-		readStatus: () => parseMirrorStatus(JSON.stringify(options.status ?? {
-			runId: "r1", mode: "workflow", state: "running",
-			steps: [
-				{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" },
-				{ agent: "scout", label: "look", status: "running", sessionFile: "/s/look.jsonl" },
-			],
-		}), 1),
+		readStatus: () => parseMirrorStatus(statusJson, 1),
 		controls: options.controls === false ? undefined : {
 			steer: (_dir, payload) => { steers.push(payload); return "receipt"; },
 			stop: (_dir, payload) => { stops.push(payload); return "receipt"; },
 		},
+		now: () => clock,
+		pickRunVerb: () => "Cooking",
+		pickCompletionVerb: () => "Cogitated",
 	});
-	return { session, appended, usage, notices, steers, stops, feed: (read: TailRead) => { next = read; } };
+	return { session, appended, usage, notices, steers, stops, feed: (read: TailRead) => { next = read; }, tick: (ms: number) => { clock += ms; } };
 }
 
-test("parseMirrorStatus: the run's state, the child's own session file and a title; unknown JSON yields nothing", () => {
-	const status = parseMirrorStatus(JSON.stringify({ runId: "r1", state: "running", sessionFile: "/s/root.jsonl", steps: [{ agent: "scout", label: "demo", status: "running", sessionFile: "/s/child.jsonl" }] }), undefined);
-	assert.deepEqual(status, { runId: "r1", state: "running", terminal: false, sessionFile: "/s/root.jsonl", title: "scout · demo", steerPending: 0 });
+const user = (text: string, at: number): unknown => ({ type: "message", timestamp: new Date(at).toISOString(), message: { role: "user", content: [{ type: "text", text }], timestamp: new Date(at).toISOString() } });
+const assistant = (at: number, extra: Record<string, unknown> = {}): unknown => ({ type: "message", message: { role: "assistant", provider: "magpie", model: "zhipu/glm-5.4", content: [{ type: "text", text: "done" }], stopReason: "stop", durationMs: 4000, usage: { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0, cost: { total: 0.02 } }, timestamp: new Date(at).toISOString(), ...extra } });
+
+test("parseMirrorStatus: the run's state and times, the child's own session file, the agent's bare name for the row and its titled form for usage notes", () => {
+	const status = parseMirrorStatus(JSON.stringify({ runId: "r1", state: "running", startedAt: 5, endedAt: 9, sessionFile: "/s/root.jsonl", steps: [{ agent: "scout", label: "demo", status: "running", sessionFile: "/s/child.jsonl" }] }), undefined);
+	assert.deepEqual(status, { runId: "r1", state: "running", terminal: false, sessionFile: "/s/root.jsonl", agent: "scout", title: "scout · demo", steerPending: 0, startedAt: 5, endedAt: 9 });
 	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "running", steering: { pending: 2 } }), undefined)!.steerPending, 2);
-	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "running", sessionFile: "/s/root.jsonl", steps: [{ agent: "scout", label: "demo", status: "running", sessionFile: "/s/child.jsonl" }] }), 0)!.sessionFile, "/s/child.jsonl");
-	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "complete", steps: [{ agent: "a" }, { agent: "b" }] }), undefined)!.terminal, true);
-	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "running", steps: [{ agent: "a" }, { agent: "b" }] }), undefined)!.title, "2 steps");
+	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "complete", steps: [{ agent: "a" }, { agent: "b" }] }), undefined)!.agent, "subagent");
+	assert.equal(parseMirrorStatus(JSON.stringify({ runId: "r1", state: "complete", steps: [{ agent: "a" }, { agent: "b" }] }), undefined)!.title, "2 steps");
 	assert.equal(parseMirrorStatus("{not json", undefined), undefined);
 	assert.equal(parseMirrorStatus(JSON.stringify({ steps: [] }), 3), undefined, "no such child");
 });
 
-test("pump: new session entries become mirror entries in order, usage is recorded per assistant message, and settled tools are reported for re-rendering", () => {
+test("pump: new session lines become mirror entries in order, usage is recorded per assistant message, and settled tools are reported for re-rendering", () => {
 	const h = harness();
 	h.feed(settled({ entries: [
 		{ type: "message", message: { role: "user", content: [{ type: "text", text: "Task: look" }] } },
@@ -107,7 +111,7 @@ test("submit: /stop stops the child, other slash commands and empty input are re
 	assert.match(readOnly.notices[0]!, /read-only/);
 	assert.match(readOnly.notices[1]!, /not allowed/);
 
-	const done = harness({ status: finished });
+	const done = harness({ status: finishedStatus });
 	done.session.submit("hello");
 	assert.equal(done.steers.length, 0);
 	assert.match(done.notices.at(-1)!, /complete/);
@@ -128,21 +132,53 @@ test("guardSubmit: pi runs built-in slash commands before input handlers, so eve
 	assert.deepEqual(h.notices, ["mirror: only /stop is available here (/model was not run).", "mirror: only /stop is available here (/compact was not run)."]);
 });
 
-test("toggles: thinking and tool details flip independently and report a redraw", () => {
-	const h = harness();
-	assert.deepEqual([h.session.thinkingExpanded, h.session.toolsExpanded], [false, false]);
-	assert.equal(h.session.toggleThinking(), true);
-	assert.equal(h.session.toggleTools(), true);
-	assert.deepEqual([h.session.thinkingExpanded, h.session.toolsExpanded], [true, true]);
-	assert.equal(h.session.toggleThinking(), false);
-	assert.equal(h.session.toolsExpanded, true);
+test("dock: the row reads queued, running, idle and terminal off the run and the transcript, timing the turn from the message that started it", () => {
+	const h = harness({ now: 70_000 });
+	assert.equal(h.session.dock().phase, "idle", "running run, no turn yet: the last turn line or nothing");
+	assert.equal(h.session.dock().lastTurnLine, undefined);
+	assert.equal(h.session.animating(), false);
+
+	h.feed(settled({ entries: [user("Task: look", 60_000), { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }], stopReason: "toolUse" } }] }));
+	h.session.pump();
+	let view = h.session.dock();
+	assert.equal(view.phase, "running");
+	assert.equal(view.elapsedMs, 10_000);
+	assert.equal(view.verb, "Cooking");
+	assert.equal(h.session.animating(), true);
+	h.tick(5_000);
+	assert.equal(h.session.dock().elapsedMs, 15_000, "the clock moves, the turn start does not");
+
+	h.feed(settled({ entries: [assistant(80_000)] }));
+	h.session.pump();
+	view = h.session.dock();
+	assert.equal(view.phase, "idle", "the reply ended the turn");
+	assert.match(view.lastTurnLine ?? "", /^✻ Cogitated for 20s · \d\d:\d\d$/);
+	assert.equal(h.session.animating(), false);
+	assert.deepEqual({ context: view.usage.context, cost: view.usage.cost, calls: view.usage.calls }, { context: 1050, cost: 0.02, calls: 1 });
+	assert.deepEqual(view.model, { provider: "magpie", id: "zhipu/glm-5.4" });
+
+	const queued = harness({ state: "queued", now: 4_000 });
+	assert.equal(queued.session.dock().phase, "queued");
+	assert.equal(queued.session.dock().elapsedMs, 3_000);
+	assert.equal(queued.session.animating(), true);
+
+	const done = harness({ status: finishedStatus, now: 500_000 });
+	assert.equal(done.session.dock().phase, "terminal");
+	assert.equal(done.session.dock().runMs, 60_000, "the run's own length, not the mirror's clock");
+	assert.equal(done.session.animating(), false);
+	const openEnded = harness({ status: { runId: "r1", state: "complete", startedAt: 1_000, steps: [{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" }, { agent: "scout", label: "look", status: "complete", sessionFile: "/s/look.jsonl" }] }, now: 9_000 });
+	assert.equal(openEnded.session.dock().runMs, 8_000, "no end time on record: measured when first seen");
+	openEnded.tick(60_000);
+	assert.equal(openEnded.session.dock().runMs, 8_000, "and kept");
+	const lost = createMirrorSession({ asyncDir: "/runs/x", allowSteer: true, allowStop: true, host: { appendEntry: () => undefined, appendUsage: () => undefined, notify: () => undefined }, tail: { read: () => settled({ missing: true }) }, readStatus: () => undefined, controls: undefined, now: () => 1 });
+	assert.equal(lost.dock().phase, "unavailable");
 });
 
-test("the hint says what the mirror can do right now", () => {
-	const h = harness();
-	assert.deepEqual(h.session.hint(), { title: "scout · look", state: "running", steerPending: 0, canSteer: true, canStop: true });
-	const quiet = harness({ allowSteer: false, allowStop: false, controls: false });
-	assert.deepEqual(quiet.session.hint(), { title: "scout · look", state: "running", steerPending: 0, canSteer: false, canStop: false });
-	const done = harness({ allowStop: true, status: finished });
-	assert.deepEqual(done.session.hint(), { title: "scout · look", state: "complete", steerPending: 0, canSteer: false, canStop: false }, "a finished run offers neither");
+test("dock: the row offers what the run allows right now and counts the steers the child has not read", () => {
+	const live = harness({ pending: 2 }).session.dock();
+	assert.deepEqual({ steerPending: live.steerPending, canSteer: live.canSteer, canStop: live.canStop, agent: live.agent }, { steerPending: 2, canSteer: true, canStop: true, agent: "scout" });
+	const quiet = harness({ allowSteer: false, allowStop: false, controls: false }).session.dock();
+	assert.deepEqual({ canSteer: quiet.canSteer, canStop: quiet.canStop }, { canSteer: false, canStop: false });
+	const done = harness({ allowStop: true, status: finishedStatus }).session.dock();
+	assert.deepEqual({ canSteer: done.canSteer, canStop: done.canStop }, { canSteer: false, canStop: false }, "a finished run offers neither");
 });

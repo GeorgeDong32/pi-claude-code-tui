@@ -131,7 +131,7 @@ const PM_MODE_PAINT: Record<string, (s: string) => string> = {
 };
 
 const BLOSSOM = ["·", "✢", "✱", "✶", "✻", "✽"];
-const SPINNER_FRAMES = [...BLOSSOM, ...[...BLOSSOM].reverse()];
+export const SPINNER_FRAMES = [...BLOSSOM, ...[...BLOSSOM].reverse()];
 
 const HINTS = "· ! for bash mode · ctrl+p model · ctrl+o tools";
 

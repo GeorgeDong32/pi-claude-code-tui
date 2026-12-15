@@ -69,3 +69,63 @@ test("a malformed entry never throws", () => {
 	assert.equal(state.tools.size, 0);
 	assert.deepEqual(kinds(state, { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } }), ["text"]);
 });
+
+test("a turn runs from the message that started it to the reply that ended it, and takes the main session's completion line", () => {
+	const state = createMirrorTranscript({ pickCompletionVerb: () => "Cogitated" });
+	const t0 = Date.parse("2026-12-15T07:08:00.000Z");
+	const at = (s: number): string => new Date(t0 + s * 1000).toISOString();
+	assert.deepEqual(reduceSessionEntry(message("user", [{ type: "text", text: "Task: look" }], { timestamp: at(0) }), state), [{ kind: "prompt", text: "Task: look" }]);
+	assert.equal(state.turn?.startTs, t0);
+	const mid = reduceSessionEntry(message("assistant", [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }], { timestamp: at(5), stopReason: "toolUse", durationMs: 3000 }), state);
+	assert.deepEqual(mid.map((e) => e.kind), ["tool"], "a tool call goes on: no line");
+	assert.ok(state.turn, "still in the turn");
+	const end = reduceSessionEntry(message("assistant", [{ type: "text", text: "done" }], { timestamp: at(20), stopReason: "stop", durationMs: 4000 }), state);
+	const local = new Date(t0 + 20_000);
+	const hhmm = `${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`;
+	assert.deepEqual(end, [{ kind: "text", text: "done" }, { kind: "turn-done", line: `✻ Cogitated for 20s · ${hhmm}`, stopReason: "stop" }]);
+	assert.equal(state.turn, undefined);
+	assert.deepEqual(state.lastTurn, { durationMs: 20_000, endTs: t0 + 20_000, stopReason: "stop" });
+	assert.deepEqual({ startedTs: state.startedTs, lastTs: state.lastTs, context: state.usage.context, calls: state.usage.calls }, { startedTs: t0, lastTs: t0 + 20_000, context: 0, calls: 0 }, "no usage reported: nothing counted");
+});
+
+test("turn ends: length, error and aborted end it too; a turn under a second gets no line; without a start the reply's own duration stands in", () => {
+	const verbs = { pickCompletionVerb: () => "Cogitated" };
+	for (const stopReason of ["length", "error", "aborted", "stop"]) {
+		const state = createMirrorTranscript(verbs);
+		reduceSessionEntry(message("user", [{ type: "text", text: "go" }], { timestamp: "2026-12-15T07:08:00.000Z" }), state);
+		const events = reduceSessionEntry(message("assistant", [{ type: "text", text: "x" }], { timestamp: "2026-12-15T07:08:30.000Z", stopReason }), state);
+		assert.deepEqual(events.map((e) => e.kind), ["text", "turn-done"], stopReason);
+		assert.equal(state.lastTurn?.stopReason, stopReason);
+	}
+	const quick = createMirrorTranscript(verbs);
+	reduceSessionEntry(message("user", [{ type: "text", text: "go" }], { timestamp: "2026-12-15T07:08:00.000Z" }), quick);
+	assert.deepEqual(reduceSessionEntry(message("assistant", [{ type: "text", text: "x" }], { timestamp: "2026-12-15T07:08:00.400Z", stopReason: "stop" }), quick).map((e) => e.kind), ["text"]);
+	assert.equal(quick.lastTurn?.durationMs, 400, "remembered for the row, not drawn in the transcript");
+	const orphan = createMirrorTranscript(verbs);
+	const late = reduceSessionEntry(message("assistant", [{ type: "text", text: "x" }], { timestamp: "2026-12-15T07:08:10.000Z", stopReason: "", durationMs: 7000 }), orphan);
+	assert.deepEqual(late.map((e) => e.kind), ["text", "turn-done"], "a reply with no tool call ends an unstarted turn");
+	assert.equal(orphan.lastTurn?.durationMs, 7000, "the reply's own duration");
+});
+
+test("the row's facts come off the transcript: the model, the thinking level and the latest context with its running cost", () => {
+	const state = createMirrorTranscript();
+	assert.deepEqual(reduceSessionEntry({ type: "model_change", provider: "magpie", modelId: "zhipu/glm-5.4", message: {} }, state), []);
+	assert.deepEqual(state.model, { provider: "magpie", id: "zhipu/glm-5.4" });
+	assert.deepEqual(reduceSessionEntry({ type: "thinking_level_change", thinkingLevel: "high", message: {} }, state), []);
+	assert.equal(state.effort, "high");
+	assert.deepEqual(reduceSessionEntry({ type: "thinking_level_change", message: {} }, state), []);
+	assert.equal(state.effort, "high", "an empty level changes nothing");
+	reduceSessionEntry(message("assistant", [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }], { provider: "magpie", model: "glm-other", stopReason: "toolUse", usage: { input: 1000, cacheRead: 3000, cacheWrite: 500, output: 100, cost: { total: 0.01 } } }), state);
+	reduceSessionEntry(message("assistant", [{ type: "text", text: "ok" }], { stopReason: "stop", usage: { input: 4500, output: 200, cacheRead: 300, cost: { total: 0.02 } } }), state);
+	assert.deepEqual(state.usage, { context: 5000, input: 4500, output: 200, cacheRead: 300, cost: 0.03, calls: 2 }, "the latest context is the latest message's, the cost accumulates");
+	assert.deepEqual(state.model, { provider: "magpie", id: "glm-other" }, "the latest reply's model wins");
+	assert.deepEqual({ startedTs: state.startedTs, lastTs: state.lastTs }, { startedTs: Date.parse("2026-12-15T04:00:00.000Z"), lastTs: Date.parse("2026-12-15T04:00:00.000Z") }, "the entry's timestamp is the clock when the message carries none");
+});
+
+test("a tool call with no stop reason keeps the turn open; exactly one second earns the line", () => {
+	const state = createMirrorTranscript({ pickCompletionVerb: () => "Cogitated" });
+	reduceSessionEntry(message("user", [{ type: "text", text: "go" }], { timestamp: "2026-12-15T07:08:00.000Z" }), state);
+	assert.deepEqual(reduceSessionEntry(message("assistant", [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }]), state).map((e) => e.kind), ["tool"]);
+	assert.ok(state.turn, "no stop reason and a tool call: the turn goes on");
+	assert.deepEqual(reduceSessionEntry(message("assistant", [{ type: "text", text: "ok" }], { timestamp: "2026-12-15T07:08:01.000Z", stopReason: "stop" }), state).map((e) => e.kind), ["text", "turn-done"]);
+});

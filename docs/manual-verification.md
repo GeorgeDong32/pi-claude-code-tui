@@ -155,13 +155,15 @@ file; badge overlapping wide CJK output.
 
 前置：装了 `pi-rex-inspector`，本包装在 `<agent dir>/git/…/pi-claude-code-tui` 且含 `mirror/`；pi-subagents 有一个进行中或刚结束的 async run。
 
-- [ ] 对子任务按 Enter（inspect）→ 右侧分屏是 CC 头图 + 子任务的 `❯` 任务条 + CC 工具行，不是 pi-subagents 的纯文本看板；编辑器上方一行 `⎿ mirror · <agent> · <label> · <state> · …`。
-- [ ] 子任务正在跑工具时，工具行的圆点在转；结果到达后变成 `⎿` 结果槽。`ctrl+o` 展开 / 收起工具详情，`ctrl+t` 展开 / 收起 thinking。
-- [ ] 允许 steer 的 run：输入一句话回车 → 出现自己的 `❯` 条；子任务在下一次工具边界读到并回答，回答流进镜像，包装过的回显不重复显示。子任务在长工具调用里时，提示行先显示 `1 steer pending`。
+- [ ] 对子任务按 Enter（inspect）→ 右侧分屏是 CC 头图 + 子任务的 `❯` 任务条 + CC 工具行，不是 pi-subagents 的纯文本看板；编辑器下方一行只有这里有效的按键（`enter steer · opt+enter queue · /stop · ctrl+t thinking · ctrl+o tools · ctrl+d quit`），没有 `! for bash mode` 那串。
+- [ ] 子任务在跑时，编辑器上方的状态行是转圈动词 + 计时（如 `✻ Cooking… (1m 20s)`，每 200 ms 走一格），右侧是子任务的 `模型·thinking│Ctx p%│$费用`；工具行的圆点在转，结果到达后变成 `⎿` 结果槽。
+- [ ] 子任务一轮结束、等待中：状态行左边变成 `✻ <动词> for <时长> · <HH:MM>`（dim），对话里这一轮的回复下面也有同一行。
+- [ ] 允许 steer 的 run：输入一句话回车 → 出现自己的 `❯` 条；子任务在长工具调用里时，状态行括号里先出现 `· 1 steer pending`；它读到并回答后，回答流进镜像，包装过的回显不重复显示。
 - [ ] `option+enter` → `❯` 条下方出现 `(queued for the next turn boundary)`。
-- [ ] `/stop` → 子任务停住，提示行变为结束态。`/model` 等其余斜杠命令被拒绝：`mirror: only /stop is available here`，命令本身没有执行。
-- [ ] 只读 run（policy 不允许 steer/stop）：提示行显示 `read-only`，输入任何文字回车只得到说明，不发消息。
+- [ ] `/stop` → 子任务停住，状态行变成 `✻ Run stopped · <时长> · read-only`，按键行变短（`read-only · …`）。`/model` 等其余斜杠命令被拒绝：`mirror: only /stop is available here`，命令本身没有执行。
+- [ ] 只读 run（policy 不允许 steer/stop）：状态行括号里带 `· read-only`，输入任何文字回车只得到说明，不发消息。
 - [ ] run 结束后再输入：`The run is complete; nothing to steer.`，没有回合开始。
+- [ ] 分屏里没有跑 statusline 脚本（活动监视器里没有本包的 statusline 子进程）。
 - [ ] `ctrl+d`（空编辑器）关 pane，不影响 run；绑定文件 `<async dir>/inspectors/rex[-N].json` 被清掉。
 
 ## Executed verification ledgers

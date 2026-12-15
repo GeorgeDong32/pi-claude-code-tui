@@ -37,11 +37,12 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/statusline.ts` | CC 兼容 statusline 的协议端：stdin JSON 合成、badge 数学、一次性子进程 runner。`StatuslineSource` 是 seam，两个 adapter：`StatuslineRunner`（spawn 自定义命令）与 `statusline-inprocess.ts`（默认命令零 fork；内部 seam：`statusline-renderer.ts` 与 bash 脚本字节对齐、`git-segment-provider.ts` 提供 git 段）。 |
 | `lib/pi-proto-adapter.ts` | prototype 补丁与 notice tap 的通用机制：幂等标记、degrade 重放、original 必须是最后一步。 |
 | `lib/diag.ts` | 诊断 sink：`diag.warn` / `diag.error` 追加写 `<agent dir>/logs/pi-claude-code-tui.log`（单行、转义换行、2 MiB 轮转到 `.log.1`、永不抛、永不写 stdio）。运行时扩展禁止 `console.*`（lint `no-console-in-runtime`）。 |
-| `mirror/cc-subagent-mirror.ts` | 子代理镜像的入口，只接线；在 `extensions/` 之外，普通会话不加载。Inspect 插件用 `pi --offline --no-mcp -ne -e <本包入口> -e <此文件> --no-session` 另起一个 pi，按 `CC_MIRROR_*` 环境变量找到 run，tail 子任务的 `session.jsonl` 喂给 `appendEntry`。 |
-| `lib/cc-mirror-transcript.ts` | 子任务会话条目 → 显示事件的纯归约：prompt / 正文 / thinking / 工具行，结果按 `toolCallId` 归并，用量单列；镜像自己发的 steer 被 pi-subagents 包装后写回会话，不重复显示。 |
+| `lib/external-dock.ts` | 外部停靠：别的扩展（子代理镜像）替本会话画状态行与底栏的契约。`globalThis[Symbol.for("pi-cc-tui.external-dock.v1")]` 上一个 `{ version: 1, instance, renderStatus?, renderFooter? }`；会话只认版本号，`readExternalDock` 交出两个渲染器；`clearExternalDock` 只在发布的仍是自己时撤回。归 `test/external-dock.oracle.ts` 管。 |
+| `mirror/cc-subagent-mirror.ts` | 子代理镜像的入口，只接线；在 `extensions/` 之外，普通会话不加载。Inspect 插件用 `pi --offline --no-mcp -ne -e <本包入口> -e <此文件> --no-session` 另起一个 pi。扩展工厂里就发布外部停靠（早于任何 session_start），状态行与按键行经本包的两个槽位画出；tail 子任务的 `session.jsonl` 喂给 `appendEntry`。 |
+| `lib/cc-mirror-transcript.ts` | 子任务会话条目 → 显示事件的纯归约：prompt / 正文 / thinking / 工具行，结果按 `toolCallId` 归并；轮次从开轮的 user 消息计到结束它的回复（`stopReason` 是 stop / length / error / aborted），满 1 秒给一条与主界面同款的完成行；顺手记下模型、thinking 等级、最新上下文与累计费用。镜像自己发的 steer 被 pi-subagents 包装后写回会话，不重复显示。 |
 | `lib/cc-mirror-tail.ts` | 跟随另一个进程追加的 `session.jsonl`：按字节偏移增量读，残行等写完，文件被替换或截断时报告 `rewritten`。 |
-| `lib/cc-mirror-session.ts` | 镜像的状态机，依赖注入、脱离 pi 可测：`pump`（tail → 条目 / 用量 / 需重绘的工具行）、`submit`（Enter = steer，option+enter = follow_up，`/stop`；无权限、已结束或没有控制通道时说明原因）、`guardSubmit`（其余斜杠命令在按键层拒绝）、`parseMirrorStatus`（run 状态、子任务会话文件、未读 steer 数）。 |
-| `lib/cc-mirror-rows.ts` | 镜像专用行的纯渲染：thinking 行、提示行、Markdown 主题派生。prompt / 正文复用 `userMessageBar` / `assistantWhiteText`，工具行复用 `ccCall` / `ccResult`，所以和主会话同一套。 |
+| `lib/cc-mirror-session.ts` | 镜像的状态机，依赖注入、脱离 pi 可测：`pump`（tail → 条目 / 用量 / 需重绘的工具行）、`submit`（Enter = steer，option+enter = follow_up，`/stop`；无权限、已结束或没有控制通道时说明原因）、`guardSubmit`（其余斜杠命令在按键层拒绝）、`dock()`（两行要的一切：queued / running / idle / terminal / unavailable、轮次计时、未读 steer 数、能否 steer / stop）、`parseMirrorStatus`。 |
+| `lib/cc-mirror-rows.ts` | 镜像两行的纯渲染：状态行左边是主界面同款的转圈 / 完成行 / run 结束行，右边是子任务的 `模型·thinking│Ctx p%│费用`（复用 `buildStatusRightGroup`）；按键行；thinking 行；Markdown 主题派生。prompt / 正文复用 `userMessageBar` / `assistantWhiteText`，工具行复用 `ccCall` / `ccResult`。 |
 | 其余 `lib/*` | 各管一个视觉面或一个纯数据域，命名即职责（header、editor、markdown、compaction/skill/api-error/bg-task 行、notices、subagent 行与底栏、obs savings、settings-menu、prefs、run-state、spinner）。 |
 
 依赖方向：入口 → lib 单向；lib 之间只复用纯函数，无环。lib 不 import pi 运行时状态，只 import pi-tui 纯函数与少量 pi-coding-agent 导出（`keyText`、`renderDiff`、被 patch 的组件类）。
@@ -85,7 +86,7 @@ runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_e
 - **通知显示**：在场声明的那一刻即通知所有权交接点——本包声明 `notificationsConsumer: true`，核心停掉直接转发、fallback 只推进游标。游标起点：attach 到声明时的同一 bus 实例 → 从声明时刻的队列最大 id 续；bus 更换（reload / 迟到加载）→ 从 0 开始。attach 立即消费当前快照（onChange 不回放，交接窗口不丢）；shutdown / close 撤回在场——shutdown 到下一次 session_start 之间由核心 fallback 自行显示。两种加载顺序都成立；bus 实例更换由 `snapshot.instance` 识别。
 - **core footer 行**：核心经济模块降级时发布的 `display.footer`（如 observation-pack 兼容降级提示）由本包渲染为独立 dim 行，位于脚本行之后、hints 行之前；字段缺失 / 换 bus 清空缓存。`/claude-tui off` 恢复宿主 stock footer，不自动交回 core（core 只在 session_start 尝试安装 modes footer）。
 - **pi-subagents**：底栏（Fleet roster）经 `pi-subagents:presentation:v1:*` 事件族接管绘制——`SubagentPresentationBridge` 在 session_start probe / 注册 `drawCcFleetFrame`，宿主侧投影只读 frame、校验 layout、失败自动回退原生并去重诊断；`/claude-tui off` 撤回 adapter 即恢复原生。工具行走原有 resolver 决策（auto 让路 / `/claude-tools on` 强制）。
-- **子代理镜像（Inspect）**：与 Rex 插件 `pi-rex-inspector` 的契约。插件在 `<agent dir>/git/**/@georgedong32/pi-claude-code-tui` 发现含 `mirror/` 的本包后，用父会话同一个 pi 起镜像 pane，并以 `--env` 传 `PI_CODING_AGENT_DIR`、`CC_MIRROR_ASYNC_DIR`、`CC_MIRROR_INDEX`、`CC_MIRROR_ALLOW_STEER`、`CC_MIRROR_ALLOW_STOP`、`CC_MIRROR_FORK_DIR`；找不到本包就回退 pi-subagents 自带的 runner。steer / stop 经 pi-subagents 的 `requestAsyncSteer` / `requestAsyncStop` 写入（按 fork 内的模块路径动态 import，import 不到即只读）。
+- **子代理镜像（Inspect）**：契约是「外部停靠」（`lib/external-dock.ts`，law 在 `test/external-dock.oracle.ts`）。镜像启动时在 globalThis 上发布 `{ version: 1, instance, renderStatus, renderFooter }`；本包的 `ReplicaSession` 画状态行和底栏前先问它——有就画它给的行、不启动 statusline 脚本；没有、版本不对、或它抛了，就和没有停靠时一模一样（抛了记一行诊断）。停靠拿到的 `requestRender` 通到本会话的 TUI。Rex 插件 `pi-rex-inspector` 在 `<agent dir>/git/**/@georgedong32/pi-claude-code-tui` 发现含 `mirror/` 的本包后，用父会话同一个 pi 起镜像 pane，并以 `--env` 传 `PI_CODING_AGENT_DIR`、`CC_MIRROR_ASYNC_DIR`、`CC_MIRROR_INDEX`、`CC_MIRROR_ALLOW_STEER`、`CC_MIRROR_ALLOW_STOP`、`CC_MIRROR_FORK_DIR`；找不到本包就回退 pi-subagents 自带的 runner。steer / stop 经 pi-subagents 的 `requestAsyncSteer` / `requestAsyncStop` 写入（按 fork 内的模块路径动态 import，import 不到即只读）。
 - **槽位共存**：头图 / 编辑器槽位后写者胜；与其余 TUI 套件同用时建议本包排在 packages 列表后面。
 
 ## 8. 运行时约束（为什么代码长这样）
@@ -98,6 +99,7 @@ runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_e
 - **prototype adapter 的 degrade 重放**：`PrototypeMethodAdapter` 的包装在 body 抛错时会用实参重放原方法（render 路径不可抛，只能回退）→ 任何带副作用的 original 调用必须是 body 的最后一步，否则失败路径会双份执行（如聊天重复 append）。唯一例外 `cc-skill-order.ts`：它必须在 original 之前改写消息顺序，所以接受失败时的重放语义。
 - **子任务是另一个进程**：它的会话只有它能写，所以镜像是第二个 pi 的只读 tail，发消息走 pi-subagents 的控制通道，而不是打开同一个会话（两个写者会撞 lease）。子任务在一个长工具调用里时，要等工具返回才读到 steer，提示行因此显示未读的 steer 数。
 - **镜像里的按键与重绘**：pi 先派发内置斜杠命令，之后才轮到扩展的 `input` 事件，所以镜像在 `onTerminalInput` 里按编辑器文本拒绝其余命令的回车。ctrl+o 用 pi 给 entry renderer 的 `expanded` 选项：pi 每次 `invalidate` 都重调渲染器重建内层组件，所以行在渲染时读状态，不做组件登记。
+- **外部停靠为什么长这样**：jiti `moduleCache: false` 下扩展各是独立模块实例，globalThis 是唯一共享的对象，所以契约是一个带版本号的符号键而不是 import；会话只认版本号，别的都不看（`instance` 只给撤回用）。建不建 statusline runner 在 setup 时决定，所以镜像在扩展工厂里就发布，早于任何 `session_start`。停靠抛异常由会话接住、改画自己的行，并经 `diag` 记一行——渲染路径不可抛，也不写 stdio。会话 disable 后 TUI 句柄为空，停靠留下的 `requestRender` 必须能安全调用，否则镜像的定时器里会抛。
 
 ## 9. 主题
 
@@ -109,6 +111,7 @@ runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_e
 - golden 逐字节钉住 `cc-rows` 的渲染输出（identity / recording 两种 theme），是渲染改动的等价网；字节同步测试钉住默认 statusline 脚本。
 - 联合测试在 sibling `pi-claude-code-core` 存在时才跑，否则 skip。
 - `docs/manual-verification.md` 覆盖自动化测不到的视觉行为。
+- oracle（`@tanstack/oracles`，`pnpm run gaps`）：`cc-status-line`、`statusline`、`pi-proto-adapter`、`subagent-presentation`、`replica-session`，以及管外部停靠的 `test/external-dock.oracle.ts`（`readExternalDock` / `publishExternalDock` / `clearExternalDock` / `ReplicaSession.dockedRows` / `ReplicaSession.ensureStatuslineRunner`）。
 
 ## 11. 历史设计文档
 

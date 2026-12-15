@@ -1,7 +1,11 @@
-import { truncateToWidth, wrapTextWithAnsi, type MarkdownTheme } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type MarkdownTheme } from "@earendil-works/pi-tui";
 
 import { expandKeyHint, thinkingToggleHint } from "./cc-style.ts";
 import type { CCTheme } from "./cc-rows.ts";
+import { buildStatusRightGroup, SPINNER_FRAMES, statusRowLayout } from "./cc-status-line.ts";
+import { formatDuration } from "./format.ts";
+import { SPINNER_TICK_MS, shimmerSegments, glimmerIndexAt } from "./spinner-shimmer.ts";
+import type { MirrorDockView } from "./cc-mirror-session.ts";
 
 type FullTheme = CCTheme & { italic(s: string): string; underline(s: string): string; strikethrough(s: string): string };
 
@@ -37,20 +41,47 @@ export const mirrorThinkingRows = (theme: CCTheme, text: string, expanded: boole
 	return [head, ...wrapTextWithAnsi(text, Math.max(1, width - 2)).map((line) => truncateToWidth(theme.fg("dim", `  ${line}`), width, "…"))];
 };
 
-export interface MirrorHintInfo {
-	title: string;
-	state: string;
-	steerPending: number;
-	canSteer: boolean;
-	canStop: boolean;
+/** What the main session knows about its own model, looked up for the child's. */
+export interface MirrorModelInfo {
+	label: string;
+	contextWindow: number;
 }
 
-export const mirrorHintRow = (theme: CCTheme, info: MirrorHintInfo, width: number): string => {
-	const parts = ["⎿ mirror", info.title, info.state];
-	if (info.steerPending > 0) parts.push(`${info.steerPending} steer${info.steerPending === 1 ? "" : "s"} pending`);
-	if (info.canSteer) parts.push("Enter steers", "option+enter queues");
-	if (info.canStop) parts.push("/stop");
-	if (!info.canSteer && !info.canStop) parts.push("read-only");
+/** The status row the main session would draw for the child: its turn on the left, its model and usage on the right. */
+export const mirrorStatusRow = (theme: CCTheme, view: MirrorDockView, model: MirrorModelInfo | undefined, width: number, now: number): string[] => {
+	const dim = (s: string): string => theme.fg("dim", s);
+	const accent = (s: string): string => theme.fg("accent", s);
+	const suffix = view.steerPending > 0 ? ` · ${view.steerPending} steer${view.steerPending === 1 ? "" : "s"} pending` : !view.canSteer && !view.canStop ? " · read-only" : "";
+	let left: string;
+	if (view.phase === "running" || view.phase === "queued") {
+		const elapsed = view.elapsedMs ?? 0;
+		const frame = SPINNER_FRAMES[Math.floor(now / SPINNER_TICK_MS) % SPINNER_FRAMES.length]!;
+		const verbText = `${view.phase === "queued" ? "Queued" : view.verb}…`;
+		const seg = shimmerSegments(verbText, glimmerIndexAt(elapsed, visibleWidth(verbText)));
+		const painted = (seg.before ? accent(seg.before) : "") + (seg.shimmer ? theme.fg("borderAccent", seg.shimmer) : "") + (seg.after ? accent(seg.after) : "");
+		left = `${accent(frame)} ${painted} ${dim(`(${formatDuration(elapsed)}${suffix})`)}`;
+	} else if (view.phase === "terminal") left = dim(`✻ Run ${view.stateLabel} · ${formatDuration(view.runMs ?? 0)}${suffix}`);
+	else if (view.phase === "unavailable") left = dim(`✻ Status unavailable${suffix}`);
+	else left = view.lastTurnLine ? dim(`${view.lastTurnLine}${suffix}`) : "";
+	const right = buildStatusRightGroup({
+		model: model?.label ?? view.model?.id ?? "subagent",
+		effort: view.effort,
+		used: view.usage.context,
+		contextWindow: model?.contextWindow ?? 0,
+		cost: view.usage.cost,
+		pct: undefined,
+		muted: (s) => theme.fg("muted", s),
+		dim,
+		sep: theme.fg("dim", "│"),
+	});
+	return statusRowLayout(left, right, width);
+};
+
+/** The keys that do something in the mirror, in the footer's own words. */
+export const mirrorFooterRow = (theme: CCTheme, view: Pick<MirrorDockView, "canSteer" | "canStop">, width: number): string => {
+	const parts = view.canSteer ? ["enter steer", "opt+enter queue"] : [];
+	if (view.canStop) parts.push("/stop");
+	if (!view.canSteer && !view.canStop) parts.unshift("read-only");
 	parts.push(`${thinkingToggleHint()} thinking`, `${expandKeyHint()} tools`, "ctrl+d quit");
 	return truncateToWidth(theme.fg("dim", parts.join(" · ")), Math.max(1, width), "…");
 };

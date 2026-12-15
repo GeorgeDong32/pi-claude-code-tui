@@ -28,6 +28,8 @@ import { buildStatuslineJson, StatuslineRunner, type StatuslineSource } from "./
 import { InProcessStatusline } from "./statusline-inprocess.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "./statusline-default-script.ts";
 import { buildCompletionLine, formatModelLabel } from "./format.ts";
+import { readExternalDock } from "./external-dock.ts";
+import { pickCompletionVerb } from "./spinner-verbs.ts";
 import { diag } from "./diag.ts";
 import { PiStartupHeader, type HeaderDataGetters } from "./pi-startup-header.ts";
 import { UsageTracker, type UsageObservationPoint } from "./status-snapshot.ts";
@@ -133,12 +135,6 @@ export interface ReplicaSessionDeps {
 
 type SessionState = "inactive" | "enabling" | "active" | "disposing";
 
-const TURN_COMPLETION_VERBS = [
-	"Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked",
-];
-
-const randomOf = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
-
 export class ReplicaSession {
 	private readonly coreBus: CoreBusClient;
 	private readonly footerChannel: CoreFooterChannel;
@@ -218,7 +214,7 @@ export class ReplicaSession {
 			requestRender: () => this.dockTui?.requestRender(),
 			isEnabled: () => this.enabled,
 			pickRunVerb: deps.pickRunVerb ?? ((): string => "Working"),
-			pickCompletionVerb: deps.pickCompletionVerb ?? (() => randomOf(TURN_COMPLETION_VERBS)),
+			pickCompletionVerb: deps.pickCompletionVerb ?? pickCompletionVerb,
 			completionLine: buildCompletionLine,
 		});
 	}
@@ -691,6 +687,8 @@ export class ReplicaSession {
 	): string[] {
 		try {
 			this.dockTui = tui as { requestRender: (force?: boolean) => void } | null;
+			const docked = this.dockedRows("status", width, theme as StatusTheme);
+			if (docked) return docked;
 			this.coreBus.retry();
 			const rows = renderStatusFrame(this.collectFrame(width, theme as StatusTheme), theme as StatusTheme);
 			this.lastGoodStatusRows = rows;
@@ -706,9 +704,9 @@ export class ReplicaSession {
 	private setFooterLine(ui: UiSlots, includeHints: boolean): void {
 		ui.setWidget(
 			"cc-footer",
-			(_tui: unknown, theme: unknown) => ({
+			(tui: unknown, theme: unknown) => ({
 				invalidate() {},
-				render: (width: number): string[] => this.renderFooterRows(width, theme as never, includeHints),
+				render: (width: number): string[] => this.renderFooterRows(width, theme as never, includeHints, tui),
 			}),
 			{ placement: "belowEditor" },
 		);
@@ -718,8 +716,12 @@ export class ReplicaSession {
 		width: number,
 		theme: { fg(c: string, s: string): string; bold(s: string): string },
 		includeHints: boolean,
+		tui?: unknown,
 	): string[] {
 		try {
+			if (tui !== undefined) this.dockTui = tui as { requestRender: (force?: boolean) => void } | null;
+			const docked = this.dockedRows("footer", width, theme as StatusTheme);
+			if (docked) return docked;
 			this.coreBus.retry();
 			if (width !== this.statuslineWidth) {
 				this.statuslineWidth = width;
@@ -743,6 +745,19 @@ export class ReplicaSession {
 				return [];
 			},
 		}));
+	}
+
+	/** The rows a published external dock draws in place of `kind`; undefined when there is none, or when it threw and the session draws its own. */
+	private dockedRows(kind: "status" | "footer", width: number, theme: StatusTheme): string[] | undefined {
+		const dock = readExternalDock();
+		const render = kind === "status" ? dock?.renderStatus : dock?.renderFooter;
+		if (!render) return undefined;
+		try {
+			return render(width, theme, { requestRender: () => this.dockTui?.requestRender() });
+		} catch (error) {
+			diag.warn(`[claude-tui] the external dock failed to draw the ${kind} row: ${error instanceof Error ? error.message : String(error)}`);
+			return undefined;
+		}
 	}
 
 	// Side-effect free: the wrappers above own dockTui, coreBus.retry() and the
@@ -800,6 +815,7 @@ export class ReplicaSession {
 	}
 
 	private ensureStatuslineRunner(): void {
+		if (readExternalDock()?.renderFooter) return;
 		if (!this.statuslineOn() || this.statuslineSource) return;
 		const command = this.statuslineCommand();
 		// pi never chdir()s: the session cwd (ui.cwd) and the process cwd are different directories.
