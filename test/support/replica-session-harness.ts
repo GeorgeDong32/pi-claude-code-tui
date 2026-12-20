@@ -180,7 +180,7 @@ export interface Harness {
 	deps: {
 		events: string[];
 		tools: Array<{ name: string; sourceInfo?: { source?: string } }>;
-		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; disposed: number; requests: Array<[string, number]>; onUpdate: (() => void) | null; lines: string[]; persistentError: boolean };
+		statusline: { created: string[]; createdInProcess: number; createdCwds: string[]; createdShellPaths: Array<string | undefined>; disposed: number; requests: Array<[string, number]>; onUpdate: (() => void) | null; lines: string[]; persistentError: boolean };
 		silence: number;
 		boomBus?: boolean;
 		boomPatches?: boolean;
@@ -202,7 +202,7 @@ export interface Harness {
 	setBranch(entries: unknown[]): void;
 }
 
-export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
+export const setupSession = (over: { shellPath?: string; bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -240,7 +240,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 		timeline.push(event);
 		depEvents.push(event);
 	};
-	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null, lines: [] as string[], persistentError: false };
+	const statusline = { created: [] as string[], createdInProcess: 0, createdCwds: [] as string[], createdShellPaths: [] as Array<string | undefined>, disposed: 0, requests: [] as Array<[string, number]>, onUpdate: null as (() => void) | null, lines: [] as string[], persistentError: false };
 	const inputs: SlotInputs = { branch: [] };
 	const tools = over.owner
 		? [{ name: "read", sourceInfo: { source: over.owner } }]
@@ -287,6 +287,7 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			},
 			getThinkingLevel: () => "medium",
 		},
+		shellPathOf: () => over.shellPath,
 		uiOf: (ctx) => {
 			// Tests pass the prebuilt slots (or an rpc variant).
 			return (ctx as { slots?: UiSlots }).slots ?? (ctx as UiSlots);
@@ -353,10 +354,11 @@ export const setupSession = (over: { bareStatusline?: boolean; prefs?: string; o
 			h.deps.silence++;
 			return over.silenceResult ?? true;
 		},
-		statuslineFactory: (command, cwd) => {
+		statuslineFactory: (command, cwd, shellPath) => {
 			if (h.deps.faults.delete("statusline")) boom("statusline factory");
 			statusline.created.push(command);
 			statusline.createdCwds.push(cwd);
+			statusline.createdShellPaths.push(shellPath);
 			return {
 				setOnUpdate: (cb: () => void) => {
 					statusline.onUpdate = cb;

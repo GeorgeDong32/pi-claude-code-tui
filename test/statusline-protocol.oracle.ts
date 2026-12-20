@@ -1,6 +1,6 @@
 /*
 This oracle owns the statusline protocol: the JSON the package hands a statusline script and the
-runner that feeds it, built the way the session builds it, from a command and a cwd alone. It owns
+runner that feeds it, built the way the session builds it, from a command, a cwd and a shellPath. It owns
 `extensions/lib/statusline.ts#buildStatuslineJson` and
 `extensions/lib/statusline.ts#StatuslineRunner.constructor` — with the constructor, the defaults it
 falls back to, the real scheduler and the real spawn.
@@ -15,7 +15,11 @@ Laws:
   when the window is positive, else 0; `remaining_percentage`, its complement to 100; and
   `pi.cost_usd`, `pi.effort` ("" when none) and `pi.provider` ("" when none).
 - runner-defaults: For every request to a runner built from a command and a cwd, the script runs
-  once, 250 ms after the request, under `bash -c` in that cwd with the JSON on stdin,
+  once, 250 ms after the request, under the shell pi resolves for its own shell tool (the
+  session's `shellPath`, else the platform's bash) with `-c`, in that cwd with the JSON on stdin;
+  a Windows bash takes the command from `PI_BASH_COMMAND` as pi's runner hands it one, the WSL
+  launcher takes it by argument (stdin is the script's input), and a shell that cannot be resolved
+  fails the run like a spawn error, starting nothing;
   `OVERRIDE_TERM_WIDTH` set to the row width and stderr dropped; its stdout, cut to four lines and
   64 KiB, becomes the lines; a script still running 2 s after launch is stopped and the lines stay
   as they were; a request that repeats what is already displayed withdraws a respawn scheduled
@@ -61,10 +65,11 @@ whose chunks the driver sizes.
 */
 
 import { differs, oracleProperty, pass, violation, type FixedHistory, type GeneratedHistories, type Observation } from "@tanstack/oracles";
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
+import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "@earendil-works/pi-coding-agent";
 import { buildStatuslineJson, StatuslineRunner, type RunnerScheduler, type SpawnFn } from "../extensions/lib/statusline.ts";
 
 const value = (obs: ReadonlyArray<Observation>, checkpoint: string): unknown => obs.find((o) => o.checkpoint === checkpoint)?.value;
@@ -222,11 +227,14 @@ type Script = "echo-stdin" | "six-lines" | "big-output" | "hangs" | "real-place"
 type Listener = (...args: never[]) => void;
 const fire = (l: Listener, ...args: unknown[]): void => (l as (...a: unknown[]) => void)(...args);
 
+type Shell = "pi" | "own" | "missing" | "win-env" | "wsl-stdin";
+
 interface History {
 	script: Script;
 	width: number;
 	cwd: "own" | "process" | "none";
 	withdraw: boolean;
+	shell: Shell;
 }
 
 interface Timer {
@@ -242,6 +250,8 @@ interface Plan {
 	h: History;
 	command: string;
 	cwd: string | undefined;
+	shellPath: string | undefined;
+	shell: ShellConfig | undefined;
 	states: string[];
 }
 
@@ -256,6 +266,8 @@ interface Seen {
 	spawnCwd: string | null;
 	spawnWidth: number | null;
 	spawnArgs: string[] | null;
+	shell: string | null;
+	commandVar: string | null;
 	killed: string[];
 }
 
@@ -270,6 +282,8 @@ interface Expected {
 	spawnCwd: string | null;
 	spawnWidth: number | null;
 	spawnArgs: string[] | null;
+	shell: string | null;
+	commandVar: string | null;
 }
 
 const isReal = (s: Script): boolean => s === "real-place" || s === "real-noisy";
@@ -283,24 +297,41 @@ const COMMANDS: Record<Script, string> = {
 };
 const LONG_LINE = "x".repeat(29999);
 
-const runnerArbitrary: fc.Arbitrary<History> = fc.record({
-	script: fc.constantFrom<Script>("echo-stdin", "six-lines", "big-output", "hangs", "real-place", "real-noisy"),
-	width: fc.integer({ min: 1, max: 400 }),
-	cwd: fc.constantFrom<History["cwd"]>("own", "process", "none"),
-	withdraw: fc.boolean(),
-});
+// A shell of the user's own: a link to the platform's bash under a fixed name, so the runner's choice is a value.
+const OWN_SHELL_DIR = join(realpathSync(tmpdir()), "cc-tui-statusline-shell");
+const OWN_SHELL = join(OWN_SHELL_DIR, "bash");
+const MISSING_SHELL = join(OWN_SHELL_DIR, "missing");
+const shellArbitrary = fc.constantFrom<Shell>("pi", "pi", "own", "missing", "win-env", "wsl-stdin");
+// A real script runs in the platform's shell alone: the Windows shells here are names, not files.
+const runnerArbitrary: fc.Arbitrary<History> = fc
+	.record({
+		script: fc.constantFrom<Script>("echo-stdin", "six-lines", "big-output", "hangs", "real-place", "real-noisy"),
+		width: fc.integer({ min: 1, max: 400 }),
+		cwd: fc.constantFrom<History["cwd"]>("own", "process", "none"),
+		withdraw: fc.boolean(),
+		shell: shellArbitrary,
+	})
+	.filter((h) => !isReal(h.script) || h.shell === "pi");
 
-const runnerBase: History = { script: "echo-stdin", width: 80, cwd: "process", withdraw: false };
+const runnerBase: History = { script: "echo-stdin", width: 80, cwd: "process", withdraw: false, shell: "pi" };
 
 const runnerStates = (h: History): string[] => {
 	const s: string[] = [h.script, h.cwd === "own" ? "own-cwd" : h.cwd === "process" ? "process-cwd" : "none"];
 	if (h.withdraw && h.script === "echo-stdin") s.push("withdraw");
+	if (h.shell !== "pi") s.push("shell-" + h.shell);
 	return s;
 };
 
 const runnerResolve = (h: History): Plan => ({
 	h,
 	command: COMMANDS[h.script],
+	shellPath: h.shell === "own" ? OWN_SHELL : h.shell === "missing" ? MISSING_SHELL : undefined,
+	shell:
+		h.shell === "win-env"
+			? { shell: "C:/Git/bin/bash.exe", args: ["-c", "eval -- \"$PI_BASH_COMMAND\""], commandTransport: "env" }
+			: h.shell === "wsl-stdin"
+				? { shell: "C:/Windows/System32/bash.exe", args: ["-s"], commandTransport: "stdin" }
+				: undefined,
 	cwd: h.cwd === "own" ? join(realpathSync(tmpdir()), "cc-tui-statusline-" + h.script) : h.cwd === "none" ? undefined : PROCESS_CWD,
 	states: runnerStates(h),
 });
@@ -310,29 +341,36 @@ const inputOf = (h: History, tag = "input"): string => JSON.stringify({ [tag]: h
 const runnerModel = (plan: Plan): Expected => {
 	const { h } = plan;
 	const lines =
-		h.script === "echo-stdin"
-			? [inputOf(h)]
-			: h.script === "six-lines"
-				? ["1", "2", "3", "4"]
-				: h.script === "big-output"
-					? [LONG_LINE, LONG_LINE]
-					: h.script === "real-place"
-						? [String(h.width), plan.cwd ?? PROCESS_CWD, inputOf(h)]
-						: h.script === "real-noisy"
-							? ["out"]
-							: [];
+		h.shell === "missing"
+			? []
+			: h.script === "echo-stdin"
+				? [inputOf(h)]
+				: h.script === "six-lines"
+					? ["1", "2", "3", "4"]
+					: h.script === "big-output"
+						? [LONG_LINE, LONG_LINE]
+						: h.script === "real-place"
+							? [String(h.width), plan.cwd ?? PROCESS_CWD, inputOf(h)]
+							: h.script === "real-noisy"
+								? ["out"]
+								: [];
 	const withdraw = h.withdraw && h.script === "echo-stdin";
+	const real = isReal(h.script);
+	// A shell that cannot be resolved starts nothing: no script, no deadline.
+	const unresolved = h.shell === "missing";
 	return {
 		lines,
 		persistentError: false,
-		spawns: isReal(h.script) ? null : 1,
-		delays: h.script === "hangs" ? [250, 2000, 750] : withdraw ? [250, 2000, 250] : [250, 2000],
-		clearedAtLeast: withdraw ? 2 : 1,
+		spawns: real ? null : unresolved ? 0 : 1,
+		delays: unresolved ? [250] : h.script === "hangs" ? [250, 2000, 750] : withdraw ? [250, 2000, 250] : [250, 2000],
+		clearedAtLeast: unresolved ? 0 : withdraw ? 2 : 1,
 		timersUnrefd: true,
-		stdin: isReal(h.script) ? null : inputOf(h),
-		spawnCwd: isReal(h.script) ? null : (plan.cwd ?? PROCESS_CWD),
-		spawnWidth: isReal(h.script) ? null : h.width,
-		spawnArgs: isReal(h.script) ? null : ["-c", plan.command],
+		stdin: real || unresolved ? null : inputOf(h),
+		spawnCwd: real || unresolved ? null : (plan.cwd ?? PROCESS_CWD),
+		spawnWidth: real || unresolved ? null : h.width,
+		spawnArgs: real || unresolved ? null : h.shell === "win-env" ? plan.shell!.args : ["-c", plan.command],
+		shell: real || unresolved ? null : h.shell === "own" ? OWN_SHELL : h.shell === "pi" ? getShellConfig().shell : plan.shell!.shell,
+		commandVar: h.shell === "win-env" ? plan.command : null,
 	};
 };
 
@@ -349,7 +387,7 @@ const runRunner = async (plan: Plan, observe: (checkpoint: string, value: unknow
 	for (const s of plan.states) observe("reach", s);
 	if (plan.cwd?.includes("cc-tui-statusline-")) mkdirSync(plan.cwd, { recursive: true });
 	const timers: Timer[] = [];
-	const seen: Seen = { lines: [], persistentError: false, spawns: 0, delays: [], cleared: 0, timersUnrefd: true, stdin: null, spawnCwd: null, spawnWidth: null, spawnArgs: null, killed: [] };
+	const seen: Seen = { lines: [], persistentError: false, spawns: 0, delays: [], cleared: 0, timersUnrefd: true, stdin: null, spawnCwd: null, spawnWidth: null, spawnArgs: null, shell: null, commandVar: null, killed: [] };
 	const scheduler: RunnerScheduler = {
 		setTimeout: (fn, ms) => {
 			const t: Timer = { fn, ms, cancelled: false, fired: false, unrefd: false, unref: () => void (t.unrefd = true) };
@@ -366,6 +404,8 @@ const runRunner = async (plan: Plan, observe: (checkpoint: string, value: unknow
 	const spawnListeners: Record<string, Listener[]> = {};
 	const spawnFn: SpawnFn = (command, args, options) => {
 		seen.spawns++;
+		seen.shell = command;
+		seen.commandVar = options.env?.[SHELL_COMMAND_ENV_VAR] ?? null;
 		seen.spawnArgs = args;
 		seen.spawnCwd = options.cwd ?? null;
 		seen.spawnWidth = Number(options.env?.OVERRIDE_TERM_WIDTH);
@@ -386,7 +426,13 @@ const runRunner = async (plan: Plan, observe: (checkpoint: string, value: unknow
 	const emit = (event: string, ...args: unknown[]): void => {
 		for (const l of [...(spawnListeners[event] ?? [])]) fire(l, ...args);
 	};
-	const runner = new StatuslineRunner(isReal(h.script) ? { command: plan.command, cwd: plan.cwd, scheduler } : { command: plan.command, cwd: plan.cwd, scheduler, spawnFn });
+	if (h.shell === "own") {
+		mkdirSync(OWN_SHELL_DIR, { recursive: true });
+		rmSync(OWN_SHELL, { force: true });
+		symlinkSync(getShellConfig().shell, OWN_SHELL);
+	}
+	const shellOptions = { shellPath: plan.shellPath, shell: plan.shell };
+	const runner = new StatuslineRunner(isReal(h.script) ? { command: plan.command, cwd: plan.cwd, scheduler, ...shellOptions } : { command: plan.command, cwd: plan.cwd, scheduler, spawnFn, ...shellOptions });
 	let updated: () => void = () => {};
 	const settled = new Promise<void>((resolve) => {
 		updated = resolve;
@@ -440,9 +486,13 @@ const runnerHistories: GeneratedHistories<History> = {
 	fixedSeeds: [4],
 	bases: 1,
 	drawnBases: 0,
-	states: ["echo-stdin", "six-lines", "big-output", "hangs", "real-place", "real-noisy", "own-cwd", "process-cwd", "none", "withdraw"],
+	states: ["echo-stdin", "six-lines", "big-output", "hangs", "real-place", "real-noisy", "own-cwd", "process-cwd", "none", "withdraw", "shell-own", "shell-missing", "shell-win-env", "shell-wsl-stdin"],
 	constructed: [
 		{ name: "stdin echoed", enters: ["echo-stdin", "process-cwd"], build: (): History => runnerBase },
+		{ name: "a shellPath of the user's own", enters: ["echo-stdin", "process-cwd", "shell-own"], build: (): History => ({ ...runnerBase, shell: "own" }) },
+		{ name: "a shell that cannot be resolved", enters: ["echo-stdin", "process-cwd", "shell-missing"], build: (): History => ({ ...runnerBase, shell: "missing" }) },
+		{ name: "a Windows bash taking the command from the environment", enters: ["echo-stdin", "process-cwd", "shell-win-env"], build: (): History => ({ ...runnerBase, shell: "win-env" }) },
+		{ name: "the WSL launcher fed on stdin", enters: ["echo-stdin", "process-cwd", "shell-wsl-stdin"], build: (): History => ({ ...runnerBase, shell: "wsl-stdin" }) },
 		{ name: "no cwd given", enters: ["echo-stdin", "none"], build: (): History => ({ ...runnerBase, cwd: "none" }) },
 		{ name: "six lines", enters: ["six-lines"], build: (): History => ({ ...runnerBase, script: "six-lines" }) },
 		{ name: "three lines of 30 kB", enters: ["big-output"], build: (): History => ({ ...runnerBase, script: "big-output" }) },
@@ -462,7 +512,7 @@ oracleProperty<History, Expected, Plan>({
 	id: "runner-defaults",
 	law: {
 		statement:
-			"For every request to a runner built from a command and a cwd, the script runs once, 250 ms after the request, under `bash -c` in that cwd with the JSON on stdin, `OVERRIDE_TERM_WIDTH` set to the row width and stderr dropped; its stdout, cut to four lines and 64 KiB, becomes the lines; a script still running 2 s after launch is stopped and the lines stay as they were; a request that repeats what is already displayed withdraws a respawn scheduled for another input.",
+			"For every request to a runner built from a command and a cwd, the script runs once, 250 ms after the request, under the shell pi resolves for its own shell tool (the session's shellPath, else the platform's bash) with `-c`, in that cwd with the JSON on stdin, `OVERRIDE_TERM_WIDTH` set to the row width and stderr dropped; a Windows bash takes the command from PI_BASH_COMMAND as pi's runner hands it one, the WSL launcher takes it by argument (stdin is the script's input), and a shell that cannot be resolved fails the run like a spawn error, starting nothing; its stdout, cut to four lines and 64 KiB, becomes the lines; a script still running 2 s after launch is stopped and the lines stay as they were; a request that repeats what is already displayed withdraws a respawn scheduled for another input.",
 		authority:
 			"README › Status line (\"Commands have a two-second timeout and output is limited to four lines\"); docs/ARCHITECTURE.md §5; test/statusline.test.ts, `runner: spawns in the cwd it was built for …` and `runner: spawns bash -c with JSON on stdin and OVERRIDE_TERM_WIDTH`.",
 		limits: "The error line after three failures and the in-flight merging are test/statusline.test.ts's. A fake child voices the fake scripts, so their output arrives in chunks the driver sizes; a real pipe's chunk boundaries are the OS's.",
@@ -487,7 +537,9 @@ oracleProperty<History, Expected, Plan>({
 			differs("stdin", "runner-defaults", seen.stdin, expected.stdin, "the script's stdin") ??
 			(expected.spawnCwd === null ? undefined : differs("spawnCwd", "runner-defaults", seen.spawnCwd, expected.spawnCwd, "the script's cwd")) ??
 			(expected.spawnWidth === null ? undefined : differs("spawnWidth", "runner-defaults", seen.spawnWidth, expected.spawnWidth, "OVERRIDE_TERM_WIDTH")) ??
-			(expected.spawnArgs === null ? undefined : differs("spawnArgs", "runner-defaults", seen.spawnArgs, expected.spawnArgs, "the bash arguments")) ??
+			(expected.spawnArgs === null ? undefined : differs("spawnArgs", "runner-defaults", seen.spawnArgs, expected.spawnArgs, "the shell arguments")) ??
+			differs("shell", "runner-defaults", seen.shell, expected.shell, "the shell") ??
+			differs("commandVar", "runner-defaults", seen.commandVar, expected.commandVar, "the command in the environment") ??
 			pass
 		);
 	},
@@ -497,6 +549,20 @@ oracleProperty<History, Expected, Plan>({
 			law: "runner-defaults",
 			history: { constructed: "six lines" },
 			corrupt: (trace) => withSeen(trace, (s) => ({ ...s, lines: [...s.lines, "5"] })),
+			driver: runnerDriver,
+		},
+		{
+			name: "a bare bash on PATH is rejected",
+			law: "runner-defaults",
+			history: { constructed: "a shellPath of the user's own" },
+			corrupt: (trace) => withSeen(trace, (s) => ({ ...s, shell: "bash" })),
+			driver: runnerDriver,
+		},
+		{
+			name: "the command left in the arguments of a Windows bash is rejected",
+			law: "runner-defaults",
+			history: { constructed: "a Windows bash taking the command from the environment" },
+			corrupt: (trace) => withSeen(trace, (s) => ({ ...s, spawnArgs: [...s.spawnArgs!, "cat"], commandVar: null })),
 			driver: runnerDriver,
 		},
 		{

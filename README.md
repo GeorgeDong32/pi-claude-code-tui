@@ -137,6 +137,10 @@ with instant refresh on tracked edits. The only visible difference to the
 script: an untracked file's `±N` count may lag up to 10s. If Bash and jq are
 installed you can still force the original script path for comparison:
 set `"statusLine": {"forceScript": true}` in `~/.pi/agent/claude-tui.json`.
+A custom command runs in the shell pi resolves for its own shell tool —
+your `shellPath` in `settings.json`, else the platform's bash — so on
+Windows it runs in Git Bash (pi's bundled one when `shellPath` points at
+it), never in the WSL launcher that a bare `bash` on PATH may be.
 
 The default layout shows the directory, Git branch and dirty-file count,
 model, context usage, and cost. It drops segments as terminal width decreases.

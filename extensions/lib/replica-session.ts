@@ -60,6 +60,16 @@ export interface UiSlots {
 }
 
 export type UiSlotsOf = (ctx: unknown) => UiSlots;
+export type ShellPathOf = (ctx: unknown) => string | undefined;
+
+/** The `shellPath` of pi's effective settings, read defensively: the statusline script runs in that shell, as pi's own shell tool does. */
+export const shellPathOf: ShellPathOf = (ctx) => {
+	const getSettings = (ctx as { getSettings?: unknown } | null)?.getSettings;
+	if (typeof getSettings !== "function") return undefined;
+	const settings = (getSettings as () => unknown).call(ctx) as { shellPath?: unknown } | null | undefined;
+	const shellPath = settings?.shellPath;
+	return typeof shellPath === "string" && shellPath !== "" ? shellPath : undefined;
+};
 
 // The one ctx → UiSlots mapping: reads the pi context shape defensively so the
 // session never touches a raw ctx itself.
@@ -113,6 +123,7 @@ export interface SessionPatches {
 export interface ReplicaSessionDeps {
 	pi: SessionPiSubset;
 	uiOf?: UiSlotsOf;
+	shellPathOf?: ShellPathOf;
 	coreBus?: CoreBusClient;
 	obsAdapter: ObsAdapter;
 	bridge: SessionBridge;
@@ -120,7 +131,7 @@ export interface ReplicaSessionDeps {
 	prefsPath: string;
 	noticeCenter?: NoticeCenter;
 	noticeChip?: (theme: { fg(c: string, s: string): string; bold(s: string): string }) => string;
-	statuslineFactory?: (command: string, cwd: string) => StatuslineRunner;
+	statuslineFactory?: (command: string, cwd: string, shellPath: string | undefined) => StatuslineRunner;
 	inProcessStatuslineFactory?: (cwd: string) => StatuslineSource;
 	readHostState?: (input: HostStateInput) => HostState;
 	editorFactory?: (tui: unknown, theme: unknown, keybindings: unknown, cursorOpen: string) => CodexStyleEditor;
@@ -155,6 +166,7 @@ export class ReplicaSession {
 	private currentContextWindow = 0;
 	private headerModelLabel = "Default model";
 	private headerCwd = process.cwd();
+	private shellPath: string | undefined;
 	private activeEditor: CodexStyleEditor | null = null;
 	private dockTui: { requestRender: (force?: boolean) => void } | null = null;
 	private statuslineSource: StatuslineSource | null = null;
@@ -174,13 +186,14 @@ export class ReplicaSession {
 
 	private readonly runState: RunStateMachine;
 	private readonly usageTracker = new UsageTracker();
-	private readonly deps: Required<Pick<ReplicaSessionDeps, "silenceIndicator" | "uiOf">> & ReplicaSessionDeps;
+	private readonly deps: Required<Pick<ReplicaSessionDeps, "silenceIndicator" | "uiOf" | "shellPathOf">> & ReplicaSessionDeps;
 	private lastSeenCoreUsage: HostState["usageCore"] | null = null;
 
 	constructor(deps: ReplicaSessionDeps) {
 		this.deps = {
 			silenceIndicator: silenceNativeCompactionIndicator,
 			uiOf: uiSlotsOf,
+			shellPathOf,
 			...deps,
 		};
 		this.footerChannel = createFooterChannel(() => this.requestRender());
@@ -287,6 +300,7 @@ export class ReplicaSession {
 		if (ui.mode !== "tui") return;
 		this.release(ui);
 		this.ui = ui;
+		this.shellPath = this.deps.shellPathOf(ctx);
 		try {
 			this.setup(ui);
 		} catch (error) {
@@ -371,7 +385,7 @@ export class ReplicaSession {
 		this.applyFooterMode(ui);
 		this.applyWorking(ui);
 		this.applyThinkingLook(ui);
-		this.ensureStatuslineRunner();
+		this.ensureStatuslineRunner(this.shellPath);
 		if (this.statuslineWidth > 0) this.refreshStatusline();
 		this.sessionState = "active";
 	}
@@ -589,7 +603,7 @@ export class ReplicaSession {
 		}
 		savePrefs({ statusLine: this.statusLinePrefs }, this.deps.prefsPath);
 		if (this.enabled) {
-			this.ensureStatuslineRunner();
+			this.ensureStatuslineRunner(this.deps.shellPathOf(ctx));
 			this.refreshStatusline();
 			this.applyFooterMode(this.deps.uiOf(ctx));
 		}
@@ -814,7 +828,7 @@ export class ReplicaSession {
 		return this.enabled && this.statusLinePrefs.enabled;
 	}
 
-	private ensureStatuslineRunner(): void {
+	private ensureStatuslineRunner(shellPath: string | undefined): void {
 		if (readExternalDock()?.renderFooter) return;
 		if (!this.statuslineOn() || this.statuslineSource) return;
 		const command = this.statuslineCommand();
@@ -826,8 +840,8 @@ export class ReplicaSession {
 					? this.deps.inProcessStatuslineFactory(cwd)
 					: new InProcessStatusline({ cwd })
 				: this.deps.statuslineFactory
-				? this.deps.statuslineFactory(command, cwd)
-				: new StatuslineRunner({ command, cwd });
+				? this.deps.statuslineFactory(command, cwd, shellPath)
+				: new StatuslineRunner({ command, cwd, shellPath });
 		this.statuslineSource.setOnUpdate(() => this.dockTui?.requestRender());
 	}
 

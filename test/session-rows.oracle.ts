@@ -147,6 +147,7 @@ type Op =
 
 interface History {
 	prefs: Prefs;
+	shellPath: "none" | "configured";
 	hostRead: HostRead;
 	clock: "date" | "dep";
 	chip: "dep" | "default";
@@ -162,6 +163,8 @@ interface Document {
 
 interface Sources {
 	created: string[];
+	/** The shellPath each spawned runner was built with, as the session read it off the settings. */
+	shellPaths: Array<string | undefined>;
 	inProcess: number;
 	disposed: number;
 }
@@ -309,6 +312,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 
 const historyArb: fc.Arbitrary<History> = fc.record({
 	prefs: fc.constantFrom<Prefs>("default", "custom", "forced", "off"),
+	shellPath: fc.constantFrom<History["shellPath"]>("none", "configured"),
 	hostRead: fc.constantFrom<History["hostRead"]>("patched", "real", "bare"),
 	clock: fc.constantFrom<History["clock"]>("date", "dep"),
 	chip: fc.constantFrom<History["chip"]>("dep", "default"),
@@ -399,7 +403,7 @@ const initialState = (h: History): State => ({
 	statuslineWidth: 0,
 	requests: [],
 	busRetries: 0,
-	sources: { created: [], inProcess: 0, disposed: 0 },
+	sources: { created: [], shellPaths: [], inProcess: 0, disposed: 0 },
 	lastSeenCore: null,
 	lastGoodStatus: null,
 	lastGoodFooter: null,
@@ -478,6 +482,7 @@ const ensureSource = (s: State): void => {
 	} else {
 		s.source = "spawned";
 		s.sources.created.push(s.prefs.command === "" ? DEFAULT_STATUSLINE_SCRIPT : s.prefs.command);
+		s.sources.shellPaths.push(s.h.shellPath === "configured" ? CONFIGURED_SHELL : undefined);
 	}
 };
 const teardown = (s: State): void => {
@@ -567,11 +572,13 @@ const step = (s: State, op: Op): string[] => {
 		case "start":
 			startSession(s);
 			states.push("enabled");
+			if (s.source === "spawned") states.push(s.h.shellPath === "configured" ? "shell-path" : "shell-default");
 			break;
 		case "enable":
 			// enable() alone feeds no tracker and retries no bus: what the session kept while disabled shows.
 			enableDirectly(s);
 			states.push("enabled-directly");
+			if (s.source === "spawned") states.push(s.h.shellPath === "configured" ? "shell-path" : "shell-default");
 			break;
 		case "pointDisableEnable":
 			// All in one tick: the deferred redraw is withdrawn by the release, the enable builds a new source.
@@ -737,7 +744,9 @@ const step = (s: State, op: Op): string[] => {
 			}
 			void before;
 			if (s.enabled) {
+				const had = hasSource(s);
 				ensureSource(s);
+				if (!had && s.source === "spawned") states.push(s.h.shellPath === "configured" ? "shell-path" : "shell-default");
 				refresh(s);
 				s.footerRegistrations += 1;
 			}
@@ -816,7 +825,7 @@ const observeStep = (s: State, before: { requests: number; busRetries: number; s
 	requests: s.requests.length - before.requests,
 	lastRequest: s.requests.at(-1) ?? null,
 	busRetries: s.busRetries - before.busRetries,
-	sources: { created: [...s.sources.created], inProcess: s.sources.inProcess, disposed: s.sources.disposed },
+	sources: { created: [...s.sources.created], shellPaths: [...s.sources.shellPaths], inProcess: s.sources.inProcess, disposed: s.sources.disposed },
 	silence: s.silence - before.silence,
 	diag: s.diag.slice(before.diag),
 	redraws: { a: s.redraws.a - before.redraws.a, b: s.redraws.b - before.redraws.b },
@@ -879,7 +888,7 @@ const driver = async (plan: History, observe: (checkpoint: string, value: unknow
 	const savedDir = process.env.PI_CODING_AGENT_DIR;
 	try {
 		vi.setSystemTime(T0);
-		const h = setupSession({ prefs: PREFS_JSON[plan.prefs], ...(plan.chip === "dep" ? { noticeChip: () => chip.text } : {}), ...(plan.clock === "dep" ? { now: () => nowBox.value } : {}), ...(plan.hostRead === "bare" ? { bareHostRead: true } : {}) });
+		const h = setupSession({ prefs: PREFS_JSON[plan.prefs], ...(plan.shellPath === "configured" ? { shellPath: CONFIGURED_SHELL } : {}), ...(plan.chip === "dep" ? { noticeChip: () => chip.text } : {}), ...(plan.clock === "dep" ? { now: () => nowBox.value } : {}), ...(plan.hostRead === "bare" ? { bareHostRead: true } : {}) });
 		const slots = h.slots;
 		const session = h.session;
 		let host: HostPatch = patchOf(initialState(plan));
@@ -1033,7 +1042,7 @@ const driver = async (plan: History, observe: (checkpoint: string, value: unknow
 					requests: now.requests - before.requests,
 					lastRequest: last ? { document: typeof last[0] === "string" ? (JSON.parse(last[0]) as Document) : { notJson: String(last[0]) }, width: last[1] } : null,
 					busRetries: now.busRetries - before.busRetries,
-					sources: { created: [...h.deps.statusline.created], inProcess: h.deps.statusline.createdInProcess, disposed: h.deps.statusline.disposed },
+					sources: { created: [...h.deps.statusline.created], shellPaths: [...h.deps.statusline.createdShellPaths], inProcess: h.deps.statusline.createdInProcess, disposed: h.deps.statusline.disposed },
 					silence: now.silence - before.silence,
 					diag: diagLog.slice(before.diag).map((d) => d.message),
 					redraws: { a: now.redraws.a - before.redraws.a, b: now.redraws.b - before.redraws.b },
@@ -1076,7 +1085,9 @@ const check = (obs: ReadonlyArray<Observation>, expected: Expected, law: "sessio
 
 const statesOf = (plan: History): string[] => [...new Set(model(plan).steps.flatMap((s) => s.states))];
 
-const history = (over: Partial<Omit<History, "ops">>, ops: Op[]): History => ({ prefs: "default", hostRead: "patched", clock: "date", chip: "dep", ...over, ops });
+const history = (over: Partial<Omit<History, "ops">>, ops: Op[]): History => ({ prefs: "default", shellPath: "none", hostRead: "patched", clock: "date", chip: "dep", ...over, ops });
+// The shellPath of a settings file, as the session reads it off the ctx at enable and at a statusline command.
+const CONFIGURED_SHELL = "/users/me/.pi/agent/win-git-bash/bin/bash.exe";
 
 const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "enabled and drawn", enters: ["enabled", "render", "drawn"], build: (): History => history({}, [{ op: "start" }, { op: "render", width: 120, bare: false }]) },
@@ -1084,6 +1095,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "drawn through the widgets", enters: ["draw", "typed-text"], build: (): History => history({}, [{ op: "start" }, { op: "editor", chars: 3, blank: false, throws: false }, { op: "draw", width: 240 }]) },
 	{ name: "drawn through the widgets without them", enters: ["draw-without-widgets"], build: (): History => history({}, [{ op: "start" }, { op: "footerMode", native: true }, { op: "draw", width: 240 }, { op: "disable" }, { op: "draw", width: 240 }]) },
 	{ name: "rendered while disabled", enters: ["render-while-disabled"], build: (): History => history({}, [{ op: "render", width: 120, bare: false }]) },
+	{ name: "the script runner built with the settings' shellPath, at enable and at a statusline command", enters: ["shell-path"], build: (): History => history({ prefs: "custom", shellPath: "configured" }, [{ op: "start" }, { op: "statusline", setting: "off" }, { op: "statusline", setting: "on" }]) },
 	{ name: "drawn while running and compacting", enters: ["running", "compacting", "compacting-draw"], build: (): History => history({}, [{ op: "start" }, { op: "runStart" }, { op: "advance", ms: 450 }, { op: "compactionStart" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "drawn after a run", enters: ["completion-line", "usage"], build: (): History => history({}, [{ op: "start" }, { op: "runStart" }, { op: "advance", ms: 2600 }, { op: "usage", shape: 1 }, { op: "runSettled" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "drawn with structured usage, a mode, shells, typed text and a chip", enters: ["structured-usage", "mode", "shells", "typed-text", "chip", "effort", "core-footer"], build: (): History => history({}, [{ op: "start" }, { op: "effort", level: 2 }, { op: "usage", shape: 2 }, { op: "pm", mode: 2, stats: 1, shells: 2 }, { op: "core", lines: 1 }, { op: "editor", chars: 3, blank: false, throws: false }, { op: "chip", chars: 4 }, { op: "render", width: 240, bare: false }]) },
@@ -1108,7 +1120,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "a dock, then none", enters: ["docked", "docked-draw", "undocked"], build: (): History => history({}, [{ op: "start" }, { op: "render", width: 120, bare: false }, { op: "dock", on: true }, { op: "render", width: 40, bare: false }, { op: "disable" }, { op: "start" }, { op: "dock", on: false }, { op: "start" }]) },
 	{ name: "a redraw requested, and a bare footer", enters: ["redraw-requested"], build: (): History => history({}, [{ op: "start" }, { op: "render", width: 120, bare: true }, { op: "requestRender" }, { op: "render", width: 120, bare: false }, { op: "requestRender" }]) },
 	{ name: "a compaction ended while disabled, and one under the native footer", enters: ["compaction-ended-disabled", "compaction-ended", "footer-mode"], build: (): History => history({}, [{ op: "start" }, { op: "compactionStart" }, { op: "disable" }, { op: "compactionEnd" }, { op: "start" }, { op: "footerMode", native: true }, { op: "compactionStart" }, { op: "compactionEnd" }]) },
-	{ name: "the bundled default, forced through a script", enters: ["enabled"], build: (): History => history({ prefs: "forced" }, [{ op: "start" }]) },
+	{ name: "the bundled default, forced through a script", enters: ["enabled", "shell-default"], build: (): History => history({ prefs: "forced" }, [{ op: "start" }]) },
 	{ name: "a statusline setting on an off statusline, and a rejected one", enters: ["statusline-setting", "statusline-rejected"], build: (): History => history({ prefs: "off" }, [{ op: "start" }, { op: "statusline", setting: "set echo x" }, { op: "statusline", setting: "bogus" }, { op: "usagePoint", point: "message_end", times: 1 }]) },
 	{ name: "the statusline toggled, switched on twice, and its badge", enters: ["statusline-toggled", "statusline-setting", "script-owns-footer"], build: (): History => history({}, [{ op: "start" }, { op: "statusline", setting: "on" }, { op: "statusline", setting: "" }, { op: "statusline", setting: "" }, { op: "effort", level: 1 }, { op: "script", lines: 1, error: false }, { op: "statusline", setting: "badge off" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "no model selected, another one, and one while disabled", enters: ["model-cleared", "model-selected"], build: (): History => history({}, [{ op: "start" }, { op: "model", name: 4, withProvider: false, window: 0 }, { op: "model", name: 1, withProvider: true, window: 1 }, { op: "disable" }, { op: "model", name: 2, withProvider: true, window: 1 }]) },
@@ -1125,7 +1137,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "a point, then disabled in the same tick", enters: ["point-then-disabled", "coalesced-points"], build: (): History => history({}, [{ op: "start" }, { op: "pointThenDisable", point: "message_end", times: 2 }, { op: "start" }, { op: "usagePoint", point: "message_end", times: 2 }]) },
 ];
 
-const states: ReadonlyArray<string> = ["enabled", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "point-disable-enable", "start-disable", "start-native", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
+const states: ReadonlyArray<string> = ["enabled", "shell-path", "shell-default", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "point-disable-enable", "start-disable", "start-native", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
 
 const histories: GeneratedHistories<History> = { arbitrary: historyArb, runs: 60, fixedSeeds: [9], constructed, states };
 
@@ -1193,6 +1205,7 @@ oracleProperty<History, Expected>({
 		"extensions/lib/replica-session.ts#ReplicaSession.teardownStatusline",
 		"extensions/lib/replica-session.ts#ReplicaSession.statuslineCommand",
 		"extensions/lib/replica-session.ts#ReplicaSession.release",
+		"extensions/lib/replica-session.ts#ReplicaSession.enable",
 	],
 	model,
 	driver,

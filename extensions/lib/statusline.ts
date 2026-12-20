@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
@@ -114,6 +115,12 @@ interface StatuslineRunnerOptions {
 	maxLines?: number;
 
 	maxOutputBytes?: number;
+
+	/** pi's `shellPath` setting: the shell pi's own shell tool runs in, ahead of the platform's bash. */
+	shellPath?: string;
+
+	/** The shell to run `command` in, as pi's `getShellConfig` describes one; resolved like pi's shell tool by default. */
+	shell?: ShellConfig;
 	spawnFn?: SpawnFn;
 	scheduler?: RunnerScheduler;
 }
@@ -161,6 +168,9 @@ export class StatuslineRunner {
 	private readonly maxOutputBytes: number;
 	private readonly spawnFn: SpawnFn;
 	private readonly scheduler: RunnerScheduler;
+	private readonly shellPath: string | undefined;
+	private readonly shell: ShellConfig | undefined;
+	private resolvedShell: ShellConfig | null = null;
 
 	private onUpdate: (() => void) | null = null;
 	private lines: string[] = [];
@@ -188,6 +198,8 @@ export class StatuslineRunner {
 		this.maxOutputBytes = options.maxOutputBytes ?? DEFAULTS.maxOutputBytes;
 		this.spawnFn = options.spawnFn ?? realSpawn;
 		this.scheduler = options.scheduler ?? realScheduler;
+		this.shellPath = options.shellPath;
+		this.shell = options.shell;
 	}
 
 	setOnUpdate(callback: (() => void) | null): void {
@@ -263,16 +275,26 @@ export class StatuslineRunner {
 		return handle;
 	}
 
+	// The command runs in the shell pi resolves for its own shell tool: the user's shellPath, else
+	// the platform's bash — on Windows Git Bash, never the WSL launcher a bare `bash` finds on PATH.
+	private spawnCall(): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+		this.resolvedShell ??= this.shell ?? getShellConfig(this.shellPath);
+		const { shell, args, commandTransport } = this.resolvedShell;
+		const env = { ...process.env, OVERRIDE_TERM_WIDTH: String(this.lastWidth) };
+		// A Windows bash cuts a long argument (Cygwin), so pi's runner takes the command from the environment.
+		if (commandTransport === "env") return { command: shell, args, env: { ...env, [SHELL_COMMAND_ENV_VAR]: this.command } };
+		// pi hands the WSL launcher its command on stdin; the script's stdin is its JSON input, so the command goes by argument.
+		return { command: shell, args: [...(commandTransport === "stdin" ? ["-c"] : args), this.command], env };
+	}
+
 	private launch(): void {
 		if (this.disposed) return;
 		this.activeInput = this.lastInput;
 		this.activeWidth = this.lastWidth;
 		let child: ChildLike;
 		try {
-			child = this.spawnFn("bash", ["-c", this.command], {
-				cwd: this.cwd,
-				env: { ...process.env, OVERRIDE_TERM_WIDTH: String(this.lastWidth) },
-			});
+			const { command: shell, args, env } = this.spawnCall();
+			child = this.spawnFn(shell, args, { cwd: this.cwd, env });
 		} catch (err) {
 			this.settle(`spawn: ${(err as Error).message}`);
 			return;

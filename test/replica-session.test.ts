@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { diagLog, makeSlots, setupSession, PHASE_KEY, type Holder } from "./support/replica-session-harness.ts";
+import { shellPathOf } from "../extensions/lib/replica-session.ts";
 
 test("matrix: rpc enable — zero UiSlots writes, no presence, no patches", () => {
 	const h = setupSession();
@@ -378,6 +379,22 @@ test("usage: the refresh after message_end + agent_settled carries the settled u
 	} finally {
 		h.dispose();
 	}
+});
+
+test("SP2 D5b: the script runner is built with the shellPath of pi's settings, read off the ctx", () => {
+	const h = setupSession({ shellPath: "C:/Users/me/.pi/agent/win-git-bash/bin/bash.exe", prefs: JSON.stringify({ statusLine: { enabled: true, command: "pwsh -File sl.ps1" } }) });
+	try {
+		h.session.enable(h.slots);
+		assert.deepEqual(h.deps.statusline.createdShellPaths, ["C:/Users/me/.pi/agent/win-git-bash/bin/bash.exe"]);
+	} finally {
+		h.dispose();
+	}
+	const settings = { shellPath: "/opt/homebrew/bin/bash" };
+	assert.equal(shellPathOf({ getSettings: () => settings }), "/opt/homebrew/bin/bash");
+	assert.equal(shellPathOf({ getSettings: () => ({ shellPath: "" }) }), undefined, "an empty setting is no setting");
+	assert.equal(shellPathOf({ getSettings: () => ({ shellPath: 7 }) }), undefined, "a non-string is no setting");
+	assert.equal(shellPathOf({}), undefined, "a ctx without settings yields nothing");
+	assert.equal(shellPathOf(null), undefined, "a null ctx yields nothing");
 });
 
 test("SP2 D5: forceScript routes the bundled default through the spawn factory (escape hatch)", () => {

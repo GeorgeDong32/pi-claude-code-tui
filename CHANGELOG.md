@@ -7,6 +7,7 @@
 - **外部停靠（`extensions/lib/external-dock.ts`）**：别的扩展可以替本包画状态行和底栏——在 globalThis 的版本化符号键上发布 `{ version: 1, instance, renderStatus, renderFooter }`。本包画这两行前先问它：有就画它给的行、不启动 statusline 脚本；没有、版本不对或它抛了，就和没有停靠时一模一样。主会话不受影响；law 在 `test/external-dock.oracle.ts`。
 
 ### Fixed
+- **statusline 外部命令不再硬编码 `bash -c`**：改在 pi 为自己的 shell 工具解析的 shell 里运行（settings.json 的 `shellPath`，否则平台默认 bash，Windows 上即 Git Bash）。此前 Windows 上 PATH 里若只有 WSL 启动器存根 `bash.exe`，命令会被送进 WSL 而以 exit 127 失败，常驻错误行永不消退；解析不到 shell 时按 spawn 失败处理（3 次后出错误行），不再抛进 pi。
 - **强制工具行模式（`toolRows: true`）下，pi-subagents 的其余 typed 工具的结果行不再被压成 3 行预览**：上游 post-v0.90.0 把 `subagent` 拆成九个工具并各自渲染 `⎿` 结果槽与 live 卡片，而让路规则只豁免了 `subagent` 一个名字；现在整个 `subagent…` 命名空间的结果行都让给 pi-subagents（调用行仍由本包接管）。
 - Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。宿主把 async step 的 label 拼成 `<label> (<agent>)`，行首已经显示 agent 时，结尾重复的 `(agent)` 不再显示。
 - **诊断不再打进输入框**：扩展里的 5 处 `console.warn`（`enable failed and rolled back`、subagent 绘图回退、pi 缺 `showError` / `addMessageToChat` / `registerToolRenderer`）直接写到 stderr，而 fullscreen 下 pi-tui 每帧把真实光标定位到 `❯ ` 后面，所以这一行会出现在输入框里，直到该行下次重画才消失。现在它们追加写 `~/.pi/agent/logs/pi-claude-code-tui.log`（跟随 `PI_CODING_AGENT_DIR`）。

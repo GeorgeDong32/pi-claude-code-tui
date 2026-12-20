@@ -72,6 +72,8 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 
 参照 Claude Code 的 statusline 契约：扩展合成 **CC 形状 JSON**（`model` / `workspace` / `context_window`，外加扩展字段 `pi.cost_usd`、`pi.effort`）喂给用户命令的 stdin，stdout（含 ANSI）按行渲染在输入框下方；脚本行在上、mode/hints 行在下（同一个 `cc-footer` widget，天然定序）。用户的 `~/.claude/statusline-command.sh` 零改动复用。
 
+命令在 pi 为自己的 shell 工具解析的 shell 里运行（`getShellConfig(shellPath)`：settings.json 的 `shellPath`，否则平台默认 bash；Windows 上避开 `WindowsApps` 的 WSL 启动器），由 session 在 `enable` 和 `/claude-statusline` 时从 ctx 的 settings 读出交给 runner。runner 的 stdin 始终是脚本的 JSON 输入，所以 pi 以 stdin 传命令的 shell（WSL 启动器）改走 `-c` 参数，pi 以环境变量传命令的 Windows bash（Cygwin 截断长参数）照搬 `PI_BASH_COMMAND`。解析不到 shell 等同 spawn 失败，不抛。
+
 runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_end` / 切模型 / compaction / 宽度变化 / 配置变更），debounce 合并突发，in-flight 合并，超时与输出上限，连续失败降级为一行灰色提示、下次成功自愈；子进程 env 里注入 `OVERRIDE_TERM_WIDTH`，脚本按宽度从右往左丢段。数值以 `statusline.ts` 与其测试为准。默认命令零 fork：`statusline-inprocess.ts` 用与 bash 脚本字节对齐的 JS 渲染器。
 
 `/claude-footer on` 时整个 CC 状态组件隐藏、pi 原生 footer 回归（保留 MCP 适配器等扩展的 footer）。

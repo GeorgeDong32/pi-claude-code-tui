@@ -2,6 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from "@earendil-works/pi-coding-agent";
 
 import { appendBadge, buildStatuslineJson, splitStatuslineOutput, StatuslineRunner, type ChildLike, type SpawnFn } from "../extensions/lib/statusline.ts";
 import { composeFooterLines } from "../extensions/lib/cc-status-line.ts";
@@ -267,6 +271,68 @@ test("runner: spawns bash -c with JSON on stdin and OVERRIDE_TERM_WIDTH", async 
 	assert.deepEqual(children[0]!.spawnArgs.args, ["-c", "echo hi"]);
 	assert.equal(children[0]!.stdinData, '{"k":1}');
 	assert.equal(children[0]!.spawnArgs.options.env?.OVERRIDE_TERM_WIDTH, "137");
+	runner.dispose();
+});
+
+test("runner: runs the command in the shell pi resolves for its own shell tool", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn);
+	runner.request('{"k":1}', 80);
+	await sleep(30);
+	assert.equal(children[0]!.spawnArgs.command, getShellConfig().shell);
+	runner.dispose();
+});
+
+test("runner: the session's shellPath setting wins over the platform's bash", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "cc-tui-shell-"));
+	const own = join(dir, "bash");
+	symlinkSync(getShellConfig().shell, own);
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn, { shellPath: own });
+	runner.request('{"k":1}', 80);
+	await sleep(30);
+	assert.equal(children[0]!.spawnArgs.command, own);
+	assert.deepEqual(children[0]!.spawnArgs.args, ["-c", "echo hi"]);
+	runner.dispose();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("runner: a shell that cannot be resolved fails each run like a spawn error, without spawning", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn, { shellPath: join(tmpdir(), "cc-tui-no-such-bash") });
+	for (const input of ['{"k":1}', '{"k":2}', '{"k":3}']) {
+		runner.request(input, 80);
+		await sleep(30);
+	}
+	assert.equal(children.length, 0);
+	assert.equal(runner.hasPersistentError(), true);
+	assert.match(runner.getRenderLines()[0]!, /spawn: Custom shell path not found/);
+	runner.dispose();
+});
+
+test("runner: a Windows bash receives the command through the environment, as pi's shell tool passes it", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn, {
+		shell: { shell: "C:/Git/bin/bash.exe", args: ["-c", "eval -- \"$PI_BASH_COMMAND\""], commandTransport: "env" },
+	});
+	runner.request('{"k":1}', 80);
+	await sleep(30);
+	assert.equal(children[0]!.spawnArgs.command, "C:/Git/bin/bash.exe");
+	assert.deepEqual(children[0]!.spawnArgs.args, ["-c", "eval -- \"$PI_BASH_COMMAND\""]);
+	assert.equal(children[0]!.spawnArgs.options.env?.[SHELL_COMMAND_ENV_VAR], "echo hi");
+	assert.equal(children[0]!.stdinData, '{"k":1}', "stdin still carries the script's JSON input");
+	runner.dispose();
+});
+
+test("runner: the WSL launcher pi feeds on stdin gets the command by argument: stdin is the script's JSON", async () => {
+	const { spawnFn, children } = fakeSpawn();
+	const runner = newRunner(spawnFn, {
+		shell: { shell: "C:/Windows/System32/bash.exe", args: ["-s"], commandTransport: "stdin" },
+	});
+	runner.request('{"k":1}', 80);
+	await sleep(30);
+	assert.equal(children[0]!.spawnArgs.command, "C:/Windows/System32/bash.exe");
+	assert.deepEqual(children[0]!.spawnArgs.args, ["-c", "echo hi"]);
 	runner.dispose();
 });
 
