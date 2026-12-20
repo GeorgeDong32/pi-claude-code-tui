@@ -224,7 +224,7 @@ const rules = [
 
 let violations = 0;
 for (const abs of sources) {
-	const rel = relative(repoRoot, abs);
+	const rel = relative(repoRoot, abs).replaceAll("\\", "/");
 	const text = readFileSync(abs, "utf8");
 	const ctx = lex(text);
 	for (const rule of rules) {

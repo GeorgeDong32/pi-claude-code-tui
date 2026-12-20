@@ -26,6 +26,8 @@ test("countDirty: ## header excluded, untracked/modified/staged all count", () =
 	assert.equal(countDirty("## main...origin/main [ahead 1]\n M a\n?? b\nA  c\n"), 3);
 	assert.equal(countDirty("## main\n"), 0);
 	assert.equal(countDirty(""), 0);
+	assert.equal(countDirty("## main\r\n M a.ts\r\n\r\n"), 1, "CRLF line endings never count as files");
+	assert.equal(countDirty("## main\r\n"), 0);
 });
 
 test("branchFromHead: ref line strips refs/heads/, sha → detached display, foreign ref kept raw", () => {

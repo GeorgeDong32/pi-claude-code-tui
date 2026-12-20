@@ -1,8 +1,25 @@
 import { homedir } from "node:os";
 
-// Windows sets no HOME: the home directory still shortens to `~` there.
-export function formatCwd(cwd: string, home = process.env.HOME ?? homedir()): string {
-	return home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+const WINDOWS_PATH = /^[A-Za-z]:[\\/]/;
+
+// Windows sets no HOME, and Git Bash exports a POSIX one (`/c/Users/x`) that never prefixes a
+// Windows cwd: the OS's home directory stands in for both.
+function homeFor(cwd: string, home: string | undefined, osHome: string): string {
+	if (home && (!WINDOWS_PATH.test(cwd) || WINDOWS_PATH.test(home))) return home;
+	return osHome;
+}
+
+export function formatCwd(cwd: string, home: string | undefined = process.env.HOME, osHome = homedir()): string {
+	const base = homeFor(cwd, home, osHome);
+	// A root keeps its separator; any other trailing one would not be followed by one in the cwd.
+	const root = base === "/" || /^[A-Za-z]:[\\/]$/.test(base);
+	const trimmed = /[\\/]$/.test(base) && !root ? base.replace(/[\\/]+$/, "") : base;
+	const windows = WINDOWS_PATH.test(cwd);
+	const target = windows ? cwd.toLowerCase() : cwd;
+	const prefix = windows ? trimmed.toLowerCase() : trimmed;
+	if (!target.startsWith(prefix)) return cwd;
+	if (target.length === prefix.length) return "~";
+	return /[\\/]/.test(cwd[prefix.length] ?? "") ? `~${cwd.slice(prefix.length)}` : cwd;
 }
 
 export function formatDuration(ms: number): string {

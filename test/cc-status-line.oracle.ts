@@ -59,7 +59,11 @@ cell beside the right part, the right part survives but is not moved to the
 right edge; the authority covers only rows with room for a gap. Control
 characters in a part (tab, CR, LF, NUL) are outside these laws: the histories
 do not generate them. The order of the footer's sections and the badge are
-pinned by `test/cc-status-line.test.ts`, not here.
+pinned by `test/cc-status-line.test.ts`, not here. Two guards are equivalent
+as written and no law can tell them apart: `statusRowLayout`'s fit check at
+exactly two spare cells gives the same row as the squeeze branch below it (a
+two-space join), and `renderFooterRows`' `coreFooter.length > 0` over an
+empty array loops zero times either way.
 */
 
 import { differs, oracleProperty, pass, violation, type FixedHistory, type GeneratedHistories, type Observation } from "@tanstack/oracles";

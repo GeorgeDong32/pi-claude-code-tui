@@ -7,6 +7,7 @@
 - **外部停靠（`extensions/lib/external-dock.ts`）**：别的扩展可以替本包画状态行和底栏——在 globalThis 的版本化符号键上发布 `{ version: 1, instance, renderStatus, renderFooter }`。本包画这两行前先问它：有就画它给的行、不启动 statusline 脚本；没有、版本不对或它抛了，就和没有停靠时一模一样。主会话不受影响；law 在 `test/external-dock.oracle.ts`。
 
 ### Fixed
+- **Windows 兼容加固（工具链 + 运行时）**：`pnpm run check` 改用 `process.execPath` 跑 TypeScript 的 JS 入口（`.bin/tsc` 是 sh 脚本，Windows 起不来）；两个 lint 脚本把 `relative()` 结果归一为 `/`，路径规则在 Windows 上不再失效；`formatCwd` 只在路径边界处缩写（`/Users/gd` 不再把 `/Users/gd32/proj` 写成 `~32/proj`），Windows 路径大小写不敏感，Git Bash 的 POSIX `HOME` 遇到 Windows cwd 时回退 `homedir()`；工具输出的 CRLF 在进渲染前归一为 LF（之前每行末尾的 `\r` 会把该行从头覆盖），`git status` 的 CRLF 输出不再把空行计为脏文件；`readImageBytes` 认 `~\`；diag 日志轮转在旧 `.1` 被占用时删掉再试一次。
 - **statusline 外部命令不再硬编码 `bash -c`**：改在 pi 为自己的 shell 工具解析的 shell 里运行（settings.json 的 `shellPath`，否则平台默认 bash，Windows 上即 Git Bash）。此前 Windows 上 PATH 里若只有 WSL 启动器存根 `bash.exe`，命令会被送进 WSL 而以 exit 127 失败，常驻错误行永不消退；解析不到 shell 时按 spawn 失败处理（3 次后出错误行），不再抛进 pi。
 - **强制工具行模式（`toolRows: true`）下，pi-subagents 的其余 typed 工具的结果行不再被压成 3 行预览**：上游 post-v0.90.0 把 `subagent` 拆成九个工具并各自渲染 `⎿` 结果槽与 live 卡片，而让路规则只豁免了 `subagent` 一个名字；现在整个 `subagent…` 命名空间的结果行都让给 pi-subagents（调用行仍由本包接管）。
 - Fleet 花名册的顶层 agent 行现在显示模型与 thinking 等级（如 `reviewer (glm-5.4 · thinking high)`，dim，紧跟在 agent 类型之后、label 之前），并且不再把 label 硬截到 20 个字符：宽屏完整显示，超出终端宽度才截断，截的是 label 的尾部——模型信息和右侧的 `tokens·elapsed` 不受影响。宿主把 async step 的 label 拼成 `<label> (<agent>)`，行首已经显示 agent 时，结尾重复的 `(agent)` 不再显示。

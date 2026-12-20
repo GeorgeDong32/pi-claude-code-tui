@@ -89,7 +89,7 @@ for (const dir of SCANDIRS) {
 }
 
 for (const abs of files) {
-	const rel = relative(ROOT, abs);
+	const rel = relative(ROOT, abs).replaceAll("\\", "/");
 	if (SKIP_PATH.some((re) => re.test(rel))) continue;
 	const shell = rel.endsWith(".sh");
 	const src = readFileSync(abs, "utf8");

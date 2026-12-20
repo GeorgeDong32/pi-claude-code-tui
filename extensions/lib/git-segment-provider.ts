@@ -65,7 +65,7 @@ const defaultSpawnGit = (cwd: string): Promise<string> =>
 
 export function countDirty(statusOut: string): number {
 	let dirty = 0;
-	for (const line of statusOut.split("\n")) {
+	for (const line of statusOut.split(/\r?\n/)) {
 		if (line === "" || line.startsWith("## ")) continue;
 		dirty += 1;
 	}

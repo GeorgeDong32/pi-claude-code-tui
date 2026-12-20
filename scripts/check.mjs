@@ -10,7 +10,7 @@ execFileSync(process.execPath, [join(repoRoot, "scripts", "lint-comments.mjs")],
 execFileSync(process.execPath, [join(repoRoot, "scripts", "lint-source.mjs")], { stdio: "inherit" });
 
 try {
-	execFileSync(join(repoRoot, "node_modules", ".bin", "tsc"), ["--noEmit"], { stdio: "inherit" });
+	execFileSync(process.execPath, [join(repoRoot, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { stdio: "inherit" });
 } catch {
 	console.error("check: type errors");
 	process.exit(1);

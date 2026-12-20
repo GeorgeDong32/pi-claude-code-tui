@@ -18,6 +18,22 @@ test("formatCwd shortens the home directory even where HOME is unset (Windows)",
 	}
 });
 
+test("formatCwd shortens only at a path boundary, whatever the separators and the drive letter's case", () => {
+	assert.equal(formatCwd("/Users/gd32/proj", "/Users/gd"), "/Users/gd32/proj", "a sibling whose name starts with the home's is not inside it");
+	assert.equal(formatCwd("/Users/gd", "/Users/gd"), "~");
+	assert.equal(formatCwd("/Users/gd/proj", "/Users/gd/"), "~/proj", "a trailing separator on the home is tolerated");
+	assert.equal(formatCwd("c:\\Users\\Alice\\proj", "C:\\Users\\Alice"), "~\\proj", "Windows paths match case-insensitively");
+	assert.equal(formatCwd("C:\\Users\\Alice\\proj", "C:\\Users\\alice\\"), "~\\proj");
+	assert.equal(formatCwd("/Users/Ann/x", "/users/ann"), "/Users/Ann/x", "a POSIX home is case-sensitive");
+});
+
+test("formatCwd ignores a POSIX HOME in front of a Windows cwd (Git Bash) and takes the OS's home directory", () => {
+	// Git Bash exports HOME=/c/Users/alice; Node's cwd stays C:\Users\alice\…
+	assert.equal(formatCwd("C:\\Users\\alice\\proj", "/c/Users/alice", "C:\\Users\\alice"), "~\\proj");
+	assert.equal(formatCwd("C:\\Users\\alice\\proj", undefined, "C:\\Users\\alice"), "~\\proj");
+	assert.equal(formatCwd("/home/alice/proj", "/home/alice", "/home/other"), "~/proj", "a matching HOME wins over the OS's home directory");
+});
+
 test("formatDuration table", () => {
 	assert.equal(formatDuration(0), "0s");
 	assert.equal(formatDuration(540), "1s"); // rounds to nearest second

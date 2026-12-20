@@ -356,14 +356,14 @@ const runnerModel = (plan: Plan): Expected => {
 								: [];
 	const withdraw = h.withdraw && h.script === "echo-stdin";
 	const real = isReal(h.script);
-	// A shell that cannot be resolved starts nothing: no script, no deadline.
+	// A shell that cannot be resolved starts nothing: one debounce per launch attempt, no script, no deadline.
 	const unresolved = h.shell === "missing";
 	return {
 		lines,
 		persistentError: false,
 		spawns: real ? null : unresolved ? 0 : 1,
-		delays: unresolved ? [250] : h.script === "hangs" ? [250, 2000, 750] : withdraw ? [250, 2000, 250] : [250, 2000],
-		clearedAtLeast: unresolved ? 0 : withdraw ? 2 : 1,
+		delays: unresolved ? (withdraw ? [250, 250] : [250]) : h.script === "hangs" ? [250, 2000, 750] : withdraw ? [250, 2000, 250] : [250, 2000],
+		clearedAtLeast: (withdraw ? 1 : 0) + (unresolved ? 0 : 1),
 		timersUnrefd: true,
 		stdin: real || unresolved ? null : inputOf(h),
 		spawnCwd: real || unresolved ? null : (plan.cwd ?? PROCESS_CWD),
@@ -491,6 +491,7 @@ const runnerHistories: GeneratedHistories<History> = {
 		{ name: "stdin echoed", enters: ["echo-stdin", "process-cwd"], build: (): History => runnerBase },
 		{ name: "a shellPath of the user's own", enters: ["echo-stdin", "process-cwd", "shell-own"], build: (): History => ({ ...runnerBase, shell: "own" }) },
 		{ name: "a shell that cannot be resolved", enters: ["echo-stdin", "process-cwd", "shell-missing"], build: (): History => ({ ...runnerBase, shell: "missing" }) },
+		{ name: "a shell that cannot be resolved, with a withdrawn respawn", enters: ["echo-stdin", "process-cwd", "shell-missing", "withdraw"], build: (): History => ({ ...runnerBase, shell: "missing", withdraw: true }) },
 		{ name: "a Windows bash taking the command from the environment", enters: ["echo-stdin", "process-cwd", "shell-win-env"], build: (): History => ({ ...runnerBase, shell: "win-env" }) },
 		{ name: "the WSL launcher fed on stdin", enters: ["echo-stdin", "process-cwd", "shell-wsl-stdin"], build: (): History => ({ ...runnerBase, shell: "wsl-stdin" }) },
 		{ name: "no cwd given", enters: ["echo-stdin", "none"], build: (): History => ({ ...runnerBase, cwd: "none" }) },

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -25,7 +25,15 @@ export function writeDiagToFile(logPath: string, level: DiagLevel, message: stri
 	try {
 		const line = `${new Date().toISOString()} [pid=${process.pid}] [${level}] ${oneLine(message)}\n`;
 		try {
-			if (statSync(logPath).size >= maxBytes) renameSync(logPath, `${logPath}.1`);
+			if (statSync(logPath).size >= maxBytes) {
+				try {
+					renameSync(logPath, `${logPath}.1`);
+				} catch {
+					// Windows may refuse to replace the previous rotation while something holds it: drop it and try once more.
+					unlinkSync(`${logPath}.1`);
+					renameSync(logPath, `${logPath}.1`);
+				}
+			}
 		} catch {
 		}
 		try {

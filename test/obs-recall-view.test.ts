@@ -42,6 +42,17 @@ test("obs_recall view: protocol header becomes one human line, body kept verbati
 	].join("\n"), "protocol lines are gone; header leads; body verbatim");
 });
 
+test("obs_recall view: CRLF-delimited protocol lines are recognised and leave no carriage return", () => {
+	const view = obsRecallDisplayView(resultWithText(PROTOCOL_PAGE.split("\n").join("\r\n") + "\r\n"));
+	assert.equal(view.header, "15.5KB · 241 lines · start→+15.5KB · more ▸");
+	assert.equal(view.text.split("\n").slice(0, 3).join("\n"), [
+		"15.5KB · 241 lines · start→+15.5KB · more ▸",
+		"line one of the actual content",
+		"line two",
+	].join("\n"));
+	assert.ok(!view.text.includes("\r"));
+});
+
 test("obs_recall view: eof page reads 'end ✓' with no more hint", () => {
 	const view = obsRecallDisplayView(resultWithText([
 		"[obs_recall id=obs_a1b2c3d4e5f6 offset=31744 next_offset=31744 eof=true]",

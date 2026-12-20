@@ -149,6 +149,14 @@ test("ccResult at exactly MAX_RESULT_ROWS rows does not collapse", () => {
 	]);
 });
 
+test("ccResult: CRLF tool output (Windows programs) renders as LF lines, no carriage return survives", () => {
+	const rendered = ccResult(identity, "bash", result("a\r\nb\r\n\r\n"), {}, false).render(80);
+	assert.deepEqual(rendered, ["  ⎿  a", "     b"]);
+	assert.ok(rendered.every((row) => !row.includes("\r")), "a carriage return would overwrite the row from column 0");
+	assert.equal(collapseCommand("echo hi\r\necho bye"), "echo hi …");
+	assert.equal(collapseCommand("echo hi\r\n"), "echo hi …", "a CRLF ends the line like an LF does");
+});
+
 test("ccResult collapses the 4th row and counts PHYSICAL rows", () => {
 	assert.deepEqual(ccResult(identity, "bash", result("a\nb\nc\nd"), {}, false).render(80), [
 		"  ⎿  a",
@@ -236,6 +244,7 @@ test("readImageBytes: a failed stat memoizes as null; no state / no path → und
 	assert.equal(readImageBytes(undefined), undefined);
 	assert.equal(readImageBytes({ args: { offset: 1 }, cwd: tmpdir(), state: {} }), undefined);
 	assert.deepEqual(state, { ccReadImageBytes: null });
+	assert.equal(readImageBytes({ args: { path: "~\\gone.png" }, cwd: tmpdir(), state: {} }), undefined, "a Windows home shortcut expands and misses like any other");
 });
 
 test("ccResult empty output renders (no content)", () => {

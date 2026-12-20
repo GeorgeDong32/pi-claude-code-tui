@@ -91,6 +91,22 @@ test("diag: a file at the cap is rotated to .log.1 before the next entry", () =>
 	}
 });
 
+test("diag: rotation over an existing .log.1 replaces it and never throws", () => {
+	const dir = tempDir();
+	try {
+		const path = join(dir, "tui.log");
+		writeFileSync(`${path}.1`, "stale rotation\n");
+		writeDiagToFile(path, "warn", "a", 10);
+		while (statSync(path).size < 10) writeDiagToFile(path, "warn", "fill", 10);
+		const live = readFileSync(path, "utf8");
+		assert.doesNotThrow(() => writeDiagToFile(path, "warn", "newest", 10));
+		assert.equal(readFileSync(`${path}.1`, "utf8"), live, "the previous rotation gave way");
+		assert.match(readFileSync(path, "utf8"), /\[warn\] newest\n$/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("diag: the default cap is 2 MiB", () => {
 	assert.equal(DIAG_MAX_BYTES, 2 * 1024 * 1024);
 	const dir = tempDir();
@@ -143,7 +159,7 @@ test("diag: the default path follows PI_CODING_AGENT_DIR like prefs.ts", () => {
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	try {
 		process.env.PI_CODING_AGENT_DIR = "/tmp/agent-dir-x";
-		assert.equal(defaultDiagLogPath(), "/tmp/agent-dir-x/logs/pi-claude-code-tui.log");
+		assert.equal(defaultDiagLogPath(), join("/tmp/agent-dir-x", "logs", "pi-claude-code-tui.log"));
 		delete process.env.PI_CODING_AGENT_DIR;
 		assert.equal(defaultDiagLogPath(), join(homedir(), ".pi", "agent", "logs", "pi-claude-code-tui.log"));
 	} finally {

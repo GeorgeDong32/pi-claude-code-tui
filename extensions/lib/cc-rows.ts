@@ -12,7 +12,7 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works
 
 export const strArg = (v: unknown): string => (typeof v === "string" ? v : "");
 export const collapseCommand = (cmd: string): string => {
-	const first = cmd.split("\n")[0] ?? "";
+	const first = (cmd.split("\n")[0] ?? "").replace(/\r$/, "");
 	return cmd.includes("\n") ? `${first} …` : first;
 };
 
@@ -22,7 +22,9 @@ export const textOfResult = (result: unknown): string => {
 	return content
 		.filter((c) => c && c.type === "text" && typeof c.text === "string")
 		.map((c) => c.text as string)
-		.join("\n");
+		.join("\n")
+		// Windows programs end their lines with CRLF; a rendered row must not carry the carriage return.
+		.replace(/\r\n/g, "\n");
 };
 
 // pi sniffs magic bytes (not the extension) and attaches the image block beside a one-line note.
@@ -54,7 +56,7 @@ export const readImageBytes = (ctx: ToolRenderContextLike | undefined): number |
 	const raw = (ctx.args as { path?: unknown } | null | undefined)?.path;
 	let bytes: number | null = null;
 	if (typeof raw === "string" && raw !== "") {
-		const expanded = raw === "~" || raw.startsWith("~/") ? `${homedir()}${raw.slice(1)}` : raw;
+		const expanded = raw === "~" || raw.startsWith("~/") || raw.startsWith("~\\") ? `${homedir()}${raw.slice(1)}` : raw;
 		try {
 			bytes = statSync(resolve(ctx.cwd ?? process.cwd(), expanded)).size;
 		} catch {

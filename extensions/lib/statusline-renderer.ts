@@ -53,7 +53,7 @@ export function renderDefaultStatusline(input: unknown, width: number, options: 
 	const winTok = formatStatuslineTokens(windowSize);
 
 	const cwd = options.cwd ?? process.cwd();
-	const dir = formatCwd(cwd, options.home ?? process.env.HOME);
+	const dir = formatCwd(cwd, options.home);
 
 	let plain = 0;
 	let seg = "";

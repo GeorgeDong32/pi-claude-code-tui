@@ -81,7 +81,10 @@ document, not through the header's label); the compaction hush's timers and the 
 are `test/replica-session.oracle.ts`'s; the dock's own rows are `test/external-dock.oracle.ts`'s. A
 row is drawn only while the session is enabled, as only then is anything registered to draw it.
 The core footer's lines arrive through the core bus's channel, which the harness's fake bus never
-feeds: the channel is `test/core-bus.test.ts`'s. The completion line's clock is the machine's
+feeds: the channel is `test/core-bus.test.ts`'s. The harness always injects the script source's
+factory, so the runner the session builds without one (`new StatuslineRunner({ command, cwd,
+shellPath })`) is never reached here: it takes the shellPath the factory is judged on above, and
+its own behaviour is `test/statusline-protocol.oracle.ts`'s. The completion line's clock is the machine's
 local time, as the user reads it.
 
 Guards every legal history finds redundant, each because another guard already gives the same
@@ -125,7 +128,7 @@ type Op =
 	| { op: "compactionEnd" }
 	| { op: "compactionFailed" }
 	| { op: "advance"; ms: number }
-	| { op: "model"; name: number; withProvider: boolean; window: number }
+	| { op: "model"; name: number; withProvider: boolean; window: number | "none" }
 	| { op: "effort"; level: number }
 	| { op: "usage"; shape: number }
 	| { op: "pm"; mode: number; stats: number; shells: number }
@@ -289,7 +292,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 	fc.record({ op: fc.constant("compactionEnd" as const) }),
 	fc.record({ op: fc.constant("compactionFailed" as const) }),
 	fc.record({ op: fc.constant("advance" as const), ms: fc.constantFrom(0, 150, 200, 450, 1000, 2600) }),
-	fc.record({ op: fc.constant("model" as const), name: fc.nat({ max: 4 }), withProvider: fc.boolean(), window: fc.nat({ max: 2 }) }),
+	fc.record({ op: fc.constant("model" as const), name: fc.nat({ max: 4 }), withProvider: fc.boolean(), window: fc.oneof(fc.nat({ max: 2 }), fc.constant("none" as const)) }),
 	fc.record({ op: fc.constant("effort" as const), level: fc.nat({ max: 2 }) }),
 	fc.record({ op: fc.constant("usage" as const), shape: fc.nat({ max: 3 }) }),
 	fc.record({ op: fc.constant("pm" as const), mode: fc.nat({ max: 3 }), stats: fc.nat({ max: 1 }), shells: fc.nat({ max: 2 }) }),
@@ -654,9 +657,9 @@ const step = (s: State, op: Op): string[] => {
 			// Name 4 is no model at all.
 			s.modelName = op.name === 4 ? "" : (NAMES[op.name]! || "id-1");
 			s.provider = op.name === 4 ? "" : op.withProvider ? "prov" : "";
-			s.ctxWindow = op.name === 4 ? 0 : WINDOWS[op.window]!;
+			s.ctxWindow = op.name === 4 || op.window === "none" ? 0 : WINDOWS[op.window]!;
 			refresh(s);
-			states.push(op.name === 4 ? "model-cleared" : "model-selected");
+			states.push(op.name === 4 ? "model-cleared" : op.window === "none" ? "model-no-window" : "model-selected");
 			break;
 		case "effort":
 			if (s.h.hostRead === "real") s.level = EFFORTS[op.level];
@@ -949,7 +952,7 @@ const driver = async (plan: History, observe: (checkpoint: string, value: unknow
 							nowBox.value += 2 * op.ms;
 							break;
 						case "model":
-							session.onModelSelect(op.name === 4 ? null : { name: NAMES[op.name]!, id: "id-1", contextWindow: WINDOWS[op.window]!, ...(op.withProvider ? { provider: "prov" } : {}) });
+							session.onModelSelect(op.name === 4 ? null : { name: NAMES[op.name]!, id: "id-1", ...(op.window === "none" ? {} : { contextWindow: WINDOWS[op.window]! }), ...(op.withProvider ? { provider: "prov" } : {}) });
 							break;
 						case "effort":
 						case "usage":
@@ -1095,7 +1098,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "drawn through the widgets", enters: ["draw", "typed-text"], build: (): History => history({}, [{ op: "start" }, { op: "editor", chars: 3, blank: false, throws: false }, { op: "draw", width: 240 }]) },
 	{ name: "drawn through the widgets without them", enters: ["draw-without-widgets"], build: (): History => history({}, [{ op: "start" }, { op: "footerMode", native: true }, { op: "draw", width: 240 }, { op: "disable" }, { op: "draw", width: 240 }]) },
 	{ name: "rendered while disabled", enters: ["render-while-disabled"], build: (): History => history({}, [{ op: "render", width: 120, bare: false }]) },
-	{ name: "the script runner built with the settings' shellPath, at enable and at a statusline command", enters: ["shell-path"], build: (): History => history({ prefs: "custom", shellPath: "configured" }, [{ op: "start" }, { op: "statusline", setting: "off" }, { op: "statusline", setting: "on" }]) },
+	{ name: "the script runner built with the settings' shellPath, at enable and at a statusline command", enters: ["shell-path"], build: (): History => history({ prefs: "custom", shellPath: "configured" }, [{ op: "enable" }, { op: "statusline", setting: "off" }, { op: "statusline", setting: "on" }]) },
 	{ name: "drawn while running and compacting", enters: ["running", "compacting", "compacting-draw"], build: (): History => history({}, [{ op: "start" }, { op: "runStart" }, { op: "advance", ms: 450 }, { op: "compactionStart" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "drawn after a run", enters: ["completion-line", "usage"], build: (): History => history({}, [{ op: "start" }, { op: "runStart" }, { op: "advance", ms: 2600 }, { op: "usage", shape: 1 }, { op: "runSettled" }, { op: "render", width: 240, bare: false }]) },
 	{ name: "drawn with structured usage, a mode, shells, typed text and a chip", enters: ["structured-usage", "mode", "shells", "typed-text", "chip", "effort", "core-footer"], build: (): History => history({}, [{ op: "start" }, { op: "effort", level: 2 }, { op: "usage", shape: 2 }, { op: "pm", mode: 2, stats: 1, shells: 2 }, { op: "core", lines: 1 }, { op: "editor", chars: 3, blank: false, throws: false }, { op: "chip", chars: 4 }, { op: "render", width: 240, bare: false }]) },
@@ -1105,6 +1108,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "the host heals", enters: ["host-readable", "unreadable-draw", "drawn"], build: (): History => history({}, [{ op: "start" }, { op: "host", throws: true, thrown: "error" }, { op: "render", width: 120, bare: false }, { op: "host", throws: false, thrown: "error" }, { op: "render", width: 120, bare: false }]) },
 	{ name: "the editor fails to say", enters: ["editor-fails", "empty-editor"], build: (): History => history({}, [{ op: "start" }, { op: "editor", chars: 2, blank: false, throws: true }, { op: "render", width: 240, bare: false }, { op: "editor", chars: 0, blank: true, throws: false }, { op: "render", width: 240, bare: false }]) },
 	{ name: "disabled, then enabled again", enters: ["enabled", "disabled"], build: (): History => history({}, [{ op: "start" }, { op: "disable" }, { op: "start" }]) },
+	{ name: "a model selected without a context window: the statusline is told a window of zero", enters: ["model-no-window"], build: (): History => history({}, [{ op: "start" }, { op: "model", name: 1, withProvider: false, window: "none" }, { op: "usage", shape: 1 }]) },
 	{ name: "a model selected", enters: ["model-selected"], build: (): History => history({}, [{ op: "start" }, { op: "model", name: 1, withProvider: true, window: 1 }]) },
 	{ name: "usage points coalesced", enters: ["coalesced-points", "usage-point"], build: (): History => history({}, [{ op: "start" }, { op: "usagePoint", point: "message_end", times: 3 }, { op: "usagePoint", point: "agent_settled", times: 1 }]) },
 	{ name: "the session's start point, and points while disabled", enters: ["session-start-point", "point-while-disabled"], build: (): History => history({}, [{ op: "start" }, { op: "usagePoint", point: "session_start", times: 1 }, { op: "disable" }, { op: "usagePoint", point: "message_end", times: 2 }]) },
@@ -1137,7 +1141,7 @@ const constructed: NonNullable<GeneratedHistories<History>["constructed"]> = [
 	{ name: "a point, then disabled in the same tick", enters: ["point-then-disabled", "coalesced-points"], build: (): History => history({}, [{ op: "start" }, { op: "pointThenDisable", point: "message_end", times: 2 }, { op: "start" }, { op: "usagePoint", point: "message_end", times: 2 }]) },
 ];
 
-const states: ReadonlyArray<string> = ["enabled", "shell-path", "shell-default", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "point-disable-enable", "start-disable", "start-native", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
+const states: ReadonlyArray<string> = ["enabled", "shell-path", "shell-default", "model-no-window", "disabled", "running", "completion-line", "compacting", "compacting-draw", "compaction-ended", "compaction-ended-disabled", "footer-mode", "render", "draw", "drawn", "draw-without-widgets", "render-while-disabled", "enabled-directly", "point-then-disabled", "point-disable-enable", "start-disable", "start-native", "model-cleared", "statusline-rejected", "statusline-toggled", "new-width", "unreadable-draw", "model-selected", "effort", "usage", "structured-usage", "tiny-usage", "zero-usage", "mode", "shells", "core-footer", "typed-text", "editor-fails", "empty-editor", "chip", "quiet-notice", "compact-notice", "notices-read", "script-lines", "script-error", "script-owns-footer", "usage-point", "coalesced-points", "session-start-point", "point-while-disabled", "bus-snapshot", "statusline-setting", "host-unreadable", "host-unreadable-string", "host-readable", "docked", "docked-draw", "undocked", "redraw-requested"];
 
 const histories: GeneratedHistories<History> = { arbitrary: historyArb, runs: 60, fixedSeeds: [9], constructed, states };
 
