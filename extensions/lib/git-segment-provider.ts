@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync, statSync, watchFile, unwatchFile, type Stats } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { StatuslineGitSegment } from "./statusline-renderer.ts";
 
 export interface GitSegmentProvider {
@@ -118,7 +118,7 @@ function resolveCommonDir(gitDir: string): string {
 	} catch {
 		// no commondir file → plain repo or older worktree layout
 	}
-	const worktreeMatch = /(?:^|\/)(?:\.git|git)\/worktrees\/[^/]+\/?$/.exec(gitDir);
+	const worktreeMatch = /(?:^|\/)(?:\.git|git)\/worktrees\/[^/]+\/?$/.exec(gitDir.split(sep).join("/"));
 	return worktreeMatch ? resolve(gitDir, "../..") : gitDir;
 }
 

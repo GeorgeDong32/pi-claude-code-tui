@@ -1,4 +1,7 @@
-export function formatCwd(cwd: string, home = process.env.HOME): string {
+import { homedir } from "node:os";
+
+// Windows sets no HOME: the home directory still shortens to `~` there.
+export function formatCwd(cwd: string, home = process.env.HOME ?? homedir()): string {
 	return home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
 }
 

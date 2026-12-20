@@ -8,6 +8,12 @@ import { join } from "node:path";
 
 import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs } from "../extensions/lib/prefs.ts";
 
+test("loadPrefs reads a file saved with a UTF-8 byte-order mark (Windows editors)", () => {
+	const path = withTempFile();
+	writeFileSync(path, "\uFEFF" + JSON.stringify({ statusLine: { enabled: true } }));
+	assert.deepEqual(loadPrefs(path), { statusLine: { enabled: true } });
+});
+
 const withTempFile = (): string => {
 	const dir = mkdtempSync(join(tmpdir(), "cctui-prefs-"));
 	return join(dir, "claude-tui.json");

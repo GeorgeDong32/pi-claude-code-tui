@@ -1,6 +1,7 @@
 /** Plan SL3: statusline JSON synthesis, badge math, and the spawn runner. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -512,7 +513,17 @@ test("embedded default script stays byte-identical to scripts/statusline-default
 	assert.equal(DEFAULT_STATUSLINE_SCRIPT, source.replace(/\n$/, ""));
 });
 
-test("default script runs under `bash -c <source>` and renders the sample row", async () => {
+// The script needs jq; a machine without it (or with only the WSL launcher as `bash`) skips this run.
+const hasJq = (): boolean => {
+	try {
+		execFileSync(getShellConfig().shell, ["-c", "command -v jq >/dev/null"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+test("default script runs under `bash -c <source>` and renders the sample row", { skip: hasJq() ? false : "jq not on PATH" }, async () => {
 	const { execFile } = await import("node:child_process");
 	const sample = JSON.stringify({
 		model: { display_name: "GLM 5.3", id: "zai/glm-5.3" },
@@ -528,7 +539,7 @@ test("default script runs under `bash -c <source>` and renders the sample row", 
 		pi: { cost_usd: 0.0072, effort: "xhigh", provider: "zai" },
 	});
 	const out: string = await new Promise((resolve, reject) => {
-		execFile("bash", ["-c", DEFAULT_STATUSLINE_SCRIPT], { env: { ...process.env, OVERRIDE_TERM_WIDTH: "140" } }, (err, stdout) => {
+		execFile(getShellConfig().shell, ["-c", DEFAULT_STATUSLINE_SCRIPT], { env: { ...process.env, OVERRIDE_TERM_WIDTH: "140" } }, (err, stdout) => {
 			if (err) reject(err);
 			else resolve(stdout);
 		}).stdin?.end(sample);

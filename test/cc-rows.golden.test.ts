@@ -28,6 +28,7 @@ import {
 	readImageBytes,
 	strArg,
 	subagentCallSummary,
+	subagentToolCallArgs,
 	textOfResult,
 	type CCTheme,
 } from "../extensions/lib/cc-rows.ts";
@@ -391,6 +392,10 @@ test("subagentCallSummary covers single agent, actions, paths, and fallback", ()
 		"workflow review.mjs",
 	);
 	assert.equal(subagentCallSummary({ async: true }), '{"async":true}');
+	// A Windows path is one file name too, whatever its separators.
+	assert.equal(subagentCallSummary({ workflowScriptPath: "C:\\wf\\review.mjs" }), "workflow review.mjs");
+	assert.equal(subagentToolCallArgs.subagent_workflow({ file: "C:\\wf\\run.mjs" }), "run.mjs");
+	assert.equal(subagentToolCallArgs.subagent_workflow({ file: "C:\\wf\\run.mjs", validate: true }), "run.mjs · validate");
 });
 
 test("subagentCallSummary reads fields lifted out of the args container (pi-subagents ≥ 0.90)", () => {

@@ -27,6 +27,7 @@ Start Pi, open `/settings`, select the **claude-code** theme, and restart Pi. Th
 - Pi: declared peer support is `@earendil-works/pi-coding-agent >=1.0.1` (tool rows render through the official `pi.registerToolRenderer` channel, added in 1.0.1); development and tests currently target **1.7.0**. On older pi the extension loads but tool rows stay stock with a console warning. Some visual features depend on Pi internals and may need adaptation on other versions.
 - A dark terminal with Unicode support. True color gives the best match to the bundled palette.
 - **Bash and jq** for the optional bundled statusline script. They are not needed for the main UI.
+- **Windows**: use Windows Terminal (or another true-color terminal; the legacy console shows the glyphs and colors poorly). Git for Windows is not required — the statusline command runs in the shell Pi resolves for its own shell tool (`shellPath` in `settings.json`, else Git Bash; Pi ships one), and the Git segment reads `.git` and calls `git` straight from Node.
 
 ## Features
 
@@ -176,6 +177,8 @@ jq -r '"\(.model.display_name) │ Context \(.context_window.used_percentage)%"'
 ```
 
 Save it as `~/pi-statusline.sh`, then run `/claude-statusline set bash ~/pi-statusline.sh`.
+
+The command runs in the shell Pi uses for its own shell tool — `shellPath` in `settings.json`, else the platform's bash; on Windows that is Git Bash, never the WSL launcher a bare `bash` on PATH may be. A `.ps1` works the same way (`pwsh -NoProfile -File ~/statusline.ps1`). If your directory name holds non-ASCII characters and a PowerShell script shows them garbled, set `[Console]::InputEncoding` to UTF-8 in the script: the JSON arrives on stdin as UTF-8.
 
 Refreshes happen asynchronously on session events, model changes, compaction, terminal resizing, and configuration changes. Commands have a two-second timeout and output is limited to four lines. After three consecutive failures, a muted error appears; a later successful run clears it.
 

@@ -260,7 +260,7 @@ const shortLane = (key: string): string => key.split(".").pop() || key;
 
 const excerptLine = (text: string, max: number): string => {
 	let clean = text.replace(/\s+/g, " ").trim();
-	clean = clean.replace(/(?:\/[\w@.-]+){3,}/g, (m) => `…/${m.split("/").filter(Boolean).pop()}`);
+	clean = clean.replace(/(?:[\\/][\w@.-]+){3,}/g, (m) => `…/${m.split(/[\\/]/).filter(Boolean).pop()}`);
 	clean = clean.replace(/~\/[\w@.-]+/g, (m) => `…/${m.slice(2)}`);
 	clean = clean.replace(/^(READ[- ]?ONLY|只读)\s*[:：]?\s*/i, "");
 	if (!clean) return "";
@@ -344,7 +344,7 @@ export const subagentCallSummary = (rawArgs: Record<string, unknown>): string =>
 	const inlineScript = str(args.workflowScript);
 	if (inlineScript) return lanesHeadline(lanesOfWorkflow(inlineScript));
 	const scriptPath = str(args.workflowScriptPath);
-	if (scriptPath) return `workflow ${scriptPath.split("/").pop() || scriptPath}`;
+	if (scriptPath) return `workflow ${scriptPath.split(/[\\/]/).pop() || scriptPath}`;
 	return JSON.stringify(args);
 };
 
@@ -374,7 +374,7 @@ export const subagentToolCallArgs: Record<string, (rawArgs: Record<string, unkno
 		const file = strArg(a.file);
 		const name = strArg(a.name);
 		const head = file
-			? file.split("/").pop() || file
+			? file.split(/[\\/]/).pop() || file
 			: name || (strArg(a.script) ? lanesHeadline(lanesOfWorkflow(strArg(a.script))) : "(script)");
 		return a.validate === true ? `${head} · validate` : head;
 	},

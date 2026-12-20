@@ -27,7 +27,8 @@ export const defaultPrefsPath = (): string =>
 export function loadPrefs(path = defaultPrefsPath()): ClaudeTuiPrefs {
 	try {
 		if (!existsSync(path)) return {};
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as ClaudeTuiPrefs;
+		// Windows editors may leave a byte-order mark in front of the document.
+		const parsed = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) as ClaudeTuiPrefs;
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
 		return parsed;
 	} catch {

@@ -1,8 +1,22 @@
 /** Plan SL1/D0: completion-line formatting + shared numeric formatters. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
 
-import { buildCompletionLine, effortBadgeSymbol, formatCcFileSize, formatCcCost, formatDuration, formatCcTokens, formatStatuslineCost, formatStatuslineTokens, formatPackedTokens, formatFleetTokenCount } from "../extensions/lib/format.ts";
+import { buildCompletionLine, effortBadgeSymbol, formatCcFileSize, formatCcCost, formatDuration, formatCcTokens, formatStatuslineCost, formatStatuslineTokens, formatPackedTokens, formatFleetTokenCount, formatCwd } from "../extensions/lib/format.ts";
+
+test("formatCwd shortens the home directory even where HOME is unset (Windows)", () => {
+	const saved = process.env.HOME;
+	delete process.env.HOME;
+	try {
+		assert.equal(formatCwd(join(homedir(), "proj")), `~${sep}proj`);
+		assert.equal(formatCwd(homedir()), "~");
+		assert.equal(formatCwd("/elsewhere"), "/elsewhere");
+	} finally {
+		if (saved !== undefined) process.env.HOME = saved;
+	}
+});
 
 test("formatDuration table", () => {
 	assert.equal(formatDuration(0), "0s");
