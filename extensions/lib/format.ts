@@ -14,9 +14,11 @@ export function formatCwd(cwd: string, home: string | undefined = process.env.HO
 	// A root keeps its separator; any other trailing one would not be followed by one in the cwd.
 	const root = base === "/" || /^[A-Za-z]:[\\/]$/.test(base);
 	const trimmed = /[\\/]$/.test(base) && !root ? base.replace(/[\\/]+$/, "") : base;
+	if (!trimmed) return cwd;
 	const windows = WINDOWS_PATH.test(cwd);
-	const target = windows ? cwd.toLowerCase() : cwd;
-	const prefix = windows ? trimmed.toLowerCase() : trimmed;
+	// Either separator stands for the other on Windows; the replaced characters keep their count, so the slice is still the cwd's.
+	const target = windows ? cwd.toLowerCase().replaceAll("\\", "/") : cwd;
+	const prefix = windows ? trimmed.toLowerCase().replaceAll("\\", "/") : trimmed;
 	if (!target.startsWith(prefix)) return cwd;
 	if (target.length === prefix.length) return "~";
 	return /[\\/]/.test(cwd[prefix.length] ?? "") ? `~${cwd.slice(prefix.length)}` : cwd;

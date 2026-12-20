@@ -25,6 +25,8 @@ test("formatCwd shortens only at a path boundary, whatever the separators and th
 	assert.equal(formatCwd("c:\\Users\\Alice\\proj", "C:\\Users\\Alice"), "~\\proj", "Windows paths match case-insensitively");
 	assert.equal(formatCwd("C:\\Users\\Alice\\proj", "C:\\Users\\alice\\"), "~\\proj");
 	assert.equal(formatCwd("/Users/Ann/x", "/users/ann"), "/Users/Ann/x", "a POSIX home is case-sensitive");
+	assert.equal(formatCwd("/tmp/x", "", ""), "/tmp/x", "no home at all prefixes nothing");
+	assert.equal(formatCwd("C:/Users/Alice/proj", "C:\\Users\\Alice"), "~/proj", "either separator matches the other");
 });
 
 test("formatCwd ignores a POSIX HOME in front of a Windows cwd (Git Bash) and takes the OS's home directory", () => {
