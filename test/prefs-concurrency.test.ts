@@ -1,7 +1,8 @@
 /** Several pi processes share one claude-tui.json. Each replaces the file through a temp
  * file of its own, so a concurrent reader must always see a complete document and no temp
- * file may outlive the write. Real child processes race here (macOS/Linux); the Windows
- * EPERM-on-rename path is not exercised by this test. */
+ * file may outlive the write; and the read-modify-write is serialized across processes, so
+ * no writer's key is lost to another's. Real child processes race here (macOS/Linux); the
+ * Windows EPERM-on-rename path is not exercised by this test. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -63,7 +64,8 @@ test("concurrent savePrefs from several processes: every read is a complete docu
 
 	const final = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 	assert.deepEqual(exits, children.map(() => 0), `every writer exits 0; stderr: ${stderr.join(" | ")}`);
-	t.diagnostic(`${writers} writers × ${writesPerWriter} writes; ${reads} reads while they ran; ${Object.keys(final).filter((key) => key.startsWith("writer")).length} writer keys survived`);
+	const survivors = Object.keys(final).filter((key) => key.startsWith("writer")).length;
+	t.diagnostic(`${writers} writers × ${writesPerWriter} writes; ${reads} reads while they ran; ${survivors} writer keys survived`);
 	assert.ok(reads >= writers, `the reader observed the race (${reads} reads over ${writers} writers)`);
 	assert.deepEqual(incomplete, [], "every read parsed as a complete JSON object");
 	assert.equal(withoutFinalNewline, 0, "every read ended with the newline savePrefs writes last");
@@ -72,6 +74,7 @@ test("concurrent savePrefs from several processes: every read is a complete docu
 	for (const [key, value] of Object.entries(final)) {
 		if (key.startsWith("writer")) assert.equal(value, Number(key.slice(key.lastIndexOf("_") + 1)), `${key} carries its own value`);
 	}
+	assert.equal(survivors, writers * writesPerWriter, "every key of every writer survives: the read-modify-write is serialized across processes");
 	assert.deepEqual(
 		readdirSync(dir).filter((name) => name !== "claude-tui.json"),
 		[],

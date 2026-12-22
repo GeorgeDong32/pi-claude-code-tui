@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { NoticeMode } from "./cc-notices.ts";
@@ -38,20 +38,104 @@ export function loadPrefs(path = defaultPrefsPath()): ClaudeTuiPrefs {
 
 let saveSeq = 0;
 
-export function savePrefs(partial: ClaudeTuiPrefs, path = defaultPrefsPath()): void {
-	// Several pi processes share this file: each replaces it through a temporary of its own.
-	const tmp = `${path}.${process.pid}.${saveSeq++}.tmp`;
-	try {
-		const merged: ClaudeTuiPrefs = { ...loadPrefs(path), ...partial };
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
-		renameSync(tmp, path);
-	} catch {
+export interface PrefsLockTiming {
+	now?: () => number;
+	waitMs?: (ms: number) => void;
+	/** A lock older than this belongs to a holder that died; it is renamed away. */
+	staleMs?: number;
+	/** A save that cannot get the lock by then still writes, only without merge safety. */
+	deadlineMs?: number;
+}
+
+const sleepSync = (ms: number): void => {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+// Several pi processes share this file. Replacing it through a temporary keeps every reader on a
+// complete document, but read → merge → rename still drops a sibling's key when two processes
+// interleave, so each save holds a lock file next to the target. `wx` makes the creation atomic on
+// POSIX and Windows alike (EEXIST when held). A holder that crashed never releases: its lock is
+// recognized by age and renamed away — only one waiter can rename a given file, so even the
+// reclaim cannot race. Nothing here waits forever: past the deadline the save goes ahead unlocked.
+const acquirePrefsLock = (lock: string, timing: Required<PrefsLockTiming>): boolean => {
+	const deadline = timing.now() + timing.deadlineMs;
+	for (let first = true; ; first = false) {
+		if (!first && timing.now() >= deadline) return false;
 		try {
-			unlinkSync(tmp);
+			const fd = openSync(lock, "wx");
+			try {
+				writeSync(fd, `${process.pid}\n`);
+			} finally {
+				closeSync(fd);
+			}
+			return true;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") return false;
+		}
+		let age: number;
+		try {
+			age = timing.now() - statSync(lock).mtimeMs;
 		} catch {
+			continue;
+		}
+		if (age > timing.staleMs) {
+			const trash = `${lock}.stale.${process.pid}.${saveSeq++}`;
+			try {
+				renameSync(lock, trash);
+				unlinkSync(trash);
+			} catch {
+				// another waiter reclaimed it first
+			}
+			continue;
+		}
+		timing.waitMs(5 + Math.floor(Math.random() * 20));
+	}
+};
+
+/** Runs `critical` under the cross-process lock for the preferences file at `path`. */
+export function withPrefsLock<T>(path: string, critical: () => T, timing: PrefsLockTiming = {}): T {
+	const lock = `${path}.lock`;
+	const resolved: Required<PrefsLockTiming> = {
+		now: timing.now ?? Date.now,
+		waitMs: timing.waitMs ?? sleepSync,
+		staleMs: timing.staleMs ?? 10_000,
+		deadlineMs: timing.deadlineMs ?? 2_000,
+	};
+	let held = false;
+	try {
+		mkdirSync(dirname(path), { recursive: true });
+		held = acquirePrefsLock(lock, resolved);
+	} catch {
+		held = false;
+	}
+	try {
+		return critical();
+	} finally {
+		if (held) {
+			try {
+				unlinkSync(lock);
+			} catch {
+			}
 		}
 	}
+}
+
+export function savePrefs(partial: ClaudeTuiPrefs, path = defaultPrefsPath()): void {
+	// Each writer replaces the file through a temporary of its own, under the shared lock.
+	const tmp = `${path}.${process.pid}.${saveSeq++}.tmp`;
+	withPrefsLock(path, () => {
+		try {
+			const merged: ClaudeTuiPrefs = { ...loadPrefs(path), ...partial };
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
+			renameSync(tmp, path);
+		} catch {
+			try {
+				unlinkSync(tmp);
+			} catch {
+			}
+		}
+	});
 }
 
 export function resolveStatusLinePrefs(raw: Partial<StatusLinePrefs> | undefined): StatusLinePrefs {

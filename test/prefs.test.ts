@@ -2,11 +2,11 @@
  *  sibling keys, writes must be atomic, bad input must fall back to defaults. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs } from "../extensions/lib/prefs.ts";
+import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs, withPrefsLock } from "../extensions/lib/prefs.ts";
 
 test("loadPrefs reads a file saved with a UTF-8 byte-order mark (Windows editors)", () => {
 	const path = withTempFile();
@@ -120,4 +120,84 @@ test("savePrefs: a failed replace leaves no temporary file behind", () => {
 	mkdirSync(blocked);
 	savePrefs({ toolRows: true }, blocked);
 	assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), [], "no temporary survives a failed save");
+});
+
+// ---------------------------------------------------------------------------
+// The cross-process lock (timing injected; the real race runs in prefs-concurrency.test.ts)
+
+const lockOf = (path: string): string => `${path}.lock`;
+
+test("savePrefs: a lock left by a crashed holder is reclaimed by age and nothing of it survives", () => {
+	const path = withTempFile();
+	writeFileSync(lockOf(path), "4242\n");
+	const crashed = new Date(Date.now() - 60_000);
+	utimesSync(lockOf(path), crashed, crashed);
+	savePrefs({ toolRows: true }, path);
+	assert.deepEqual(loadPrefs(path), { toolRows: true });
+	assert.equal(existsSync(lockOf(path)), false, "released after the save");
+	assert.deepEqual(readdirSync(dirname(path)).filter((name) => name.includes("stale")), [], "the reclaimed lock is gone, not renamed aside");
+});
+
+test("withPrefsLock: waits for a live holder, then runs on top of what it wrote", () => {
+	const path = withTempFile();
+	savePrefs({ toolRows: false }, path);
+	writeFileSync(lockOf(path), `${process.pid}\n`);
+	let now = 1_000;
+	const waits: number[] = [];
+	const seen = withPrefsLock(
+		path,
+		() => {
+			assert.equal(existsSync(lockOf(path)), true, "the critical section runs under the lock");
+			return loadPrefs(path);
+		},
+		{
+			now: () => now,
+			waitMs: (ms) => {
+				waits.push(ms);
+				now += 10;
+				if (waits.length === 3) {
+					unlinkSync(lockOf(path));
+					writeFileSync(path, JSON.stringify({ toolRows: false, statusLine: { enabled: true } }));
+				}
+			},
+		},
+	);
+	assert.equal(waits.length, 3, "three short waits while the holder was alive");
+	for (const ms of waits) assert.ok(ms >= 5 && ms < 25, `backoff inside its range (${ms})`);
+	assert.deepEqual(seen, { toolRows: false, statusLine: { enabled: true } }, "the read happened after the holder's write");
+	assert.equal(existsSync(lockOf(path)), false, "released afterwards");
+});
+
+test("withPrefsLock: past the deadline the save goes ahead unlocked and leaves the holder's lock alone", () => {
+	const path = withTempFile();
+	savePrefs({ toolRows: false }, path);
+	writeFileSync(lockOf(path), "99999\n");
+	let now = 0;
+	const result = withPrefsLock(
+		path,
+		() => existsSync(lockOf(path)),
+		{ now: () => now, waitMs: (ms) => void (now += ms), deadlineMs: 50 },
+	);
+	assert.equal(result, true, "ran without the lock");
+	assert.ok(now >= 50 && now < 75, `gave up at the deadline, not before (${now})`);
+	assert.equal(existsSync(lockOf(path)), true, "the holder's lock is untouched");
+});
+
+test("withPrefsLock: the lock is released when the critical section throws", () => {
+	const path = withTempFile();
+	assert.throws(() =>
+		withPrefsLock(path, () => {
+			throw new Error("boom");
+		}),
+		/boom/,
+	);
+	assert.equal(existsSync(lockOf(path)), false);
+});
+
+test("savePrefs: an unusable lock location is not an error", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cc-tui-prefs-"));
+	const notADir = join(dir, "file");
+	writeFileSync(notADir, "x");
+	savePrefs({ toolRows: true }, join(notADir, "claude-tui.json"));
+	assert.equal(readFileSync(notADir, "utf8"), "x");
 });
