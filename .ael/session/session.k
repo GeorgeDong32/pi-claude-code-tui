@@ -222,10 +222,10 @@ ael.Operation(ref.component("settings"), "load_prefs") {
 
 ael.Operation(ref.component("settings"), "save_prefs") {
     title = "savePrefs"
-    statement = "read-modify-write：先读现有文件，合并本次局部变更，写到本进程独有的临时文件再 rename 覆盖；写不进去就静默放弃。"
-    description = "临时文件名带 pid 与序号，多个 pi 进程互不踩踏；`renameSync` 原子覆盖，Windows 上目标被占用时的 EPERM 被吞掉；兄弟键永不丢。"
-    effects = ["io"]
-    post = ["文件内容是合并后的完整偏好，末尾一个换行"]
+    statement = "read-modify-write：先读现有文件，合并本次局部变更，写到本进程独有的临时文件再 rename 覆盖；全程持有同目录的锁文件，写不进去就静默放弃。"
+    description = "临时文件名带 pid 与序号，多个 pi 进程互不踩踏；`withPrefsLock` 用 `wx` 原子创建 `claude-tui.json.lock`，等待者 5–25 ms 退避，2 s 拿不到就无锁照写（只失去合并安全），崩溃持有者的锁按年龄（> 10 s）rename 走再删，`finally` 释放；`renameSync` 原子覆盖，Windows 上目标被占用时的 EPERM 被吞掉；兄弟键跨进程也不丢。"
+    effects = ["io", "blocking"]
+    post = ["文件内容是合并后的完整偏好，末尾一个换行", "锁文件已释放，目录里没有 .tmp / .lock 残留"]
     preserves = [ref.invariant("prefs_replaced_atomically")]
 }
 

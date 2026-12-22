@@ -199,7 +199,7 @@ ael.Invariant("render_never_throws") {
         ref.flow("statusline_refresh")
         ref.flow("notice_pipeline")
     ]
-    description = "渲染回调运行在 pi 捕获不到的调用栈里；`setImmediate` 中的一次 statusline 刷新抛出就是 uncaught，pi 会直接退出。因此宿主读取失败写 diag 并跳过，setup 失败回滚，`launch` 的 shell 解析失败按 spawn 失败 settle。"
+    description = "渲染回调运行在 pi 捕获不到的调用栈里；`setImmediate` 中的一次 statusline 刷新抛出就是 uncaught，pi 会直接退出。因此宿主读取失败写 diag 并跳过，setup 失败回滚，`launch` 的 shell 解析失败按 spawn 失败 settle，写 stdin 的异步 `EPIPE` / `ERR_STREAM_DESTROYED`（脚本提前退出关掉管道）由 stdin 的 error 监听静默收口、其他 stdin 错误进 diag.warn。"
 }
 impl.Bind(ref.invariant("render_never_throws")) {
     unverified = [{ reason = "`test/cc-status-line.oracle.ts` 的 no-throw law、`test/session-rows.oracle.ts` 的 error 观察与 `test/session-lifecycle.oracle.ts` 的故障注入覆盖了 status row、刷新链与 setup 回滚；dock、notice tap 与 mirror 路径只有单测，此处不绑定锚点。" }]
@@ -224,16 +224,16 @@ impl.Bind(ref.invariant("statusline_input_contract")) {
 
 ael.Invariant("prefs_replaced_atomically") {
     title = "claude-tui.json 原子替换"
-    statement = "`claude-tui.json` 经本进程独有的临时文件 rename 替换；坏输入与带 BOM 的文件都回退默认值，写入失败静默放弃。"
+    statement = "`claude-tui.json` 经本进程独有的临时文件 rename 替换，且读改写全程持有同目录的锁文件；坏输入与带 BOM 的文件都回退默认值，写入失败静默放弃。"
     category = "consistency"
     scope = [
         ref.component("settings")
         ref.interface("claude_tui_prefs")
     ]
-    description = "多个 pi 进程共享同一份偏好文件：临时文件名带 pid 与序号，`renameSync` 原子覆盖；Windows 上目标被占用时的 EPERM 被吞掉，本次不保存但不崩。"
+    description = "多个 pi 进程共享同一份偏好文件：rename 只保证读者看到完整文档，不保证合并，所以 `withPrefsLock` 以 `wx` 原子创建 `claude-tui.json.lock` 串行化读改写；等待者 5–25 ms 退避，2 s 拿不到就无锁照写；崩溃持有者的锁按年龄（> 10 s）rename 走再删（同一文件只有一个等待者能 rename）；`finally` 释放。Windows 上目标被占用时的 EPERM 被吞掉，本次不保存但不崩。"
 }
 impl.Bind(ref.invariant("prefs_replaced_atomically")) {
-    unverified = [{ reason = "`test/prefs.test.ts` 覆盖了读改写与原子替换，但多进程并发写与 Windows 的 EPERM 路径没有测试，此处不绑定锚点。" }]
+    unverified = [{ reason = "`test/prefs-concurrency.test.ts` 在 macOS 上实测 6 个进程 360 次写全部键存活、3194 次并发读无半截、无残留；陈旧锁回收、2 s 超时后无锁写入与 finally 释放只有 `test/prefs.test.ts` 注入时钟的单测；Windows 的 EPERM 路径与真实崩溃留下的锁未经实测，此处不绑定锚点。" }]
 }
 
 ael.Invariant("timers_never_hold_the_loop") {

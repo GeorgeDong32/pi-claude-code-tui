@@ -36,7 +36,8 @@ ael.Operation(ref.component("runner"), "launch") {
     effects = ["io", "blocking"]
     pre = ["statusline_source 为 script；输入或宽度与已显示的不同"]
     errors = {
-        "SpawnFailed": "shell 解析不到或 spawn 抛出：以 `spawn: …` 作为一次失败 settle"
+        "SpawnFailed": "shell 解析不到或 spawn 抛出：以 `spawn: …` 作为一次失败 settle",
+        "StdinClosed": "脚本提前退出关掉管道：写 stdin 的异步 EPIPE / ERR_STREAM_DESTROYED 静默，其他 stdin 错误进 diag.warn；退出事件照常 settle"
     }
 }
 
