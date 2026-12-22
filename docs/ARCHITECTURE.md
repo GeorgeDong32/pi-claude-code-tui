@@ -33,7 +33,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/takeover-rules.ts` | 接管决策矩阵，纯函数、全组合表测。强制模式接管扩展工具的调用行，但 `subagent…` 命名空间（pi-subagents 自渲染 `⎿` 结果槽与 live 卡片）的结果行始终让给它自己。 |
 | `lib/tool-summary.ts` | schema 驱动的工具参数摘要（call 行的 args 文本）。 |
 | `lib/cc-style.ts` | CC 样式表与带字面量 fallback 的按键提示；`keyText` 只在这里调用。 |
-| `lib/format.ts` | 纯值格式化；四条 token/cost 压缩规则各钉一个外部契约，不合并。 |
+| `lib/format.ts` | 纯值格式化；四条 token/cost 压缩规则各钉一个外部契约，不合并。`formatCwd` 只在路径边界处缩写家目录（等于家目录，或家目录后紧跟分隔符），Windows 路径大小写不敏感、正反斜杠互认，Git Bash 导出的 POSIX `HOME` 对不上 Windows cwd 时回退 `os.homedir()`。 |
 | `lib/statusline.ts` | CC 兼容 statusline 的协议端：stdin JSON 合成、badge 数学、一次性子进程 runner。`StatuslineSource` 是 seam，两个 adapter：`StatuslineRunner`（spawn 自定义命令）与 `statusline-inprocess.ts`（默认命令零 fork；内部 seam：`statusline-renderer.ts` 与 bash 脚本字节对齐、`git-segment-provider.ts` 提供 git 段）。 |
 | `lib/pi-proto-adapter.ts` | prototype 补丁与 notice tap 的通用机制：幂等标记、degrade 重放、original 必须是最后一步。 |
 | `lib/diag.ts` | 诊断 sink：`diag.warn` / `diag.error` 追加写 `<agent dir>/logs/pi-claude-code-tui.log`（单行、转义换行、2 MiB 轮转到 `.log.1`、永不抛、永不写 stdio）。运行时扩展禁止 `console.*`（lint `no-console-in-runtime`）。 |
@@ -43,7 +43,27 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/cc-mirror-tail.ts` | 跟随另一个进程追加的 `session.jsonl`：按字节偏移增量读，残行等写完，文件被替换或截断时报告 `rewritten`。 |
 | `lib/cc-mirror-session.ts` | 镜像的状态机，依赖注入、脱离 pi 可测：`pump`（tail → 条目 / 用量 / 需重绘的工具行）、`submit`（Enter = steer，option+enter = follow_up，`/stop`；无权限、已结束或没有控制通道时说明原因）、`guardSubmit`（其余斜杠命令在按键层拒绝）、`dock()`（两行要的一切：queued / running / idle / terminal / unavailable、轮次计时、未读 steer 数、能否 steer / stop）、`parseMirrorStatus`。 |
 | `lib/cc-mirror-rows.ts` | 镜像两行的纯渲染：状态行左边是主界面同款的转圈 / 完成行 / run 结束行，右边是子任务的 `模型·thinking│Ctx p%│费用`（复用 `buildStatusRightGroup`）；按键行；thinking 行；Markdown 主题派生。prompt / 正文复用 `userMessageBar` / `assistantWhiteText`，工具行复用 `ccCall` / `ccResult`。 |
-| 其余 `lib/*` | 各管一个视觉面或一个纯数据域，命名即职责（header、editor、markdown、compaction/skill/api-error/bg-task 行、notices、subagent 行与底栏、obs savings、settings-menu、prefs、run-state、spinner）。 |
+| `lib/pi-startup-header.ts` | 启动头 `PiStartupHeader`：模型、effort、cwd 与 tips 按列居中排版，布局按宽度缓存；渲染时从当前 ctx 取命令名（捕获的 ctx 在 session 替换 / reload 后会失效）。 |
+| `lib/claude-tui-editor.ts` | CC 风格编辑器 `CodexStyleEditor`：圆角边框、主题 accent 光标（用 APC 假光标标记包住 pi 自己的光标）；输入原样交回 pi。 |
+| `lib/cc-markdown.ts` | assistant 正文白字化与 user 消息灰色色条，只改渲染、不改消息；镜像入口复用。 |
+| `lib/cc-api-error-row.ts` | API 错误行：`classifyTerminal` 区分可重试与终态，以 CC 样式重画 pi 的错误组件（patch / restore 成对）。 |
+| `lib/cc-compaction-row.ts` | 压缩摘要行：重画 pi 的 compaction 摘要组件并静默原生压缩指示器（类未导出，从 TUI 树找活实例）。 |
+| `lib/cc-skill-row.ts` | skill 调用行：`⏺ Skill(name)` 一行，展开仍走 pi 原生（ctrl+o）。 |
+| `lib/cc-skill-order.ts` | skill 块排序补丁：把追加到 user 消息之后的 skill 调用块排到 `[skill 行, args 气泡]` 的位置，无 args 时合成一个气泡。 |
+| `lib/bg-task-row.ts` | 后台任务行：core 发布的 bg-shell registry 画成 footer 上方的一行 pill；registry 缺席或畸形时 fail-open 到零任务。 |
+| `lib/cc-notices.ts` | 通知中心：notice tap 收集 pi 的 notify，按 compact / quiet / off 决定通知条与 `/notice` 全文查看器；记录的 viewed / altered 驱动未读 chip；非零退出时的 fatal dump 是唯一的 stderr 豁免。 |
+| `lib/subagent-presentation.ts` | 与 pi-subagents 的注册握手 `SubagentPresentationBridge`（probe → ready → register / withdraw，协议主版本 1）及 fleet / async 两帧的数据模型。 |
+| `lib/cc-subagent-rows.ts` | 子代理行：`drawCcFleetFrame`（花名册：agent · 模型 · thinking · label）与 `drawCcAsyncFrame`（单个异步任务），身份色由 agent 名散列。 |
+| `lib/run-state.ts` | 运行指示状态机 `RunStateMachine`：idle / running 往返、compaction 标志、tick 定时器，运行满一秒才留完成行；依赖注入、脱离 pi 可测。 |
+| `lib/spinner-verbs.ts` | spinner 动词表（与 CC 的 spinnerVerbs.ts 字节对齐）与完成行动词；`/claude-verb` 重掷。 |
+| `lib/spinner-shimmer.ts` | spinner 的闪光常量（`SHIMMER_*`、`SPINNER_TICK_MS`）与 `shimmerSegments` / `glimmerIndexAt`：按经过时间算闪光位置，按宽度把文字切成普通段与闪光段。 |
+| `lib/prefs.ts` | `~/.pi/agent/claude-tui.json` 的 read-modify-write：本进程独有的临时文件再 `rename`，坏输入与 BOM 都容忍，写入失败静默放弃。 |
+| `lib/settings-menu.ts` | `/claude-tui` 设置面板的菜单结构（replica / tool rows / footer / statusline / notices / verb）；宿主是 `ReplicaSession`，入口只转发 ctx。 |
+| `lib/statusline-inprocess.ts` | 进程内 `StatuslineSource`（`InProcessStatusline`）：默认路径，不 spawn，同步渲染并缓存行，git 段变化时 `onUpdate`。 |
+| `lib/statusline-renderer.ts` | statusline 纯渲染函数 `renderDefaultStatusline`：对同一输入与 bash 脚本逐字节一致，放不下的段从右到左整段丢弃。 |
+| `lib/statusline-default-script.ts` | 内嵌的 bash+jq 参考脚本源码（故意内联而不从包目录解析），供 parity 测试与 `forceScript` 路径使用。 |
+| `lib/git-segment-provider.ts` | git 段提供者：branch 读 `.git/HEAD`（worktree 的 `.git` 文件指针与 `commondir` 都解析），dirty count 至多每 10 s 跑一次 `git status --porcelain`，`fs.watchFile` 监听 HEAD / index / 引用。 |
+| `lib/obs-savings.ts` | Observation Pack 适配器：`createObsAdapter` 收集 `ObsSavingsSite`，经 core bus 的 obs-savings 通道发布，底栏显示节省量。 |
 
 依赖方向：入口 → lib 单向；lib 之间只复用纯函数，无环。lib 不 import pi 运行时状态，只 import pi-tui 纯函数与少量 pi-coding-agent 导出（`keyText`、`renderDiff`、被 patch 的组件类）。
 
@@ -58,7 +78,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 
 ### 4.1 工具行
 
-走官方 `pi.registerToolRenderer`（pi ≥ 1.0.1）：pi 每次构造 `ToolExecutionComponent` 时调用 resolver，resolver 按 `takeover-rules` 的决策逐槽合并——接管的槽换成 CC 渲染器，让路的槽原样返回 `next()` 的值；只换渲染器，执行与参数从不触碰。resolver 每次调用对应一个组件构造（pi 不缓存），所以 memo 按组件建在闭包里。折叠上限是 3 个物理行。
+走官方 `pi.registerToolRenderer`（pi ≥ 1.0.1）：pi 每次构造 `ToolExecutionComponent` 时调用 resolver，resolver 按 `takeover-rules` 的决策逐槽合并——接管的槽换成 CC 渲染器，让路的槽原样返回 `next()` 的值；只换渲染器，执行与参数从不触碰。resolver 每次调用对应一个组件构造（pi 不缓存），所以 memo 按组件建在闭包里。折叠上限是 3 个物理行。结果文本只从 `textOfResult` 取：所有 text 块拼接后把 CRLF 一次性归一为 LF——Windows 程序（Python、PowerShell、cmd）的输出以 CRLF 结行，行尾一个 `\r` 就会让终端从第 0 列覆盖整行；行数统计、截断、折叠与 obs_recall 视图都读同一份归一后的文本。
 
 边界：`BUILTIN_SEVEN` 不含 powershell（pi 内置渲染器表的第 8 键，保持 stock）。工具所有权探测在 `session_start` 用 `pi.getAllTools()` 的源元数据，因为 resolver 的 `next()` 分不清内置渲染器与他人注册的渲染器——像 SoL-Pi 这种更晚才注册工具的扩展探测不到，同用时需手动 `/claude-tools on`。pi < 1.0.1 时扩展照常加载、工具行走 stock 并 `console.warn`（git 安装不强制 peerDependency）。开关只影响新出现的工具行，已渲染行不回改。
 
