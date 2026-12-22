@@ -12,6 +12,7 @@ import { appendBadge, buildStatuslineJson, splitStatuslineOutput, StatuslineRunn
 import { composeFooterLines } from "../extensions/lib/cc-status-line.ts";
 import { DEFAULT_STATUSLINE_SCRIPT } from "../extensions/lib/statusline-default-script.ts";
 import type { UsageSnapshot } from "../extensions/lib/status-snapshot.ts";
+import { setDiagSinkForTest } from "../extensions/lib/diag.ts";
 
 const snap = (over: Partial<UsageSnapshot> = {}): UsageSnapshot => ({
 	used: 26_400,
@@ -225,6 +226,7 @@ const fakeSpawn = (): { spawnFn: SpawnFn; children: FakeChild[] } => {
 				end(d?: string) {
 					if (d !== undefined) child.stdinData += d;
 				},
+				on() {},
 			},
 			on(event, listener) {
 				emitter.on(event, listener as (...args: unknown[]) => void);
@@ -634,7 +636,7 @@ const fakeSpawnChild = (): StubbornChild => {
 	const child: StubbornChild = {
 		signals: [],
 		stdout: { on(event, listener) { stdoutEmitter.on(event, listener); } },
-		stdin: { write() {}, end() {} },
+		stdin: { write() {}, end() {}, on() {} },
 		on(event, listener) { emitter.on(event, listener as (...args: unknown[]) => void); },
 		kill() {},
 		exit(code) { emitter.emit("exit", code, null); },
@@ -864,4 +866,101 @@ test("C6: core footer rows render between script rows and hints; absent channel 
 	});
 	assert.equal(long.length, 1);
 	assert.equal(visibleWidth(long[0]!), 20);
+});
+
+// ---------------------------------------------------------------------------
+// stdin write errors: a script that exits before reading its input closes the pipe, and
+// the stream reports that as an asynchronous 'error' event — a try/catch around write() never sees it.
+
+interface StdinFaultSpawn {
+	spawnFn: SpawnFn;
+	stdoutEmitter: EventEmitter;
+	updates: number;
+}
+
+const stdinFaultSpawn = (code: string): StdinFaultSpawn => {
+	const emitter = new EventEmitter();
+	const stdoutEmitter = new EventEmitter();
+	const stdinEmitter = new EventEmitter();
+	const spawnFn: SpawnFn = () => {
+		const child: ChildLike = {
+			pid: 4242,
+			stdout: {
+				on(event, listener) {
+					stdoutEmitter.on(event, listener);
+				},
+			},
+			stdin: {
+				write() {
+					process.nextTick(() => {
+						stdinEmitter.emit("error", Object.assign(new Error(`write ${code}`), { code, syscall: "write" }));
+					});
+				},
+				end() {},
+				on(event: "error", listener: (err: Error) => void) {
+					stdinEmitter.on(event, listener);
+				},
+			} as ChildLike["stdin"],
+			on(event, listener) {
+				emitter.on(event, listener as (...args: unknown[]) => void);
+			},
+			kill() {},
+		};
+		process.nextTick(() => {
+			stdoutEmitter.emit("data", "hello\n");
+			emitter.emit("exit", 0, null);
+		});
+		return child;
+	};
+	return { spawnFn, stdoutEmitter, updates: 0 };
+};
+
+const runWithStdinFault = async (code: string): Promise<{ lines: string[]; updates: number; uncaught: unknown[]; diag: string[] }> => {
+	const uncaught: unknown[] = [];
+	const diag: string[] = [];
+	const onUncaught = (err: unknown): void => {
+		uncaught.push(err);
+	};
+	process.on("uncaughtException", onUncaught);
+	setDiagSinkForTest((level, message) => {
+		diag.push(`${level} ${message}`);
+	});
+	const { spawnFn } = stdinFaultSpawn(code);
+	const runner = newRunner(spawnFn);
+	let updates = 0;
+	runner.setOnUpdate(() => {
+		updates++;
+	});
+	try {
+		runner.request('{"k":1}', 80);
+		await sleep(40);
+		return { lines: runner.getRenderLines(), updates, uncaught, diag };
+	} finally {
+		runner.dispose();
+		process.off("uncaughtException", onUncaught);
+		setDiagSinkForTest(null);
+	}
+};
+
+test("runner: an asynchronous stdin EPIPE from an early-exiting script never escapes and the run still settles", async () => {
+	const result = await runWithStdinFault("EPIPE");
+	assert.deepEqual(result.uncaught, [], "the stdin 'error' event is handled");
+	assert.deepEqual(result.lines, ["hello"], "the exit event settled the run with the script's output");
+	assert.equal(result.updates, 1);
+	assert.deepEqual(result.diag, [], "a closed pipe is the normal shape of a fast script: nothing to report");
+});
+
+test("runner: ERR_STREAM_DESTROYED on stdin is benign too", async () => {
+	const result = await runWithStdinFault("ERR_STREAM_DESTROYED");
+	assert.deepEqual(result.uncaught, []);
+	assert.deepEqual(result.lines, ["hello"]);
+	assert.deepEqual(result.diag, []);
+});
+
+test("runner: any other stdin write error goes to diag.warn without touching the settle", async () => {
+	const result = await runWithStdinFault("EIO");
+	assert.deepEqual(result.uncaught, []);
+	assert.deepEqual(result.lines, ["hello"]);
+	assert.equal(result.diag.length, 1);
+	assert.match(result.diag[0]!, /^warn .*statusline.*EIO/);
 });

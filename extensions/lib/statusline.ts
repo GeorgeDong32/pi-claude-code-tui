@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { diag } from "./diag.ts";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
 interface StatuslineModelInfo {
@@ -67,7 +68,7 @@ export interface ChildLike {
 	// undefined until the process has spawned: a spawn that failed (ENOENT) never gets one.
 	pid?: number;
 	stdout: { on(event: "data", listener: (chunk: string | Buffer) => void): void } | null;
-	stdin: { write(data: string): void; end(data?: string): void } | null;
+	stdin: { write(data: string): void; end(data?: string): void; on(event: "error", listener: (err: Error) => void): void } | null;
 	on(event: "exit", listener: (code: number | null, signal: string | null) => void): void;
 	on(event: "error", listener: (err: Error) => void): void;
 	kill(signal?: string): void;
@@ -385,11 +386,19 @@ export class StatuslineRunner {
 			}
 		});
 
+		// A script that exits before reading its input closes the pipe, and the write fails as an
+		// asynchronous 'error' event on the stream: the try/catch below never sees it. The exit
+		// event still settles the run, so a closed pipe is nothing to report.
+		child.stdin?.on("error", (err) => {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code === "EPIPE" || code === "ERR_STREAM_DESTROYED") return;
+			diag.warn(`statusline stdin write failed: ${err.message}`);
+		});
 		try {
 			child.stdin?.write(this.activeInput);
 			child.stdin?.end();
 		} catch {
-			// EPIPE racing a fast-exiting script — the exit event still settles
+			// a synchronous failure racing a fast-exiting script — the exit event still settles
 		}
 	}
 

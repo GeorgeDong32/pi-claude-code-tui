@@ -415,6 +415,7 @@ const runRunner = async (plan: Plan, observe: (checkpoint: string, value: unknow
 			stdin: {
 				write: (data) => void (seen.stdin = data),
 				end: () => {},
+				on: () => {},
 			},
 			on: (event, listener) => void ((spawnListeners[event] ??= []).push(listener)),
 			kill: (signal) => {
@@ -612,7 +613,7 @@ const runTimers = async (plan: TimerPlan, observe: (checkpoint: string, value: u
 	let spawns = 0;
 	const spawnFn: SpawnFn = () => {
 		spawns++;
-		return { pid: 4242, stdout: { on: (_e, l) => void data.push(l) }, stdin: { write: () => {}, end: () => {} }, on: (_e, l) => void exit.push(l), kill: () => true };
+		return { pid: 4242, stdout: { on: (_e, l) => void data.push(l) }, stdin: { write: () => {}, end: () => {}, on: () => {} }, on: (_e, l) => void exit.push(l), kill: () => true };
 	};
 	// A pending request's debounce must not be what keeps pi alive.
 	const pending = new StatuslineRunner({ command: "cat", spawnFn });
