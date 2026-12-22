@@ -259,12 +259,9 @@ ael.Flow("statusline_script_run") {
     description = "只在 `statusLine.command` 非空或 `forceScript` 为真时走这条链。shell 解析、Windows 的两种命令传输与超时升级都在 `statusline.ts`，协议本身与 shell 种类无关。"
     when = [ael.ConfigGate { config = ref.component("settings").config("statusline_source"), any_of = ["script"] }]
     steps = [
-        ael.Step(ref.component("runner").operation("request")) {
-            action = "250 ms debounce；与已显示的相同则撤销重跑。"
-        }
+        "request 触发：250 ms debounce；与已显示的相同则撤销重跑。"
         ael.Step(ref.component("runner").operation("launch")) {
-            action = "解析 shell（用户的 shellPath 优先，Windows 避开 WSL 启动器），以 -c 运行命令，喂 JSON，武装 2 s 超时。"
-            on_error = ref.component("runner").operation("settle")
+            action = "解析 shell（用户的 shellPath 优先，Windows 避开 WSL 启动器），以 -c 运行命令，喂 JSON，武装 2 s 超时；spawn 失败直接交给 settle 收敛。"
         }
         ael.Step(ref.component("runner").operation("settle")) {
             action = "退出 0：切行、清零失败计数；否则累加，第三次起显示错误行；超时先 SIGTERM，750 ms 后 SIGKILL。"

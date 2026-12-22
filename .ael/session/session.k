@@ -355,9 +355,7 @@ ael.Flow("session_enable") {
     trigger = "pi 的 `session_start` 事件，或 `/reload` 后扩展重新加载"
     description = "顺序由 `ReplicaSession.setup` 决定：core-bus presence 声明 → 模型信息 → tool-row takeover 判定 → bridge → prototype 补丁 → header → editor → footer 模式 → working → thinking look → statusline 源。每步只触碰一个 slot；statusline 源建好后若已知宽度就立即刷新一次。"
     steps = [
-        ael.Step(ref.component("lifecycle").operation("release")) {
-            action = "release 上一代：清定时器、拆挂件、恢复补丁，sessionGeneration 加一。"
-        }
+        "先 release 上一代（清定时器、拆挂件、恢复补丁，sessionGeneration 加一），再进入装配。"
         ael.Step(ref.component("bus").operation("activate")) {
             action = "向 core bus 声明 presence；core 未加载则留给渲染前的 retry。"
         }
