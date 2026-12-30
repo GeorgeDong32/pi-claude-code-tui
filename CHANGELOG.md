@@ -26,6 +26,7 @@
 - packed-refs 里的分支识别兼容 SHA-256 仓库（40–64 位哈希）。
 
 ### Changed
+- devDeps `^1.10.0` → `^1.12.0`（pi-ai / pi-coding-agent / pi-tui，跨 1.11.0）。**零适配**：pi-tui 的 dist 1.11.0 → 1.12.0 逐字节一致；pi-coding-agent 的 seam 里只有 `interactive-mode.js` 变了（Radius MCP 安装提示的文案与 `compareProviders` 的 import 位置），三个 notice tap、页眉 / 页脚槽和编辑器 padding 的复制都没碰。`themes/claude-code.json` 经 1.12.0 自己的加载器与 schema 校验通过并确认生效（未知 token 仍被拒绝）。
 - 不再写 `globalThis.__ccTuiActive`：core 自 v0.2.0 起优先读 `__piCcTui.active`，这个别名没有只认它的读者。
 - 编辑器的补全菜单行缩进两列，与正文对齐。
 - 已完成的工具行按宽度缓存布局：pi-tui 每帧重渲染整段对话，之前 50 行已完成工具行每帧 388 µs，现在 0.5 µs。运行中的行仍每帧跟随时钟。
