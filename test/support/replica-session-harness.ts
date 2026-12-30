@@ -202,7 +202,7 @@ export interface Harness {
 	setBranch(entries: unknown[]): void;
 }
 
-export const setupSession = (over: { shellPath?: string; bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike } = {}): Harness => {
+export const setupSession = (over: { shellPath?: string; bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike; setTick?: (fn: () => void, ms: number) => { unref?(): void }; clearTick?: (handle: unknown) => void } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
@@ -395,6 +395,8 @@ export const setupSession = (over: { shellPath?: string; bareStatusline?: boolea
 		pickRunVerb: () => "Baking",
 		pickCompletionVerb: () => "Baked",
 		...(over.now ? { now: over.now } : {}),
+		...(over.setTick ? { setTick: over.setTick } : {}),
+		...(over.clearTick ? { clearTick: over.clearTick } : {}),
 	};
 	// Without factories the session constructs the real StatuslineRunner / InProcessStatusline classes, the way it does under pi.
 	if (over.bareStatusline === true) {

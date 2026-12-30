@@ -12,7 +12,7 @@ import {
 	type HostStateInput,
 } from "../extensions/lib/host-status.ts";
 import type { UsageSnapshot } from "../extensions/lib/status-snapshot.ts";
-import { CORE_SNAPSHOT_KEY, type CoreUsageLike } from "../extensions/lib/core-bus.ts";
+import { CORE_SNAPSHOT_KEY, readCoreLoop, type CoreUsageLike } from "../extensions/lib/core-bus.ts";
 
 test("readEffortLevel: returns the level, tolerates a missing API and a throwing host", () => {
 	assert.equal(readEffortLevel({ getThinkingLevel: () => "high" }), "high");
@@ -321,4 +321,27 @@ test("U2/re-review: channel present but BOTH ctx fields absent → tracker pct b
 		hostContextWindow: 400_000,
 	});
 	assert.equal(hostBasis.usedPercent, 25);
+});
+
+// ---- loop channel: readCoreLoop + readHostState.loop (LOOP-BUS-01 mirror) -----
+
+test("readCoreLoop: valid channel passes through; malformed and absent read as null (old cores)", () => {
+	const key = CORE_SNAPSHOT_KEY;
+	assert.equal(readCoreLoop({}), null, "absent snapshot");
+	assert.equal(readCoreLoop({ [key]: { version: 2 } }), null, "snapshot without loop");
+	const good = { activeCount: 2, pausedCount: 1, nextFireAt: 123 };
+	assert.deepEqual(readCoreLoop({ [key]: { version: 2, loop: good } }), good);
+	assert.equal(readCoreLoop({ [key]: { version: 2, loop: { activeCount: "3", pausedCount: 0, nextFireAt: null } } }), null, "non-numeric count");
+	assert.equal(readCoreLoop({ [key]: { version: 2, loop: { activeCount: -1, pausedCount: 0, nextFireAt: null } } }), null, "negative count");
+	assert.equal(readCoreLoop({ [key]: { version: 2, loop: { activeCount: 1, pausedCount: 0, nextFireAt: "soon" } } }), null, "non-numeric nextFireAt");
+	assert.deepEqual(readCoreLoop({ [key]: { version: 2, loop: { activeCount: 0, pausedCount: 0, nextFireAt: null } } }), { activeCount: 0, pausedCount: 0, nextFireAt: null }, "the true empty shape is valid data");
+	assert.deepEqual(readCoreLoop({ [key]: { version: 2, loop: { activeCount: 1, pausedCount: 0, nextFireAt: Number.POSITIVE_INFINITY } } }), { activeCount: 1, pausedCount: 0, nextFireAt: null }, "non-finite eta degrades to null, never throws");
+	assert.equal(readCoreLoop({ [key]: { version: 2, loop: "busy" } }), null, "non-object loop");
+});
+
+test("readHostState: loop flows from the core channel into the host state", () => {
+	const store = { [CORE_SNAPSHOT_KEY]: { version: 2, onChange: () => () => {}, modes: { mode: "plan", workingStats: "" }, loop: { activeCount: 1, pausedCount: 0, nextFireAt: 9 } } };
+	const state = readHostState(baseInput({ store }));
+	assert.deepEqual(state.loop, { activeCount: 1, pausedCount: 0, nextFireAt: 9 });
+	assert.deepEqual(readHostState(baseInput({ store: {} })).loop, null, "no channel → null");
 });

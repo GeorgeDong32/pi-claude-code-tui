@@ -877,3 +877,81 @@ test("render wrappers: one coreBus.retry per render, dockTui captured from the s
 		h.dispose();
 	}
 });
+
+// ---- loop pill: the footer shows the core loop channel; the 15s refresh lives only while loops run -----
+
+const plainTheme = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
+
+test("loop pill: the channel rides into the footer rows and disappears without it", () => {
+	const h = setupSession();
+	try {
+		h.session.enable(h.slots);
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: Date.now() + 240_000 } });
+		h.session.onBusSnapshot();
+		const withPill = h.session.renderFooterRows(160, plainTheme as never, true).join("\n");
+		assert.ok(withPill.includes("· ⟳ 1 loop"), withPill);
+		h.setHost({ loop: null });
+		h.session.onBusSnapshot();
+		const without = h.session.renderFooterRows(160, plainTheme as never, true).join("\n");
+		assert.ok(!without.includes("⟳"), without);
+	} finally {
+		h.dispose();
+	}
+});
+
+test("loop pill: the 15s refresh timer exists exactly while active loops are present, and dies with the session", () => {
+	const ticks: Array<{ fn: () => void; ms: number }> = [];
+	let cleared = 0;
+	const h = setupSession({
+		setTick: (fn, ms) => {
+			ticks.push({ fn, ms });
+			return { unref() {} };
+		},
+		clearTick: () => {
+			cleared += 1;
+		},
+	});
+	try {
+		h.session.enable(h.slots);
+		h.setHost({ loop: { activeCount: 2, pausedCount: 0, nextFireAt: Date.now() + 60_000 } });
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 1, "one refresh timer for active loops");
+		assert.equal(ticks[0]!.ms, 15_000);
+		h.setHost({ loop: { activeCount: 0, pausedCount: 1, nextFireAt: null } });
+		h.session.onBusSnapshot();
+		assert.equal(cleared, 1, "paused-only channel clears the timer");
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: Date.now() + 60_000 } });
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 2, "reactivated loops re-arm the timer");
+		h.session.shutdown(h.slots);
+		assert.equal(cleared, 2, "shutdown clears the refresh timer");
+	} finally {
+		h.dispose();
+	}
+});
+
+test("loop pill: identical snapshots do not re-arm the timer; disabled sessions ignore the channel", () => {
+	const ticks: Array<{ fn: () => void; ms: number }> = [];
+	let cleared = 0;
+	const h = setupSession({
+		setTick: (fn, ms) => {
+			ticks.push({ fn, ms });
+			return { unref() {} };
+		},
+		clearTick: () => {
+			cleared += 1;
+		},
+	});
+	try {
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: 42 } });
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 0, "no timer while the session is disabled");
+		h.session.enable(h.slots);
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 1);
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 1, "the same loop channel is a no-op");
+	} finally {
+		h.dispose();
+	}
+});

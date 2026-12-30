@@ -9,6 +9,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 
 import {
 	buildStatusRightGroup,
+	formatLoopPill,
 	renderFooterRows,
 	renderStatusRow,
 	type StatusFrame,
@@ -16,6 +17,7 @@ import {
 	pinnedRightLayout,
 	statusRowLayout,
 } from "../extensions/lib/cc-status-line.ts";
+import type { LoopStatus } from "../extensions/lib/host-status.ts";
 
 const muted = (s: string) => `[m]${s}[/m]`;
 const dim = (s: string) => `[d]${s}[/d]`;
@@ -135,6 +137,7 @@ const frame = (over: Partial<StatusFrame> = {}): StatusFrame => ({
 	usage: { cost: 0, usedPercent: null, usedTokens: null, contextWindow: 0, totalInput: 0, totalOutput: 0, structured: null },
 	pm: { workingStats: "", mode: "ask" },
 	bgShells: 0,
+	loop: null,
 	run: { running: false, compacting: false, spinnerIdx: 0, runStart: 0, verb: "Working", lastWorkedLine: "" },
 	statusline: { on: false, badge: false, lines: [], hasOutput: false },
 	noticeChip: "",
@@ -203,6 +206,36 @@ test("frame footer: the effort badge is appended to the first statusline line on
 	assert.ok(on[0]!.includes("medium · /effort"), on[0]!);
 	const off = renderFooterRows(frame({ statusline: { on: true, badge: false, lines: ["sl line"], hasOutput: true } }), plain, true);
 	assert.ok(!off[0]!.includes("/effort"));
+});
+
+const loop = (over: Partial<LoopStatus>): LoopStatus => ({ activeCount: 0, pausedCount: 0, nextFireAt: null, ...over });
+
+test("formatLoopPill: active shows a countdown in accent; paused shows a warning count; empty otherwise", () => {
+	const now = 10_000_000;
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now + 240_000 }), now, plain), " · ⟳ 1 loop (4m)");
+	assert.equal(formatLoopPill(loop({ activeCount: 2, nextFireAt: now + 30_000 }), now, plain), " · ⟳ 2 loops (<1m)");
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now + 90 * 60_000 }), now, plain), " · ⟳ 1 loop (1h30m)");
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now + 120 * 60_000 }), now, plain), " · ⟳ 1 loop (2h)");
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now + 96 * 3_600_000 }), now, plain), " · ⟳ 1 loop (4d)");
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: null }), now, plain), " · ⟳ 1 loop");
+	assert.equal(formatLoopPill(loop({ pausedCount: 1 }), now, plain), " · ◐ 1 loop paused");
+	assert.equal(formatLoopPill(loop({ pausedCount: 3 }), now, plain), " · ◐ 3 loops paused");
+	assert.equal(formatLoopPill(loop({}), now, plain), "", "zero active and zero paused → no pill");
+	assert.equal(formatLoopPill(null, now, plain), "", "no loop channel → no pill");
+	// negative remaining time clamps to <1m rather than going negative
+	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now - 5_000 }), now, plain), " · ⟳ 1 loop (<1m)");
+});
+
+test("frame footer: the loop pill rides after the bg pill, retreats while typing, survives the chip pinning", () => {
+	const withLoop = frame({ bgShells: 1, loop: loop({ activeCount: 1, nextFireAt: 10_000 + 240_000 }) });
+	const hintsRow = renderFooterRows(withLoop, plain, true)[0]!;
+	assert.ok(hintsRow.includes("· 1 shell") && hintsRow.includes("· ⟳ 1 loop (4m)"), hintsRow);
+	const typed = renderFooterRows(frame({ bgShells: 1, editorHasText: true, loop: loop({ activeCount: 1, nextFireAt: 10_000 + 240_000 }) }), plain, true)[0]!;
+	assert.ok(!typed.includes("⟳"), `typing drops the pill: ${typed}`);
+	const chip = renderFooterRows(frame({ loop: loop({ pausedCount: 2 }), noticeChip: "⚠ 2 notices · /notice" }), plain, true)[0]!;
+	assert.ok(chip.includes("· ◐ 2 loops paused") && chip.trimEnd().endsWith("⚠ 2 notices · /notice"), chip);
+	const narrow = renderFooterRows(frame({ width: 40, loop: loop({ activeCount: 2, nextFireAt: 10_000 + 3_600_000 }) }), plain, true)[0]!;
+	assert.ok(visibleWidth(narrow) <= 40, `narrow row is cut: ${visibleWidth(narrow)}`);
 });
 
 test("frame footer: a statusline script row wider than the terminal is cut to the row width", () => {

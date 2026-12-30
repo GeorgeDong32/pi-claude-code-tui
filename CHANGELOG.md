@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Session Loop footer pill（core `CoreSnapshot.loop` 的纯显示联动，LOOP-UI-01）**：core 发布会话 loop（`/loop` 定时循环）时，底栏 hints 行在 bg shell pill 之后渲染 loop pill——有活跃任务显示 `· ⟳ 1 loop (4m)`（accent，剩余时间 `<1m`/`Xm`/`Xh[ Ym]`/`Xd`），只有暂停任务显示 `· ◐ 1 loop paused`（warning）；无 loop 通道（旧版 core）或畸形数据一律无 pill、不抛错。`extensions/lib/core-bus.ts` 新增 `readCoreLoop` 纯读取，`host-status.ts` 的 `HostState.loop` 由 `readHostState` 统一读入，`cc-status-line.ts` 新增纯函数 `formatLoopPill` 并入 `footerLineText`（与 bg pill 同样的 typing 退让与宽度截断保护），`replica-session.ts` 把 `host.loop` 传入 status frame、订阅 CoreBus 变化时重绘，并在有活跃 loop 且空闲时挂一个 15s `.unref()` 刷新（让分钟级倒计时平滑推进，通道空了或会话释放即清除）。unit、oracle（`status-frame.oracle.ts` footer-content 法律纳入 loop pill 的活跃/暂停/空态/typing 退让/畸形数据形态）与宽度法律同步更新。
 - **子代理镜像（Inspect 分屏）**：新增 `mirror/cc-subagent-mirror.ts`（不在 `extensions/` 下，普通会话不加载）。Inspect 插件发现本包后，用父会话同一个 pi 在分屏里起镜像：tail 子任务的 `session.jsonl`，用本包的用户条、Markdown 正文和 `ccCall` / `ccResult` 工具行原样重画，工具结果到达时从转圈翻成 `⎿`，每轮结束留下与主界面同款的完成行。编辑器上方是主界面同款的状态行——子任务在跑时转圈计时（有未读 steer 时附在括号里），等待时显示上一轮的完成行，结束后显示 run 的结果和耗时——右侧是子任务的模型、thinking 等级、上下文和费用；编辑器下方只列这里有效的按键。`Enter` = steer、`option+enter` = follow-up、`/stop`，能不能发由 run 的 authority policy 决定，run 结束后只读。插件找不到本包时仍回退 pi-subagents 自带的 runner。
 - **外部停靠（`extensions/lib/external-dock.ts`）**：别的扩展可以替本包画状态行和底栏——在 globalThis 的版本化符号键上发布 `{ version: 1, instance, renderStatus, renderFooter }`。本包画这两行前先问它：有就画它给的行、不启动 statusline 脚本；没有、版本不对或它抛了，就和没有停靠时一模一样。主会话不受影响；law 在 `test/external-dock.oracle.ts`。
 

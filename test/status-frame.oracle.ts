@@ -15,9 +15,9 @@ Laws:
 - footer-content: For every frame, the footer rows are, in order, the statusline script's lines
   (the effort badge closing the first line when the badge is on and the effort is known), the
   core footer's lines, and the package's own line: the permission mode with
-  `(shift+tab to cycle)`, the background-shell pill and the hints, the hints alone dropped while
-  the editor has text; a notice chip sits at the right edge of that line. A frame with nothing to
-  show still yields one blank row.
+  `(shift+tab to cycle)`, the background-shell pill, the session-loop pill and the hints, the
+  hints alone dropped while the editor has text; a notice chip sits at the right edge of that
+  line. A frame with nothing to show still yields one blank row.
 Authority: test/cc-status-line.test.ts, the five `frame …` tests; test/statusline.test.ts,
 `composeFooterLines: …`; README, "Working indicators and session information".
 
@@ -25,6 +25,8 @@ Authority: test/cc-status-line.test.ts, the five `frame …` tests; test/statusl
 renderStatusRow(frame({ phase: "idle", worked: "✻ Worked for 3s" }), theme) // → the completion line, dim, then the right group
 renderStatusRow(frame({ phase: "running", cost: 0.042, stats: "$0.042 · 23% ctx · ↑1k" }), theme) // → spinner, verb, `(3s · esc to interrupt) · ↑1k`, then `m·high│Ctx 23% (46k/200k)│$0.04`
 renderFooterRows(frame({ mode: "plan", shells: 2, chip: "⚠ core" }), theme, true) // → `⏸ plan mode on (shift+tab to cycle) · 2 shells · ! for bash…          ⚠ core`
+renderFooterRows(frame({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: NOW + 240_000 } }), theme, true) // → `… · ⟳ 1 loop (4m) · ! for bash…`, the pill painted accent, right after the shell pill
+renderFooterRows(frame({ loop: { activeCount: 0, pausedCount: 2, nextFireAt: null } }), theme, true) // → `… · ◐ 2 loops paused · ! for bash…`, painted warning
 renderFooterRows(frame({ script: ["a", "b"], badge: true, effort: "low" }), theme, true) // → `a                     ○ low · /effort`, `b`, then the package's line
 ```
 
@@ -87,6 +89,9 @@ interface History {
 	meta: Meta;
 	stats: "none" | "money-ctx" | "plain" | "gaps";
 	bgShells: number;
+	loop: "none" | "active" | "paused";
+	loopCount: number;
+	loopRemMs: number;
 	scriptOn: boolean;
 	badgeOn: boolean;
 	scriptLines: number;
@@ -160,6 +165,9 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 	meta: fc.constantFrom<Meta>("absent", "covers", "lacks"),
 	stats: fc.constantFrom<History["stats"]>("none", "money-ctx", "plain", "gaps"),
 	bgShells: fc.nat({ max: 3 }),
+	loop: fc.constantFrom<History["loop"]>("none", "active", "paused"),
+	loopCount: fc.nat({ max: 3 }),
+	loopRemMs: fc.integer({ min: 0, max: 200_000_000 }),
 	scriptOn: fc.boolean(),
 	badgeOn: fc.boolean(),
 	scriptLines: fc.nat({ max: 3 }),
@@ -173,7 +181,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 const base: History = {
 	tight: false, width: 20, modelLen: 4, modelEmpty: false, effort: "none", phase: "idle", agoMs: 0, verbLen: 5, verbWide: false, spinnerIdx: 0, workedLen: 0,
 	structured: false, used: 0, window: WINDOWS[2], cost: 0, percent: 0, percentKnown: false, sInput: 0, sOutput: 0, sCacheRead: 0, sTps: 0,
-	mode: "none", meta: "absent", stats: "none", bgShells: 0, scriptOn: false, badgeOn: false, scriptLines: 0, scriptHasOutput: false, chipLen: 0, editorHasText: false, coreLines: 0, includeHints: true,
+	mode: "none", meta: "absent", stats: "none", bgShells: 0, loop: "none", loopCount: 0, loopRemMs: 0, scriptOn: false, badgeOn: false, scriptLines: 0, scriptHasOutput: false, chipLen: 0, editorHasText: false, coreLines: 0, includeHints: true,
 };
 const history = (over: Partial<History>): History => ({ ...base, ...over });
 
@@ -194,6 +202,11 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	{ name: "bypass without its meta", enters: ["mode-bypass", "mode-without-meta"], build: (): History => history({ mode: "bypass", meta: "absent" }) },
 	{ name: "a meta without the mode", enters: ["mode-custom", "mode-outside-meta"], build: (): History => history({ mode: "custom", meta: "lacks" }) },
 	{ name: "shells and a chip", enters: ["shell-pill", "chip-at-right-edge"], build: (): History => history({ mode: "plan", meta: "covers", bgShells: 2, chipLen: 5 }) },
+	{ name: "an active loop with a minute eta", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 240_000 }) },
+	{ name: "two active loops with an hours eta", enters: ["loop-pill"], build: (): History => history({ mode: "auto", meta: "covers", loop: "active", loopCount: 2, loopRemMs: 5_400_000 }) },
+	{ name: "a paused loop pill", enters: ["loop-paused-pill"], build: (): History => history({ loop: "paused", loopCount: 2 }) },
+	{ name: "a loop pill hidden by typed text", enters: ["typed-text-hides-hints", "loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 30_000, editorHasText: true }) },
+	{ name: "a loop pill and a chip", enters: ["loop-pill", "chip-at-right-edge"], build: (): History => history({ loop: "active", loopCount: 3, loopRemMs: 100_000_000, chipLen: 5 }) },
 	{ name: "a chip beside typed text", enters: ["chip-beside-typed-text"], build: (): History => history({ mode: "auto", editorHasText: true, chipLen: 4 }) },
 	{ name: "typing", enters: ["typed-text-hides-hints", "shell-pill"], build: (): History => history({ mode: "auto", editorHasText: true, bgShells: 1 }) },
 	{ name: "hints left out", enters: ["hints-left-out"], build: (): History => history({ mode: "bypass", includeHints: false, coreLines: 1 }) },
@@ -206,7 +219,7 @@ const states: ReadonlyArray<string> = [
 	"idle-without-completion", "last-completion-line", "running", "compacting", "shimmer-over-wide-cells", "structured-stats", "pm-stats-stripped", "pm-stats-kept",
 	"script-owns-numbers", "whole-right-group", "no-right-numbers", "pct-without-window",
 	"mode-ask", "mode-plan", "mode-auto", "mode-bypass", "mode-custom", "mode-with-meta", "mode-without-meta", "mode-outside-meta",
-	"shell-pill", "chip-at-right-edge", "chip-beside-typed-text", "typed-text-hides-hints", "hints-left-out", "badge-closes-first-line", "badge-without-effort", "blank-footer-row", "tight",
+	"shell-pill", "loop-pill", "loop-paused-pill", "chip-at-right-edge", "chip-beside-typed-text", "typed-text-hides-hints", "hints-left-out", "badge-closes-first-line", "badge-without-effort", "blank-footer-row", "tight",
 ];
 
 const histories: GeneratedHistories<History> = { arbitrary: historyArb, runs: 120, fixedSeeds: [3, 5], constructed: constructedHistories, states };
@@ -230,6 +243,7 @@ const statesOf = (h: History): string[] => {
 	if (h.percentKnown && h.window === 0) s.push("pct-without-window");
 	if (h.mode !== "none") s.push(`mode-${h.mode}`, h.meta === "covers" ? "mode-with-meta" : h.meta === "lacks" ? "mode-outside-meta" : "mode-without-meta");
 	if (h.includeHints && h.bgShells > 0) s.push("shell-pill");
+	if (h.includeHints && h.loop !== "none" && h.loopCount > 0) s.push(h.loop === "active" ? "loop-pill" : "loop-paused-pill");
 	if (h.includeHints && h.chipLen > 0) s.push(h.editorHasText ? "chip-beside-typed-text" : "chip-at-right-edge");
 	if (h.includeHints && h.editorHasText && h.chipLen === 0) s.push("typed-text-hides-hints");
 	if (!h.includeHints) s.push("hints-left-out");
@@ -269,6 +283,7 @@ const resolve = (h: History): Plan => ({
 		},
 		pm: { workingStats: statsOf(h), mode: h.mode === "none" ? "" : h.mode, ...(h.meta === "absent" ? {} : { meta: (h.meta === "covers" ? META : h.mode === "plan" ? { ask: META.ask! } : { plan: META.plan! }) as StatusFrame["pm"]["meta"] }) },
 		bgShells: h.bgShells,
+		loop: h.loop === "none" || h.loopCount === 0 ? null : { activeCount: h.loop === "active" ? Math.max(1, h.loopCount) : 0, pausedCount: h.loop === "paused" ? Math.max(1, h.loopCount) : 0, nextFireAt: h.loop === "active" ? NOW + h.loopRemMs : null },
 		run: { running: h.phase === "running", compacting: h.phase === "compacting", spinnerIdx: h.spinnerIdx, runStart: NOW - h.agoMs, verb: verbOf(h), lastWorkedLine: workedOf(h) },
 		statusline: { on: h.scriptOn, badge: h.badgeOn, lines: scriptLinesOf(h), hasOutput: h.scriptHasOutput },
 		noticeChip: chipOf(h),
@@ -337,13 +352,33 @@ const statusRow = (h: History, width: number): string => {
 	return statusRowLayout(left, scriptOwns ? "" : rightGroup(h, sep), width)[0]!;
 };
 
-/** The package's own footer line: the mode, the shell pill, the hints, and a chip at the right edge. */
+/** The loop pill the loop channel paints: `· ⟳ N loops (eta)` accent while any job is active, else `· ◐ N loops paused` warning. */
+const loopPillOf = (h: History): string => {
+	if (h.loop === "none" || h.loopCount === 0) return "";
+	const n = Math.max(1, h.loopCount);
+	if (h.loop === "active") {
+		const rem = h.loopRemMs;
+		let eta = "";
+		if (rem < 60_000) eta = "<1m";
+		else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
+		else if (rem < 86_400_000) {
+			const hours = Math.floor(rem / 3_600_000);
+			const mins = Math.ceil((rem % 3_600_000) / 60_000);
+			eta = mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+		} else eta = `${Math.floor(rem / 86_400_000)}d`;
+		return ` ${accent(`· ⟳ ${n === 1 ? "1 loop" : `${n} loops`}${eta ? ` (${eta})` : ""}`)}`;
+	}
+	return ` ${paint("warning", `· ◐ ${n === 1 ? "1 loop paused" : `${n} loops paused`}`)}`;
+};
+
+/** The package's own footer line: the mode, the shell pill, the loop pill, the hints, and a chip at the right edge. */
 const ownLine = (h: History, width: number): string => {
 	const label = h.mode === "none" ? "" : `${(PM_PAINT[h.mode] ?? gray)(`${h.meta === "covers" ? META[h.mode]!.icon : "●"} ${h.meta === "covers" ? META[h.mode]!.label.toLowerCase() : h.mode} mode on`)}${gray(" (shift+tab to cycle)")}`;
 	const pill = h.bgShells > 0 ? ` ${accent(`· ${h.bgShells === 1 ? "1 shell" : `${h.bgShells} shells`}`)}` : "";
+	const loopPill = loopPillOf(h);
 	const chip = chipOf(h);
-	if (chip === "") return truncateToWidth(h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`, width, h.editorHasText ? "" : undefined);
-	return pinnedRightLayout(h.editorHasText ? label : `${label}${pill} ${dim(HINTS)}`, chip, width);
+	if (chip === "") return truncateToWidth(h.editorHasText ? label : `${label}${pill}${loopPill} ${dim(HINTS)}`, width, h.editorHasText ? "" : undefined);
+	return pinnedRightLayout(h.editorHasText ? label : `${label}${pill}${loopPill} ${dim(HINTS)}`, chip, width);
 };
 
 const footerRows = (h: History, width: number): string[] => {
@@ -434,7 +469,7 @@ oracleProperty<History, Expected, Plan>({
 	id: "footer-content",
 	law: {
 		statement:
-			"For every frame, the footer rows are, in order, the statusline script's lines (the effort badge closing the first line when the badge is on and the effort is known), the core footer's lines, and the package's own line: the permission mode with `(shift+tab to cycle)`, the background-shell pill and the hints, the hints alone dropped while the editor has text; a notice chip sits at the right edge of that line. A frame with nothing to show still yields one blank row.",
+			"For every frame, the footer rows are, in order, the statusline script's lines (the effort badge closing the first line when the badge is on and the effort is known), the core footer's lines, and the package's own line: the permission mode with `(shift+tab to cycle)`, the background-shell pill, the session-loop pill — `· ⟳ N loops (eta)` accent-painted while active jobs exist, `· ◐ N loops paused` warning-painted otherwise, absent without a loop channel — and the hints, the hints alone dropped while the editor has text; a notice chip sits at the right edge of that line. A frame with nothing to show still yields one blank row.",
 		authority: "test/cc-status-line.test.ts, the `frame footer: …` tests; test/statusline.test.ts, `composeFooterLines: …`; README, \"Working indicators and session information\".",
 		limits: "How a row is cut is the width oracle's (test/cc-status-line.oracle.ts): its layout functions and pi-tui's truncation are given here. The ask entry of the mode paints is the fallback paint, and a badge text computed while the badge is off is never read: neither can be told from its absence.",
 	},
