@@ -20,7 +20,7 @@ const writePhaseSnapshot = (phase: ChannelPhase): void => {
 };
 import { thinkingToggleHint } from "./cc-style.ts";
 import { renderFooterRows as renderFooterFrame, renderStatusRow as renderStatusFrame, type StatusFrame, type StatusTheme } from "./cc-status-line.ts";
-import { readHostState, type HostState, type HostStateInput } from "./host-status.ts";
+import { readHostState, type HostState, type HostStateInput, type LoopStatus } from "./host-status.ts";
 import { RunStateMachine } from "./run-state.ts";
 import { CodexStyleEditor, cursorOpenFromFgAnsi, setEditorAccentOpen } from "./claude-tui-editor.ts";
 import { silenceNativeCompactionIndicator, type ThemeFg } from "./cc-compaction-row.ts";
@@ -179,6 +179,8 @@ export class ReplicaSession {
 	private ui: UiSlots | null = null;
 	private sessionGeneration = 0;
 	private footerRequeueTimer: ReturnType<typeof setTimeout> | null = null;
+	private loopPillTimer: { clear: () => void } | null = null;
+	private lastSeenLoop: LoopStatus | null = null;
 	private compactionHushTimer: ReturnType<typeof setTimeout> | null = null;
 	private activeHeader: PiStartupHeader | undefined;
 	private lastGoodStatusRows: string[] | null = null;
@@ -401,6 +403,9 @@ export class ReplicaSession {
 			clearTimeout(this.footerRequeueTimer);
 			this.footerRequeueTimer = null;
 		}
+		this.loopPillTimer?.clear();
+		this.loopPillTimer = null;
+		this.lastSeenLoop = null;
 		this.clearCompactionHush();
 		this.slot(ui, "subagent-bridge", () => this.deps.bridge.stop());
 		this.slot(ui, "core-bus-client", () => this.coreBus.close());
@@ -795,6 +800,7 @@ export class ReplicaSession {
 			usage: host.usage,
 			pm: host.pm,
 			bgShells: host.bgShells,
+			loop: host.loop,
 			run: this.runState.view(),
 			statusline: {
 				on: prefs.enabled,
@@ -895,18 +901,52 @@ export class ReplicaSession {
 	}
 
 	onBusSnapshot(): void {
-		let usage: HostState["usageCore"];
+		let host: HostState;
 		try {
-			usage = this.hostState().usageCore;
+			host = this.hostState();
 		} catch {
 			// Unreadable host as in refreshStatusline; this runs inside the core bus's own notification.
 			return;
 		}
-		if (usage === this.lastSeenCoreUsage) return;
-		this.lastSeenCoreUsage = usage;
+		const loopChanged = host.loop !== this.lastSeenLoop
+			|| (host.loop !== null && this.lastSeenLoop !== null
+				&& (host.loop.activeCount !== this.lastSeenLoop.activeCount
+					|| host.loop.pausedCount !== this.lastSeenLoop.pausedCount
+					|| host.loop.nextFireAt !== this.lastSeenLoop.nextFireAt));
+		this.lastSeenLoop = host.loop;
+		this.syncLoopPillTimer(host.loop);
+		if (host.usageCore === this.lastSeenCoreUsage && !loopChanged) return;
+		this.lastSeenCoreUsage = host.usageCore;
 		if (this.enabled) {
 			this.refreshStatusline();
 			this.requestRender();
+		}
+	}
+
+	// While loops are active and the agent is idle nothing else redraws the footer,
+	// so a 15s timer keeps the pill's minute countdown moving; cleared when the
+	// channel empties or the session releases.
+	private syncLoopPillTimer(loop: LoopStatus | null): void {
+		const needed = this.enabled && loop !== null && loop.activeCount > 0;
+		if (needed && this.loopPillTimer === null) {
+			const handle = this.deps.setTick
+				? this.deps.setTick(() => this.requestRender(), 15_000)
+				: (() => {
+					const h = setInterval(() => this.requestRender(), 15_000);
+					h.unref?.();
+					return h as never;
+				})();
+			this.loopPillTimer = {
+				clear: () => {
+					try {
+						(this.deps.clearTick ?? ((x: unknown) => clearInterval(x as ReturnType<typeof setInterval>)))(handle);
+					} catch {
+					}
+				},
+			};
+		} else if (!needed && this.loopPillTimer !== null) {
+			this.loopPillTimer.clear();
+			this.loopPillTimer = null;
 		}
 	}
 

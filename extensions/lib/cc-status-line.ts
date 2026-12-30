@@ -1,7 +1,7 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { appendBadge } from "./statusline.ts";
 import { effortBadgeSymbol, formatCcCost, formatCcTokens, formatDuration } from "./format.ts";
-import type { DisplayUsage, PmStatus } from "./host-status.ts";
+import type { DisplayUsage, LoopStatus, PmStatus } from "./host-status.ts";
 import type { RunView } from "./run-state.ts";
 import { glimmerIndexAt, shimmerSegments } from "./spinner-shimmer.ts";
 
@@ -88,6 +88,32 @@ export const stripDuplicateStats = (pmStats: string): string =>
 
 export type StatusTheme = { fg(c: string, s: string): string; bold(s: string): string };
 
+// Loop pill (LOOP-UI-01 mirror): `⟳ N loops (eta)` while any job is active, else
+// `◐ N loops paused`; empty string when core has no loop channel. Pure formatting.
+export function formatLoopPill(loop: LoopStatus | null | undefined, now: number, theme: StatusTheme): string {
+	if (!loop) return "";
+	if (loop.activeCount > 0) {
+		const rem = loop.nextFireAt !== null ? Math.max(0, loop.nextFireAt - now) : null;
+		let eta = "";
+		if (rem !== null) {
+			if (rem < 60_000) eta = "<1m";
+			else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
+			else if (rem < 86_400_000) {
+				const h = Math.floor(rem / 3_600_000);
+				const m = Math.ceil((rem % 3_600_000) / 60_000);
+				eta = m > 0 ? `${h}h${m}m` : `${h}h`;
+			} else eta = `${Math.floor(rem / 86_400_000)}d`;
+		}
+		const n = loop.activeCount;
+		return ` ${theme.fg("accent", `· ⟳ ${n === 1 ? "1 loop" : `${n} loops`}${eta ? ` (${eta})` : ""}`)}`;
+	}
+	if (loop.pausedCount > 0) {
+		const n = loop.pausedCount;
+		return ` ${theme.fg("warning", `· ◐ ${n === 1 ? "1 loop paused" : `${n} loops paused`}`)}`;
+	}
+	return "";
+}
+
 interface FooterComposeInput {
 	statuslineOn: boolean;
 	badgeOn: boolean;
@@ -109,6 +135,7 @@ export interface StatusFrame {
 	usage: DisplayUsage;
 	pm: PmStatus;
 	bgShells: number;
+	loop?: LoopStatus | null;
 	run: RunView;
 	statusline: { on: boolean; badge: boolean; lines: readonly string[]; hasOutput: boolean };
 	noticeChip: string;
@@ -163,12 +190,13 @@ const footerLineText = (frame: StatusFrame, theme: StatusTheme): string => {
 		bgCount > 0
 			? ` ${theme.fg("accent", `· ${bgCount === 1 ? "1 shell" : `${bgCount} shells`}`)}`
 			: "";
+	const loopPill = formatLoopPill(frame.loop ?? null, frame.now, theme);
 	if (chip === "") {
 		if (frame.editorHasText) return truncateToWidth(label, frame.width, "");
 		const hints = theme.fg("dim", HINTS);
-		return truncateToWidth(`${label}${bgPill} ${hints}`, frame.width);
+		return truncateToWidth(`${label}${bgPill}${loopPill} ${hints}`, frame.width);
 	}
-	const left = frame.editorHasText ? label : `${label}${bgPill} ${theme.fg("dim", HINTS)}`;
+	const left = frame.editorHasText ? label : `${label}${bgPill}${loopPill} ${theme.fg("dim", HINTS)}`;
 	return pinnedRightLayout(left, chip, frame.width);
 };
 

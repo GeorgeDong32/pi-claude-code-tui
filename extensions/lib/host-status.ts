@@ -1,4 +1,4 @@
-import { CORE_SNAPSHOT_KEY, readCoreUsage, type CoreUsageLike } from "./core-bus.ts";
+import { CORE_SNAPSHOT_KEY, readCoreLoop, readCoreUsage, type CoreLoopLike, type CoreUsageLike } from "./core-bus.ts";
 import type { UsageSnapshot } from "./status-snapshot.ts";
 
 export type EffortSource = { getThinkingLevel?: () => string | undefined };
@@ -178,6 +178,12 @@ export const selectDisplayUsage = (input: DisplayUsageInput): DisplayUsage => {
 	};
 };
 
+export interface LoopStatus {
+	activeCount: number;
+	pausedCount: number;
+	nextFireAt: number | null;
+}
+
 export interface HostStateInput {
 	pi: EffortSource;
 	tracker: UsageSnapshot;
@@ -192,6 +198,7 @@ export interface HostState {
 	usageCore: CoreUsageLike | null;
 	pm: PmStatus;
 	bgShells: number;
+	loop: LoopStatus | null;
 	coreFooter: readonly string[];
 }
 
@@ -202,6 +209,7 @@ export function readHostState(input: HostStateInput): HostState {
 	const store = input.store ?? (globalThis as unknown as Record<string, unknown>);
 	const pmBase = readPmStatus(store);
 	const usageCore = readCoreUsage(store);
+	const loop: CoreLoopLike | null = readCoreLoop(store);
 	let coreFooter: readonly string[] = [];
 	try {
 		coreFooter = input.coreFooter();
@@ -214,6 +222,7 @@ export function readHostState(input: HostStateInput): HostState {
 		usageCore,
 		pm: { ...pmBase, mode: pmBase.mode || process.env[PM_MODE_ENV]?.trim() || "" },
 		bgShells: runningBgShells(),
+		loop: loop === null ? null : { activeCount: loop.activeCount, pausedCount: loop.pausedCount, nextFireAt: loop.nextFireAt },
 		coreFooter,
 	};
 }

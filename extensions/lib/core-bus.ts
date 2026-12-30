@@ -10,6 +10,7 @@ export interface CoreSnapshotLike {
 	display?: { footer?: readonly unknown[] };
 
 	modes?: { usage?: unknown };
+	loop?: unknown;
 }
 
 export interface ObsSiteLike {
@@ -95,6 +96,26 @@ export function readCoreUsage(store: Record<string, unknown> = globalThis as nev
 		return null;
 	}
 	return result;
+}
+
+export interface CoreLoopLike {
+	activeCount: number;
+	pausedCount: number;
+	nextFireAt: number | null;
+}
+
+const nonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+// Loop channel mirror of core's CoreSnapshot.loop (LOOP-BUS-01): absent on old cores,
+// so anything malformed reads as null and the footer pill stays off.
+export function readCoreLoop(store: Record<string, unknown> = globalThis as never): CoreLoopLike | null {
+	const raw = (store[CORE_SNAPSHOT_KEY] as CoreSnapshotLike | undefined)?.loop;
+	if (raw == null || typeof raw !== "object") return null;
+	const loop = raw as Record<string, unknown>;
+	if (!nonNegInt(loop.activeCount) || !nonNegInt(loop.pausedCount)) return null;
+	if (loop.nextFireAt !== null && typeof loop.nextFireAt !== "number") return null;
+	const nextFireAt = loop.nextFireAt === null ? null : (Number.isFinite(loop.nextFireAt) ? loop.nextFireAt : null);
+	return { activeCount: loop.activeCount, pausedCount: loop.pausedCount, nextFireAt };
 }
 
 export interface CoreBusHandoff {
