@@ -955,3 +955,30 @@ test("loop pill: identical snapshots do not re-arm the timer; disabled sessions 
 		h.dispose();
 	}
 });
+
+test("loop pill: the change check is by value — a fresh object with equal counts is not a change (L7)", () => {
+	const ticks: Array<{ fn: () => void; ms: number }> = [];
+	const h = setupSession({
+		prefs: JSON.stringify({ statusLine: { enabled: true, command: "echo hi" } }),
+		setTick: (fn, ms) => {
+			ticks.push({ fn, ms });
+			return { unref() {} };
+		},
+	});
+	try {
+		h.session.enable(h.slots);
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: 42 } });
+		h.session.onBusSnapshot();
+		assert.equal(ticks.length, 1);
+		const requestsAfterChange = h.deps.statusline.requests.length;
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: 42 } });
+		h.session.onBusSnapshot();
+		assert.equal(h.deps.statusline.requests.length, requestsAfterChange, "an equal channel in a fresh object is not a change: no refresh, no rerender");
+		assert.equal(ticks.length, 1, "and the armed timer is not re-armed");
+		h.setHost({ loop: { activeCount: 1, pausedCount: 0, nextFireAt: 43 } });
+		h.session.onBusSnapshot();
+		assert.equal(h.deps.statusline.requests.length, requestsAfterChange + 1, "a value change still refreshes");
+	} finally {
+		h.dispose();
+	}
+});

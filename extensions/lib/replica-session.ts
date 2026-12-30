@@ -908,7 +908,9 @@ export class ReplicaSession {
 			// Unreadable host as in refreshStatusline; this runs inside the core bus's own notification.
 			return;
 		}
-		const loopChanged = host.loop !== this.lastSeenLoop
+		// The production reader allocates a fresh loop object per read, so this is a value
+		// comparison, never an identity shortcut.
+		const loopChanged = (host.loop === null) !== (this.lastSeenLoop === null)
 			|| (host.loop !== null && this.lastSeenLoop !== null
 				&& (host.loop.activeCount !== this.lastSeenLoop.activeCount
 					|| host.loop.pausedCount !== this.lastSeenLoop.pausedCount
