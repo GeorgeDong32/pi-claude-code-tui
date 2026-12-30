@@ -89,8 +89,9 @@ interface History {
 	meta: Meta;
 	stats: "none" | "money-ctx" | "plain" | "gaps";
 	bgShells: number;
-	loop: "none" | "active" | "paused";
+	loop: "none" | "empty" | "active" | "paused";
 	loopCount: number;
+	loopNoEta: boolean;
 	loopRemMs: number;
 	scriptOn: boolean;
 	badgeOn: boolean;
@@ -165,9 +166,13 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 	meta: fc.constantFrom<Meta>("absent", "covers", "lacks"),
 	stats: fc.constantFrom<History["stats"]>("none", "money-ctx", "plain", "gaps"),
 	bgShells: fc.nat({ max: 3 }),
-	loop: fc.constantFrom<History["loop"]>("none", "active", "paused"),
+	loop: fc.constantFrom<History["loop"]>("none", "empty", "active", "paused"),
 	loopCount: fc.nat({ max: 3 }),
-	loopRemMs: fc.integer({ min: 0, max: 200_000_000 }),
+	loopNoEta: fc.boolean(),
+	loopRemMs: fc.oneof(
+		fc.constantFrom(0, 60_000, 3_600_000, 7_200_000, 86_400_000, 172_800_000),
+		fc.integer({ min: 0, max: 200_000_000 }),
+	),
 	scriptOn: fc.boolean(),
 	badgeOn: fc.boolean(),
 	scriptLines: fc.nat({ max: 3 }),
@@ -181,7 +186,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 const base: History = {
 	tight: false, width: 20, modelLen: 4, modelEmpty: false, effort: "none", phase: "idle", agoMs: 0, verbLen: 5, verbWide: false, spinnerIdx: 0, workedLen: 0,
 	structured: false, used: 0, window: WINDOWS[2], cost: 0, percent: 0, percentKnown: false, sInput: 0, sOutput: 0, sCacheRead: 0, sTps: 0,
-	mode: "none", meta: "absent", stats: "none", bgShells: 0, loop: "none", loopCount: 0, loopRemMs: 0, scriptOn: false, badgeOn: false, scriptLines: 0, scriptHasOutput: false, chipLen: 0, editorHasText: false, coreLines: 0, includeHints: true,
+	mode: "none", meta: "absent", stats: "none", bgShells: 0, loop: "none", loopCount: 0, loopNoEta: false, loopRemMs: 0, scriptOn: false, badgeOn: false, scriptLines: 0, scriptHasOutput: false, chipLen: 0, editorHasText: false, coreLines: 0, includeHints: true,
 };
 const history = (over: Partial<History>): History => ({ ...base, ...over });
 
@@ -207,6 +212,11 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	{ name: "a paused loop pill", enters: ["loop-paused-pill"], build: (): History => history({ loop: "paused", loopCount: 2 }) },
 	{ name: "a loop pill hidden by typed text", enters: ["typed-text-hides-hints", "loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 30_000, editorHasText: true }) },
 	{ name: "a loop pill and a chip", enters: ["loop-pill", "chip-at-right-edge"], build: (): History => history({ loop: "active", loopCount: 3, loopRemMs: 100_000_000, chipLen: 5 }) },
+	{ name: "an active loop with no next fire", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopNoEta: true }) },
+	{ name: "an empty loop channel", enters: ["idle-without-completion", "no-right-numbers"], build: (): History => history({ loop: "empty" }) },
+	{ name: "a loop eta on the hour", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 7_200_000 }) },
+	{ name: "a loop eta at the minute boundary", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 2, loopRemMs: 60_000 }) },
+	{ name: "a loop eta at the day boundary", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 86_400_000 }) },
 	{ name: "a chip beside typed text", enters: ["chip-beside-typed-text"], build: (): History => history({ mode: "auto", editorHasText: true, chipLen: 4 }) },
 	{ name: "typing", enters: ["typed-text-hides-hints", "shell-pill"], build: (): History => history({ mode: "auto", editorHasText: true, bgShells: 1 }) },
 	{ name: "hints left out", enters: ["hints-left-out"], build: (): History => history({ mode: "bypass", includeHints: false, coreLines: 1 }) },
@@ -243,7 +253,8 @@ const statesOf = (h: History): string[] => {
 	if (h.percentKnown && h.window === 0) s.push("pct-without-window");
 	if (h.mode !== "none") s.push(`mode-${h.mode}`, h.meta === "covers" ? "mode-with-meta" : h.meta === "lacks" ? "mode-outside-meta" : "mode-without-meta");
 	if (h.includeHints && h.bgShells > 0) s.push("shell-pill");
-	if (h.includeHints && h.loop !== "none" && h.loopCount > 0) s.push(h.loop === "active" ? "loop-pill" : "loop-paused-pill");
+	if (h.includeHints && h.loop === "active" && h.loopCount > 0) s.push("loop-pill");
+	if (h.includeHints && h.loop === "paused" && h.loopCount > 0) s.push("loop-paused-pill");
 	if (h.includeHints && h.chipLen > 0) s.push(h.editorHasText ? "chip-beside-typed-text" : "chip-at-right-edge");
 	if (h.includeHints && h.editorHasText && h.chipLen === 0) s.push("typed-text-hides-hints");
 	if (!h.includeHints) s.push("hints-left-out");
@@ -283,7 +294,13 @@ const resolve = (h: History): Plan => ({
 		},
 		pm: { workingStats: statsOf(h), mode: h.mode === "none" ? "" : h.mode, ...(h.meta === "absent" ? {} : { meta: (h.meta === "covers" ? META : h.mode === "plan" ? { ask: META.ask! } : { plan: META.plan! }) as StatusFrame["pm"]["meta"] }) },
 		bgShells: h.bgShells,
-		loop: h.loop === "none" || h.loopCount === 0 ? null : { activeCount: h.loop === "active" ? Math.max(1, h.loopCount) : 0, pausedCount: h.loop === "paused" ? Math.max(1, h.loopCount) : 0, nextFireAt: h.loop === "active" ? NOW + h.loopRemMs : null },
+		loop: h.loop === "none"
+			? null
+			: h.loop === "empty"
+				? { activeCount: 0, pausedCount: 0, nextFireAt: null }
+				: h.loop === "active"
+					? { activeCount: Math.max(1, h.loopCount), pausedCount: 0, nextFireAt: h.loopNoEta ? null : NOW + h.loopRemMs }
+					: { activeCount: 0, pausedCount: Math.max(1, h.loopCount), nextFireAt: null },
 		run: { running: h.phase === "running", compacting: h.phase === "compacting", spinnerIdx: h.spinnerIdx, runStart: NOW - h.agoMs, verb: verbOf(h), lastWorkedLine: workedOf(h) },
 		statusline: { on: h.scriptOn, badge: h.badgeOn, lines: scriptLinesOf(h), hasOutput: h.scriptHasOutput },
 		noticeChip: chipOf(h),
@@ -354,18 +371,20 @@ const statusRow = (h: History, width: number): string => {
 
 /** The loop pill the loop channel paints: `· ⟳ N loops (eta)` accent while any job is active, else `· ◐ N loops paused` warning. */
 const loopPillOf = (h: History): string => {
-	if (h.loop === "none" || h.loopCount === 0) return "";
+	if (h.loop === "none" || h.loop === "empty") return "";
 	const n = Math.max(1, h.loopCount);
 	if (h.loop === "active") {
-		const rem = h.loopRemMs;
+		const rem = h.loopNoEta ? null : h.loopRemMs;
 		let eta = "";
-		if (rem < 60_000) eta = "<1m";
-		else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
-		else if (rem < 86_400_000) {
-			const hours = Math.floor(rem / 3_600_000);
-			const mins = Math.ceil((rem % 3_600_000) / 60_000);
-			eta = mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
-		} else eta = `${Math.floor(rem / 86_400_000)}d`;
+		if (rem !== null) {
+			if (rem < 60_000) eta = "<1m";
+			else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
+			else if (rem < 86_400_000) {
+				const hours = Math.floor(rem / 3_600_000);
+				const mins = Math.ceil((rem % 3_600_000) / 60_000);
+				eta = mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+			} else eta = `${Math.floor(rem / 86_400_000)}d`;
+		}
 		return ` ${accent(`· ⟳ ${n === 1 ? "1 loop" : `${n} loops`}${eta ? ` (${eta})` : ""}`)}`;
 	}
 	return ` ${paint("warning", `· ◐ ${n === 1 ? "1 loop paused" : `${n} loops paused`}`)}`;
