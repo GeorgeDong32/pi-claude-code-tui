@@ -1,0 +1,15 @@
+{
+	"rules": {
+		"no-control-regex": "off",
+		"typescript/no-this-alias": "off",
+		"unicorn/no-useless-spread": "off"
+	},
+	"overrides": [
+		{
+			"files": ["scripts/bench-runtime.mjs"],
+			"rules": {
+				"no-eval": "off"
+			}
+		}
+	]
+}

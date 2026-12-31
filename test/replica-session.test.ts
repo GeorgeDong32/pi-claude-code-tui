@@ -935,14 +935,10 @@ test("loop pill: the 15s refresh timer exists exactly while active loops are pre
 
 test("loop pill: identical snapshots do not re-arm the timer; disabled sessions ignore the channel", () => {
 	const ticks: Array<{ fn: () => void; ms: number }> = [];
-	let cleared = 0;
 	const h = setupSession({
 		setTick: (fn, ms) => {
 			ticks.push({ fn, ms });
 			return { unref() {} };
-		},
-		clearTick: () => {
-			cleared += 1;
 		},
 	});
 	try {

@@ -213,7 +213,7 @@ oracleProperty<JsonHistory, JsonExpected, JsonPlan>({
 			name: "a percentage turned NaN is rejected",
 			law: "statusline-json",
 			history: { constructed: "a zero window" },
-			corrupt: (trace) => replace(trace, "document", { ...((value(trace, "document") as Record<string, unknown>) ?? {}), context_window: { used_percentage: NaN } }),
+			corrupt: (trace) => replace(trace, "document", { ...(value(trace, "document") as Record<string, unknown>), context_window: { used_percentage: NaN } }),
 			driver: jsonDriver,
 		},
 	],

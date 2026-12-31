@@ -685,7 +685,7 @@ const runPlan = (plan: History): PlanView => {
 	});
 	const view: SegView[] = [];
 	const flat: unknown[] = [];
-	const inGroup = new Array<boolean>(plan.nodes.length).fill(false) as boolean[];
+	const inGroup = Array.from<boolean>({ length: plan.nodes.length }).fill(false);
 	const groups: Array<{ rows: string[]; error: string | null; paint: PaintCall[] }> = [];
 	const counts: Array<Partial<Record<CompactCategory, number>>> = [];
 	let partitionCrash: string | null = null;

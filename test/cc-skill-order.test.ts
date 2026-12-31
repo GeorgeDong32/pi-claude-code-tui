@@ -29,7 +29,7 @@ const spacer = (): unknown => ({ lines: 1, invalidate() {}, render(): string[] {
 
 const skillNode = (name: string, userMessage?: string): unknown => ({
 	skillBlock: { name, ...(userMessage === undefined ? {} : { userMessage }) },
-	setExpanded(_: boolean) {},
+	setExpanded() {},
 });
 
 const userNode = (text: string) => {

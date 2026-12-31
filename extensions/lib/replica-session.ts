@@ -525,7 +525,7 @@ export class ReplicaSession {
 		this.onUsagePoint("agent_settled", ctx);
 	}
 
-	onCompactionStart(ctx: unknown): void {
+	onCompactionStart(_ctx: unknown): void {
 		if (!this.enabled) return;
 		this.refreshStatusline();
 		this.runState.startCompaction();

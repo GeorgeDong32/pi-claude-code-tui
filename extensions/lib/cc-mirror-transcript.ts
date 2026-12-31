@@ -77,7 +77,7 @@ const LINE_MIN_MS = 1000;
 
 const emptyUsage = (): MirrorUsage => ({ context: 0, input: 0, output: 0, cacheRead: 0, cost: 0, calls: 0 });
 
-export const createMirrorTranscript = (deps: MirrorTranscriptDeps = {}): MirrorTranscriptState => ({
+export const createMirrorTranscript = (_deps: MirrorTranscriptDeps = {}): MirrorTranscriptState => ({
 	tools: new Map(),
 	sent: [],
 	turn: undefined,

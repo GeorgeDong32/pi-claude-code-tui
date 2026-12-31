@@ -223,7 +223,7 @@ export default function (pi: ExtensionAPI): void {
 			if (appended > 0 || settledTools.length > 0) requestRender();
 		};
 		ctx.ui.onTerminalInput((data) => {
-			if (/\r$/.test(data) && session.guardSubmit(ctx.ui.getEditorText())) return { consume: true };
+			if (data.endsWith("\r") && session.guardSubmit(ctx.ui.getEditorText())) return { consume: true };
 			if (data === "\x14") {
 				session.toggleThinking();
 				requestRender();
