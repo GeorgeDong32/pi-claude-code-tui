@@ -43,6 +43,10 @@ Tool calls use Claude Code-style `⏺ Tool(args)` rows, with results under a mut
 - Keeps Claude Code's skill layout: the user bubble (with the full typed `/skill:name args`) comes first, the `⏺ Skill(name)` row after.
 - Shows context compaction as `⏺ Context compacted from N tokens`, with an expandable summary.
 
+### Compact tool grouping (default)
+
+Long exploration runs — reads, greps, finds, `ls`, MCP queries, plain `bash` — collapse into **one summary line** per run of consecutive calls: `⏺ Searched 2 patterns, read 4 files, ran 2 commands (ctrl+o to expand)`. A single call keeps its target and a short metric (`⏺ Read src/a.ts · 120 lines`, `⏺ Bash(pnpm test) · 1.8s`) instead of a count. While the group is active, a live `⎿` hint names the current action under the summary (a `bash` running past two seconds shows its elapsed time, and the hint never flickers faster than 600 ms). Edits, writes, failed calls, inline images, subagent cards and tools owned by other extensions **always stay fully visible**; hidden `✻ Thinking…` placeholders between calls are absorbed into the group and reappear with `Ctrl+T` or `Ctrl+O`. In fullscreen, clicking a summary expands just that group (a `▾ … (click to collapse)` header folds it back); `Ctrl+O` expands or collapses everything. The subagent mirror pane shares the same grouping. Switch with `/claude-view compact|detailed` (`detailed` is the classic per-call view) or the `/claude-tui` panel; persisted in `claude-tui.json`.
+
 ### A consistent conversation and editor
 
 - **Pi startup header:** animated pixel logo, model and effort level, working directory, and tips drawn from available commands.
@@ -71,10 +75,11 @@ Run these inside Pi:
 
 | Command | What it does |
 | --- | --- |
-| `/claude-tui` | Open the settings panel (replica / tool rows / footer / statusline / notices / spinner verb — current value shown per row, Esc to close). `/claude-tui on\|off\|toggle` switches the replica directly; off also restores stock tool rows. |
+| `/claude-tui` | Open the settings panel (replica / tool rows / view mode / footer / statusline / notices / spinner verb — current value shown per row, Esc to close). `/claude-tui on\|off\|toggle` switches the replica directly; off also restores stock tool rows. |
 | `/claude-tools auto` | Use automatic tool-row ownership detection; yield when another extension owns the built-in rows. **Default.** |
 | `/claude-tools on` | Force Claude Code-style call/result rendering, including tools with custom renderers, with the live-result exceptions below. |
 | `/claude-tools off` | Disable this package's tool-row overrides. |
+| `/claude-view compact\|detailed` | Tool-call grouping: `compact` collapses consecutive read/search/list/bash calls into one summary line (**default**), `detailed` renders every call on its own rows. No argument shows the current mode. Persisted in `claude-tui.json`. |
 | `/claude-footer [on\|off]` | `on` restores Pi's native footer and hides the default CC status widget; `off` uses the compact layout. No argument toggles. |
 | `/claude-verb` | Reroll the working verb. |
 | `/notice` | Append a notices snapshot entry to the transcript (ctrl+o or click to expand every captured error/warning in full). |
