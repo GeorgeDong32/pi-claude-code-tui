@@ -27,6 +27,19 @@ import { CC_TAKEN_OVER, compactResultMetric } from "../extensions/lib/cc-rows.ts
 
 const plain: CCTheme = { fg: (_c, s) => s, bold: (s) => s };
 
+interface PaintCall {
+	color: string;
+	text: string;
+}
+
+const recordingTheme = (paint: PaintCall[]): CCTheme => ({
+	fg: (color: string, text: string): string => {
+		paint.push({ color, text });
+		return text;
+	},
+	bold: (text: string): string => text,
+});
+
 const info = (over: Partial<CompactToolInfo> = {}): CompactToolInfo => ({
 	toolCallId: "call-1",
 	toolName: "read",
@@ -42,7 +55,6 @@ const fold = (over: Partial<Parameters<typeof classifyToolForCompact>[0]> = {}):
 		toolName: "read",
 		args: { path: "a.ts" },
 		isPartial: false,
-		isError: false,
 		isTakenOverByCc: true,
 		...over,
 	});
@@ -80,11 +92,10 @@ test("classify: never-fold hard boundaries", () => {
 	}
 });
 
-test("classify: error and third-party yield standalone regardless of name", () => {
-	assert.deepEqual(fold({ isError: true }), { kind: "standalone" });
+test("classify: errors fold; only third-party yields stay standalone regardless of name", () => {
 	assert.deepEqual(fold({ isTakenOverByCc: false }), { kind: "standalone" });
-	assert.deepEqual(fold({ toolName: "grep", isError: true }), { kind: "standalone" });
-	assert.deepEqual(fold({ toolName: "edit", isError: true }), { kind: "standalone" });
+	assert.deepEqual(fold({ toolName: "grep", isTakenOverByCc: false }), { kind: "standalone" });
+	assert.deepEqual(fold({ toolName: "edit", isTakenOverByCc: false }), { kind: "standalone" });
 });
 
 test("classify: unknown taken-over tool folds as other", () => {
@@ -213,6 +224,26 @@ test("single row: paint bytes match the CC call-row look (white name, reset, dim
 test("single row: running read blinks the dot", () => {
 	assert.equal(stripRow(formatSingleCompactRow(plain, info({ isPartial: true }), 120, 0)), "● Read src/a.ts");
 	assert.equal(stripRow(formatSingleCompactRow(plain, info({ isPartial: true }), 120, 600)), "  Read src/a.ts");
+});
+
+test("single row: a settled error uses a red dot and red failed tail", () => {
+	const paint: PaintCall[] = [];
+	const row = formatSingleCompactRow(recordingTheme(paint), info({ isError: true, metric: "1 lines" }), 120, 0);
+	assert.equal(stripRow(row), "⏺ Read src/a.ts · 1 lines · failed");
+	assert.deepEqual(paint, [
+		{ color: "error", text: "⏺" },
+		{ color: "error", text: " · 1 lines · failed" },
+	]);
+});
+
+test("single row: an error without a metric still says failed; error wins over running paint", () => {
+	const paint: PaintCall[] = [];
+	const row = formatSingleCompactRow(recordingTheme(paint), info({ isError: true, isPartial: true }), 120, 0);
+	assert.equal(stripRow(row), "● Read src/a.ts · failed");
+	assert.deepEqual(paint, [
+		{ color: "error", text: "●" },
+		{ color: "error", text: " · failed" },
+	]);
 });
 
 test("single row: grep pattern is quoted, path appended", () => {
@@ -344,6 +375,20 @@ test("summary rows: blink phase drives the running dot", () => {
 	const off = formatGroupSummaryRows(plain, { items: [info({ isPartial: true }), info({ toolCallId: "2" })] }, 120, 600);
 	assert.ok(on[0]!.startsWith("●"));
 	assert.ok(off[0]!.startsWith(" "));
+});
+
+test("summary rows: an active group containing an error breathes red in both blink phases", () => {
+	const items = [info({ isError: true }), info({ toolCallId: "2", isPartial: true })];
+	const paint: PaintCall[] = [];
+	const theme = recordingTheme(paint);
+	formatGroupSummaryRows(theme, { items }, 120, 0);
+	assert.deepEqual(paint[0], { color: "error", text: "●" });
+	paint.length = 0;
+	formatGroupSummaryRows(theme, { items }, 120, 600);
+	assert.deepEqual(paint[0], { color: "error", text: " " });
+	paint.length = 0;
+	formatGroupSummaryRows(theme, { items: [info(), info({ toolCallId: "2", isPartial: true })] }, 120, 0);
+	assert.deepEqual(paint[0], { color: "dim", text: "●" });
 });
 
 // ── width conservation ───────────────────────────────────────────────────

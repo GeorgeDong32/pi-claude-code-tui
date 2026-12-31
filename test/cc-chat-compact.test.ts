@@ -48,7 +48,7 @@ class FakeTool {
 	render(_width: number): string[] {
 		if (this.hideComponent) return [];
 		const lines = ["", `${this.isPartial ? "●" : "⏺"} ${this.toolName}(${this.toolCallId})`];
-		if (this.result) lines.push("  ⎿ result");
+		if (this.result) lines.push(this.result.isError ? "  ⎿ ERROR" : "  ⎿ result");
 		return lines;
 	}
 	handleMouse(event: unknown): { handled: true } {
@@ -296,7 +296,7 @@ test("compact: a visible assistant answer is a hard boundary", () => {
 	]);
 });
 
-test("compact: an errored tool pops out as its own full rendering", () => {
+test("compact: an errored tool folds inside a settled group and expands back to its native error card", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
 	const ok = read("a");
@@ -306,15 +306,70 @@ test("compact: an errored tool pops out as its own full rendering", () => {
 	const tail = read("c");
 	tail.settle();
 	push(w.host.chatContainer, ok, bad, tail);
-	assert.deepEqual(linesOf(w).map(stripRow), [
-		"",
-		"⏺ Read a.ts · 1 lines",
-		"",
-		"⏺ bash(b)",
-		"  ⎿ result",
-		"",
-		"⏺ Read c.ts · 1 lines",
-	]);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.deepEqual(collapsed, ["", "  Read 2 files, ran 1 command (ctrl+o to expand)"]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
+	const expanded = linesOf(w).map(stripRow);
+	assert.ok(expanded.includes("⏺ bash(b)"), JSON.stringify(expanded));
+	assert.ok(expanded.includes("  ⎿ ERROR"), JSON.stringify(expanded));
+	assert.deepEqual(handleMouse(mouseEvent(1, expanded.length)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
+});
+
+test("compact: an active group containing an errored member breathes red until it settles", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const paint: Array<{ color: string; text: string }> = [];
+	w.options.theme = {
+		fg: (color, text) => {
+			paint.push({ color, text });
+			return text;
+		},
+		bold: (text) => text,
+	};
+	const bad = read("bad");
+	bad.settle("boom", true);
+	const running = bash("run", "pnpm test");
+	push(w.host.chatContainer, bad, running);
+	const on = linesOf(w).map(stripRow);
+	assert.ok(on[1]!.startsWith("●"), JSON.stringify(on));
+	assert.deepEqual(paint[0], { color: "error", text: "●" });
+	paint.length = 0;
+	w.setNow(1800);
+	const off = linesOf(w).map(stripRow);
+	assert.ok(off[1]!.startsWith("  "), JSON.stringify(off));
+	assert.deepEqual(paint[0], { color: "error", text: " " });
+	running.settle();
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 1 file, ran 1 command (ctrl+o to expand)"]);
+});
+
+test("compact: a single errored tool is one red compact row and expands by ctrl+o or click", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const paint: Array<{ color: string; text: string }> = [];
+	w.options.theme = {
+		fg: (color, text) => {
+			paint.push({ color, text });
+			return text;
+		},
+		bold: (text) => text,
+	};
+	const bad = bash("bad", "pnpm test");
+	bad.settle("boom", true);
+	push(w.host.chatContainer, bad);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.equal(collapsed.length, 2, JSON.stringify(collapsed));
+	assert.equal(collapsed[1], "⏺ Bash(pnpm test) · 1 lines · failed");
+	assert.deepEqual(paint[0], { color: "error", text: "⏺" });
+	assert.ok(paint.some((call) => call.color === "error" && call.text.endsWith("· failed")), JSON.stringify(paint));
+	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, true);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ bash(bad)", "  ⎿ ERROR"]);
+	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, false);
+	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "▾ Bash(pnpm test) (click to collapse)", "", "⏺ bash(bad)", "  ⎿ ERROR"]);
 });
 
 test("compact: a third-party renderer (no CC marker) is never folded", () => {

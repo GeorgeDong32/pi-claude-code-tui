@@ -1,8 +1,9 @@
 /*
 This oracle owns the pure compact-grouping engine of `cc-tool-group.ts`: the
 promise that consecutive read/search/list/mcp/script/bash tool calls fold into
-one- or two-line group rows while errors, questions, subagents and third-party rows stay outside any
-group, that the fold loses and duplicates nothing, that global expansion
+one- or two-line group rows — failed CC-owned calls included — while questions,
+subagents and third-party rows stay outside any group, that failure remains visible as a red
+single row or a red breathing group dot, that the fold loses and duplicates nothing, that global expansion
 always wins, that hidden-thinking placeholders are absorbed only around tool
 groups, that every rendered row fits the terminal width without throwing, and
 that the live `⎿` hint names the running work without flickering. It owns
@@ -26,9 +27,10 @@ createHintStabilizer(600) // → a hint younger than 600 ms keeps the previous o
 compactHintText(bashRunning4s) // → "$ pnpm test (4s)"
 ```
 
-Why does a group never swallow a failed call? Red rows are the
-reason a user watches the transcript. The classifier answers `standalone` for errors,
-questions, subagents and third-party rows, and
+Why may a group swallow a failed call's native card? The failure signal stays
+in the compact row: a lone failed call keeps a red dot and `· failed` tail, an active
+group containing one breathes red, and expanding the group restores the native error
+card. The classifier answers `standalone` for questions, subagents and third-party rows, and
 `partitionCompactItems` treats standalone as a hard boundary — a group only
 grows through collapsible tools, with hidden-thinking placeholders and
 spacers absorbed in between. A hidden thinking run is absorbed in two shapes
@@ -63,18 +65,18 @@ either shape — never by scanning the way production scans. Phrase text
 comes from a verb/noun table with the pluralization and capitalization the
 spec states, deduplicating the pure MCP server names a plan's tools carry; the full `server - tool` label is only the row label, never the dedupe key. The driver
 calls the real functions on plans of tools, assistant messages and spacers,
-renders the groups under an identity theme (rows are then plain strings,
-predicted as pi-tui's truncation of the exact row), and observes the
-segment structure, the rendered rows, the tracker answers and the hint
-answers. A production throw on a well-formed plan is observed as a crash
+renders the groups under a recording identity theme (rows are then plain strings,
+predicted as pi-tui's truncation of the exact row, while every `fg` color call is
+observed), and observes the segment structure, the rendered rows, the paint calls,
+the tracker answers and the hint answers. A production throw on a well-formed plan is observed as a crash
 string, never silently swallowed. The hint property carries a work bound:
 the hint conditions are pure boolean work, so any extra site evaluation
 beyond the model's is a mutant. Widths include 1, 2, 3 and 300; text
 includes CJK, emoji, SGR sequences and the APC cursor markers pi-tui
 emits.
 
-Limits: the exact ANSI painting is not judged (an identity theme makes rows
-plain); line counts, row text and width bounds are. Args probes are fixed
+Limits: the exact ANSI bytes are not judged (the recording identity theme makes rows
+plain); line counts, row text, color-channel choices and width bounds are. Args probes are fixed
 samples (missing, null, 42, an array, a non-string member, an 80-char
 boundary pair, a 102-char pair), not arbitrary JSON. The host-side
 detectors that decide which live component is a tool, an assistant or a
@@ -106,6 +108,19 @@ import {
 
 const identityTheme: CCTheme = { fg: (_c: string, s: string): string => s, bold: (s: string): string => s };
 const EXPAND_HINT = "ctrl+o";
+
+interface PaintCall {
+	color: string;
+	text: string;
+}
+
+const recordingTheme = (paint: PaintCall[]): CCTheme => ({
+	fg: (color: string, text: string): string => {
+		paint.push({ color, text });
+		return text;
+	},
+	bold: (text: string): string => text,
+});
 
 // Plans ---------------------------------------------------------------------------------------------
 
@@ -319,7 +334,7 @@ const modelArgsCommand = (args: unknown): string =>
 
 const modelClassify = (family: ToolFamily, shape: ToolNode): { fold: boolean; category: CompactCategory | undefined } => {
 	const name = toolNameOf(family, shape);
-	if (shape.isError || !shape.taken) return { fold: false, category: undefined };
+	if (!shape.taken) return { fold: false, category: undefined };
 	if (NEVER_FOLD.has(name) || (name === "subagent" || name === "subagents" || name.startsWith("subagent_"))) return { fold: false, category: undefined };
 	if (family === "mcp") return { fold: true, category: "mcp" };
 	if (name === "bash" || name === "powershell") {
@@ -426,6 +441,7 @@ const MODEL_NOUNS: Readonly<Record<CompactCategory, string>> = {
 interface InfoLike {
 	category: CompactCategory;
 	isPartial: boolean;
+	isError: boolean;
 	toolName: string;
 	serverName: string | undefined;
 	displayLabel: string | undefined;
@@ -511,15 +527,15 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 		const node = plan.nodes[segment.memberNodes[0]!]!;
 		const info: InfoLike =
 			node.t === "tool"
-				? { category: modelClassify(node.family, node.shape).category ?? "other", isPartial: node.shape.isPartial, toolName: toolNameOf(node.family, node.shape), serverName: serverNameOf(node.family, node.shape), displayLabel: displayLabelOf(node.family, node.shape) }
-				: { category: "other", isPartial: false, toolName: "read", serverName: undefined, displayLabel: undefined };
+				? { category: modelClassify(node.family, node.shape).category ?? "other", isPartial: node.shape.isPartial, isError: node.shape.isError, toolName: toolNameOf(node.family, node.shape), serverName: serverNameOf(node.family, node.shape), displayLabel: displayLabelOf(node.family, node.shape) }
+				: { category: "other", isPartial: false, isError: false, toolName: "read", serverName: undefined, displayLabel: undefined };
 		const family = node.t === "tool" ? node.family : "read";
 		const shape: ToolNode = node.t === "tool" ? node.shape : { isError: false, hasImage: false, taken: true, isPartial: false, command: DEFAULT_COMMAND, argsKind: "default", server: 0, mcpTool: 0, omitServer: false, metric: undefined, runningSince: undefined };
 		const args = node.t === "tool" ? argsOf(node.family, node.shape) : FAMILY_ARGS.read;
 		const cmd = family === "bash" || family === "powershell" ? modelArgsCommand(args) : shape.command;
 		const target = modelTargetText(toolNameOf(family, shape), args, cmd);
 		const tgt = target.bare ? ` ${target.text}` : `(${target.text})`;
-		const metric = shape.metric ? ` · ${shape.metric}` : "";
+		const metric = shape.isError ? (shape.metric ? ` · ${shape.metric} · failed` : " · failed") : shape.metric ? ` · ${shape.metric}` : "";
 		const head = info.isPartial ? `${blinkGlyphModel(plan.now)} ${modelLabel(info.toolName, info.displayLabel)}` : `⏺ ${modelLabel(info.toolName, info.displayLabel)}`;
 		return [truncateToWidth(`${head}${tgt}${metric}`, width, "…")];
 	}
@@ -530,6 +546,7 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 			{
 				category: modelClassify(node.family, node.shape).category ?? "other",
 				isPartial: node.shape.isPartial,
+				isError: node.shape.isError,
 				toolName: toolNameOf(node.family, node.shape),
 				serverName: serverNameOf(node.family, node.shape),
 				displayLabel: displayLabelOf(node.family, node.shape),
@@ -541,6 +558,42 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 	const rows = [truncateToWidth(`${blinkGlyphModel(plan.now)} ${phrase}… (${EXPAND_HINT} to expand)`, width, "…")];
 	if (plan.hint !== undefined) rows.push(truncateToWidth(`  ⎿  ${plan.hint}`, width, "…"));
 	return rows;
+};
+
+const modelPaintCalls = (plan: History, segment: ModelSegment): PaintCall[] => {
+	const suffix = ` (${EXPAND_HINT} to expand)`;
+	if (segment.tools === 1) {
+		const node = plan.nodes[segment.memberNodes[0]!]!;
+		if (node.t !== "tool") return [];
+		const shape = node.shape;
+		const glyph = shape.isPartial ? blinkGlyphModel(plan.now) : "⏺";
+		const paint: PaintCall[] = [{ color: shape.isError ? "error" : shape.isPartial ? "dim" : "success", text: glyph }];
+		if (shape.isError) paint.push({ color: "error", text: shape.metric ? ` · ${shape.metric} · failed` : " · failed" });
+		else if (shape.metric) paint.push({ color: "dim", text: ` · ${shape.metric}` });
+		return paint;
+	}
+	const infos: InfoLike[] = segment.memberNodes.flatMap((idx) => {
+		const node = plan.nodes[idx]!;
+		if (node.t !== "tool") return [];
+		return [
+			{
+				category: modelClassify(node.family, node.shape).category ?? "other",
+				isPartial: node.shape.isPartial,
+				isError: node.shape.isError,
+				toolName: toolNameOf(node.family, node.shape),
+				serverName: serverNameOf(node.family, node.shape),
+				displayLabel: displayLabelOf(node.family, node.shape),
+			},
+		];
+	});
+	const phrase = modelPhrase(infos);
+	if (!infos.some((i) => i.isPartial)) return [{ color: "dim", text: `${phrase}${suffix}` }];
+	const paint: PaintCall[] = [
+		{ color: infos.some((i) => i.isError) ? "error" : "dim", text: blinkGlyphModel(plan.now) },
+		{ color: "dim", text: `…${suffix}` },
+	];
+	if (plan.hint !== undefined) paint.push({ color: "dim", text: "  ⎿  " }, { color: "toolOutput", text: plan.hint });
+	return paint;
 };
 
 // Production-side mapping ---------------------------------------------------------------------------
@@ -577,7 +630,6 @@ const toInputItems = (nodes: readonly Node[]): CompactInputItem<unknown>[] =>
 			toolName: toolNameOf(node.family, node.shape),
 			args: argsOf(node.family, node.shape),
 			isPartial: node.shape.isPartial,
-			isError: node.shape.isError,
 			isTakenOverByCc: node.shape.taken,
 		});
 		if (c.kind !== "collapsible") return { item: { i }, kind: "breaker" as const };
@@ -602,7 +654,7 @@ interface PlanView {
 	flatOk: boolean;
 	kinds: Array<{ kind: string; thinkingLike: boolean }>;
 	inGroup: boolean[];
-	groups: Array<{ rows: string[]; error: string | null }>;
+	groups: Array<{ rows: string[]; error: string | null; paint: PaintCall[] }>;
 	counts: Array<Partial<Record<CompactCategory, number>>>;
 	partitionCrash: string | null;
 }
@@ -628,13 +680,13 @@ const runPlan = (plan: History): PlanView => {
 	const items = toInputItems(plan.nodes);
 	const classify = plan.nodes.map((node) => {
 		if (node.t !== "tool") return { fold: false, category: undefined };
-		const c = classifyToolForCompact({ toolName: toolNameOf(node.family, node.shape), args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isError: node.shape.isError, isTakenOverByCc: node.shape.taken });
+		const c = classifyToolForCompact({ toolName: toolNameOf(node.family, node.shape), args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isTakenOverByCc: node.shape.taken });
 		return { fold: c.kind === "collapsible", category: c.kind === "collapsible" ? c.category : undefined };
 	});
 	const view: SegView[] = [];
 	const flat: unknown[] = [];
 	const inGroup = new Array<boolean>(plan.nodes.length).fill(false) as boolean[];
-	const groups: Array<{ rows: string[]; error: string | null }> = [];
+	const groups: Array<{ rows: string[]; error: string | null; paint: PaintCall[] }> = [];
 	const counts: Array<Partial<Record<CompactCategory, number>>> = [];
 	let partitionCrash: string | null = null;
 	try {
@@ -659,10 +711,12 @@ const runPlan = (plan: History): PlanView => {
 			view.push({ kind: "group", tools, absorbed: seg.members.length - tools, firstToolId: seg.groupKey });
 			counts.push(groupCount);
 			try {
-				const rows = infos.length === 1 ? [formatSingleCompactRow(identityTheme, infos[0]!, plan.width, plan.now)] : formatGroupSummaryRows(identityTheme, { items: infos, hint: plan.hint }, plan.width, plan.now);
-				groups.push({ rows: [...rows], error: null });
+				const paint: PaintCall[] = [];
+				const theme = recordingTheme(paint);
+				const rows = infos.length === 1 ? [formatSingleCompactRow(theme, infos[0]!, plan.width, plan.now)] : formatGroupSummaryRows(theme, { items: infos, hint: plan.hint }, plan.width, plan.now);
+				groups.push({ rows: [...rows], error: null, paint });
 			} catch (error) {
-				groups.push({ rows: [], error: String((error as Error)?.message ?? error) });
+				groups.push({ rows: [], error: String((error as Error)?.message ?? error), paint: [] });
 			}
 		}
 	} catch (error) {
@@ -759,7 +813,10 @@ const nodeConstructed: NonNullable<GeneratedHistories<History>["constructed"]> =
 	{ name: "thinking ahead of a question", enters: ["trailing thinking kept", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("ask")) },
 	{ name: "a standalone after an attached group", enters: ["leading thinking attached", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("read"), tool("ask")) },
 	{ name: "thinking after the last tool", enters: ["trailing thinking kept"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), assistant()) },
-	{ name: "a failed call pops", enters: ["error pops", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("bash", { isError: true }), tool("grep")) },
+	{ name: "a failed call folds", enters: ["error folds"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("bash", { isError: true }), tool("grep")) },
+	{ name: "a single failed read", enters: ["error folds", "single error row"], build: (): History => nodeHistory(200, 0, undefined, tool("read", { isError: true, metric: "120 lines" })) },
+	{ name: "an active group with a failure", enters: ["error folds", "active error group"], build: (): History => nodeHistory(200, 0, undefined, tool("read", { isError: true }), tool("bash", { isPartial: true })) },
+	{ name: "an active error group in the off blink phase", enters: ["error folds", "active error group", "blink off phase"], build: (): History => nodeHistory(200, 600, undefined, tool("read", { isError: true }), tool("bash", { isPartial: true })) },
 	{ name: "an image read folds", enters: ["image read folds"], build: (): History => nodeHistory(80, 0, undefined, tool("read"), tool("read", { hasImage: true })) },
 	{ name: "a third-party tool pops", enters: ["third-party pops"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("thirdparty", { taken: false })) },
 	{ name: "every never-fold name stays out", enters: ["standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("subagent"), tool("subagentStatus"), tool("ask")) },
@@ -805,7 +862,9 @@ const NODE_STATES: readonly string[] = [
 	"leading thinking attached",
 	"trailing thinking kept",
 	"standalone splits",
-	"error pops",
+	"error folds",
+	"single error row",
+	"active error group",
 	"image read folds",
 	"third-party pops",
 	"edit write pack fold",
@@ -844,13 +903,19 @@ const reachOf = (plan: History): string[] => {
 	const model = modelPlan(plan.nodes);
 	for (const seg of model.segments) {
 		if (seg.kind !== "group") continue;
+		const tools = seg.memberNodes.flatMap((idx) => {
+			const node = plan.nodes[idx]!;
+			return node.t === "tool" ? [node] : [];
+		});
 		if (seg.tools === 1) {
 			reached.add("single-tool group");
 			const node = plan.nodes[seg.memberNodes[0]!]!;
 			if (node.t === "tool" && node.shape.metric !== undefined) reached.add(node.family === "bash" || node.family === "powershell" ? "single bash metric" : "single row with metric");
 			if (node.t === "tool" && node.shape.metric === undefined) reached.add("single row without metric");
+			if (node.t === "tool" && node.shape.isError && !node.shape.isPartial) reached.add("single error row");
 		}
 		if (seg.tools >= 2) reached.add("multi-tool group");
+		if (tools.some((node) => node.shape.isError) && tools.some((node) => node.shape.isPartial)) reached.add("active error group");
 	}
 	const anyPartial = plan.nodes.some((n) => n.t === "tool" && n.shape.isPartial);
 	if (anyPartial) reached.add("active group");
@@ -880,10 +945,10 @@ const reachOf = (plan: History): string[] => {
 			return;
 		}
 		const c = modelClassify(node.family, node.shape);
+		if (node.shape.isError) reached.add("error folds");
 		if (!c.fold) {
 			reached.add("standalone splits");
-			if (node.shape.isError) reached.add("error pops");
-			else if (!node.shape.taken) reached.add("third-party pops");
+			if (!node.shape.taken) reached.add("third-party pops");
 			return;
 		}
 		if (node.family === "read" && node.shape.hasImage) reached.add("image read folds");
@@ -958,8 +1023,8 @@ oracleProperty<History, { classify: PlanView["classify"]; bashClass: Array<"read
 	id: "cg-01-never-fold",
 	law: {
 		statement:
-			"For every tool and status transition, an item with isError, no CC takeover, or a never-fold name (subagent*, ask_user_question) is classified standalone; edit, write, notebook_edit, observation_pack and image reads are collapsible in their categories, and no standalone item ever appears inside a CompactGroup.",
-		authority: "Spec §6 LAW-CG-01 and §3.1, approved in specs/2026-12-31-cctui-compact-mode.md.",
+			"For every tool and status transition, a CC-owned errored tool folds in its normal category; only no CC takeover or a never-fold name (subagent*, ask_user_question) is classified standalone; edit, write, notebook_edit, observation_pack and image reads are collapsible in their categories, and no standalone item ever appears inside a CompactGroup.",
+		authority: "Compact-mode error-folding user direction, superseding Spec §6 LAW-CG-01 and §3.1 in specs/2026-12-31-cctui-compact-mode.md.",
 		limits: "Classification is judged over the plan's 24 tool-name families with fixed sample args; bash folding varies the command string.",
 	},
 	histories: { arbitrary: nodeHistoryArb, runs: 100, fixedSeeds: [3, 9], constructed: nodeConstructed, states: NODE_STATES },
@@ -999,13 +1064,13 @@ oracleProperty<History, { classify: PlanView["classify"]; bashClass: Array<"read
 	owns: ["extensions/lib/cc-tool-group.ts#classifyToolForCompact", "extensions/lib/cc-tool-group.ts#classifyBashCommand"],
 	calibrations: [
 		{
-			name: "a failed call is classified foldable",
+			name: "a failed call is classified standalone",
 			law: "cg-01",
-			history: { constructed: "a failed call pops" },
+			history: { constructed: "a failed call folds" },
 			corrupt: (trace) =>
 				trace.map((o) =>
 					o.checkpoint === "classify"
-						? { checkpoint: "classify", value: (o.value as PlanView["classify"]).map((v, i) => (i === 1 ? { fold: true, category: "bash" as const } : v)) }
+						? { checkpoint: "classify", value: (o.value as PlanView["classify"]).map((v, i) => (i === 1 ? { fold: false, category: undefined } : v)) }
 						: o,
 				),
 			driver: (plan, observe) => {
@@ -1083,20 +1148,20 @@ oracleProperty<History, { segments: SegView[]; counts: Array<Partial<Record<Comp
 
 // CG-03: single vs multi shape ----------------------------------------------------------------------
 
-oracleProperty<History, { groups: Array<{ rows: string[]; error: string | null }> }>({
+oracleProperty<History, { groups: Array<{ rows: string[]; error: string | null; paint: PaintCall[] }> }>({
 	id: "cg-03-shape",
 	law: {
 		statement:
-			"A group of exactly one tool renders one line carrying the tool's target (never a singular count such as '1 file'); a group of two or more renders at most two lines while active (summary plus optional ⎿ hint) and exactly one two-space-indented dim line without a dot when settled.",
-		authority: "Spec §6 LAW-CG-03, §3.3 and decision D3, approved in specs/2026-12-31-cctui-compact-mode.md.",
-		limits: "Rows are compared under an identity theme at the plan width; the ANSI painting and the hint's provenance are judged elsewhere (CG-05, CG-07).",
+			"A group of exactly one tool renders one line carrying the tool's target (never a singular count such as '1 file'); a settled errored single row paints its dot and failed tail with error, and a group of two or more renders at most two lines while active (summary plus optional ⎿ hint) with a breathing dot painted error when any member errored and dim otherwise, then exactly one two-space-indented dim line without a dot when settled.",
+		authority: "Compact-mode error-folding user direction, superseding Spec §6 LAW-CG-03, §3.3 and decision D3 in specs/2026-12-31-cctui-compact-mode.md.",
+		limits: "Rows are compared under a recording identity theme at the plan width; exact ANSI bytes and the hint's provenance are judged elsewhere (CG-05, CG-07).",
 	},
 	histories: { arbitrary: nodeHistoryArb, runs: 100, fixedSeeds: [5, 7], constructed: nodeConstructed, states: NODE_STATES },
 	reached: reachOf,
 	model: (plan: History) => ({
 		groups: modelPlan(plan.nodes).segments
 			.filter((s) => s.kind === "group")
-			.map((s) => ({ rows: modelGroupRows(plan, s), error: null })),
+			.map((s) => ({ rows: modelGroupRows(plan, s), error: null, paint: modelPaintCalls(plan, s) })),
 	}),
 	driver: (plan: History, observe) => {
 		observe("groups", runPlan(plan).groups);
@@ -1116,6 +1181,8 @@ oracleProperty<History, { groups: Array<{ rows: string[]; error: string | null }
 				const row = a?.rows[r] ?? "";
 				if (!rowMatches(row, e.rows[r]!, plan.width)) widthProblems.push(`group[${g}] row[${r}]: ${JSON.stringify(row)} vs ${JSON.stringify(e.rows[r])}`);
 			}
+			const paintVerdict = differs(`group[${g}] paint`, "cg-03", a?.paint, e.paint, "paint colors disagree with the error/breathing-dot model");
+			if (paintVerdict) return paintVerdict;
 		}
 		if (widthProblems.length > 0) return violation("cg-03", `row text disagrees with the model: ${widthProblems[0]}`);
 		return pass;
@@ -1126,7 +1193,12 @@ oracleProperty<History, { groups: Array<{ rows: string[]; error: string | null }
 			name: "a lone read becomes a count",
 			law: "cg-03",
 			history: { constructed: "one settled read alone" },
-			corrupt: (trace) => trace.map((o) => (o.checkpoint === "groups" ? { checkpoint: "groups", value: [{ rows: ["⏺ Read 1 file (ctrl+o to expand)"], error: null }] } : o)),
+			corrupt: (trace) =>
+				trace.map((o) => {
+					if (o.checkpoint !== "groups") return o;
+					const groups = o.value as PlanView["groups"];
+					return { checkpoint: "groups", value: [{ ...groups[0]!, rows: ["⏺ Read 1 file (ctrl+o to expand)"] }] };
+				}),
 			driver: (plan, observe) => {
 				observe("groups", runPlan(plan).groups);
 			},

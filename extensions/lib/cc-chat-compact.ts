@@ -229,7 +229,7 @@ const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number):
 		const taken = definition !== undefined && definition !== null && definition[CC_TAKEN_OVER] === true;
 		const isError = child.result?.isError === true;
 		const isPartial = child.isPartial !== false;
-		const classification = classifyToolForCompact({ toolName: child.toolName, args: child.args, isPartial, isError, isTakenOverByCc: taken });
+		const classification = classifyToolForCompact({ toolName: child.toolName, args: child.args, isPartial, isTakenOverByCc: taken });
 		if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 		if (isPartial && !runningSince.has(child.toolCallId)) runningSince.set(child.toolCallId, now);
 		const mcpNames = mcpNamesOf(child.toolName, child.args);
@@ -255,7 +255,7 @@ const mirrorNodeOf = (meta: MirrorItemMeta, child: unknown, runningSince: Map<st
 	if (meta.kind === "thinking") return meta.expanded ? { item: child, kind: "breaker" } : { item: child, kind: "transparent", thinkingLike: true };
 	const isError = meta.isError === true || meta.result?.isError === true;
 	const isPartial = meta.isPartial === true;
-	const classification = classifyToolForCompact({ toolName: meta.toolName, args: meta.args, isPartial, isError, isTakenOverByCc: true });
+	const classification = classifyToolForCompact({ toolName: meta.toolName, args: meta.args, isPartial, isTakenOverByCc: true });
 	if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 	if (isPartial && !runningSince.has(meta.toolCallId)) runningSince.set(meta.toolCallId, now);
 	const mcpNames = mcpNamesOf(meta.toolName, meta.args);

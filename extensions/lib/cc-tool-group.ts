@@ -14,7 +14,6 @@ export interface ClassifyInput {
 	toolName: string;
 	args: unknown;
 	isPartial: boolean;
-	isError: boolean;
 	isTakenOverByCc: boolean;
 }
 
@@ -81,7 +80,7 @@ const commandArgOf = (args: unknown): string => {
 };
 
 export const classifyToolForCompact = (input: ClassifyInput): ToolCompactClassification => {
-	if (input.isError || !input.isTakenOverByCc) return { kind: "standalone" };
+	if (!input.isTakenOverByCc) return { kind: "standalone" };
 	const name = input.toolName;
 	if (STANDALONE_TOOLS.has(name) || SUBAGENT_RE.test(name)) return { kind: "standalone" };
 	if (name === "edit" || name === "notebook_edit") return { kind: "collapsible", category: "edit" };
@@ -288,10 +287,15 @@ export const formatSingleCompactRow = (theme: CCTheme, item: CompactToolInfo, wi
 	const label = compactLabel(item);
 	const target = compactTarget(item);
 	const glyph = item.isPartial ? blinkDot(now) : "⏺";
-	const dot = theme.fg(item.isPartial ? "dim" : "success", glyph);
+	const dotColor = item.isError ? "error" : item.isPartial ? "dim" : "success";
+	const dot = theme.fg(dotColor, glyph);
 	const head = `${dot} ${CC_WHITE}${theme.bold(label)}`;
 	const body = target.bare ? ` ${target.text}` : `(${target.text})`;
-	const tail = item.metric ? `${RESET}${theme.fg("dim", ` · ${item.metric}`)}` : RESET;
+	const tail = item.isError
+		? `${RESET}${theme.fg("error", item.metric ? ` · ${item.metric} · failed` : " · failed")}`
+		: item.metric
+			? `${RESET}${theme.fg("dim", ` · ${item.metric}`)}`
+			: RESET;
 	return truncateToWidth(`${head}${body}${tail}`, w, "…");
 };
 
@@ -307,7 +311,9 @@ export const formatGroupSummaryRows = (theme: CCTheme, group: CompactGroupView, 
 	if (!group.items.some((i) => i.isPartial)) {
 		return [truncateToWidth(`  ${theme.fg("dim", `${phrase}${suffix}`)}${RESET}`, w, "…")];
 	}
-	const rows = [truncateToWidth(`${theme.fg("dim", blinkDot(now))} ${CC_WHITE}${phrase}${theme.fg("dim", `…${suffix}`)}${RESET}`, w, "…")];
+	const anyError = group.items.some((i) => i.isError);
+	const dot = theme.fg(anyError ? "error" : "dim", blinkDot(now));
+	const rows = [truncateToWidth(`${dot} ${CC_WHITE}${phrase}${theme.fg("dim", `…${suffix}`)}${RESET}`, w, "…")];
 	if (group.hint !== undefined) rows.push(truncateToWidth(`${theme.fg("dim", GUTTER)}${theme.fg("toolOutput", group.hint)}${RESET}`, w, "…"));
 	return rows;
 };

@@ -90,7 +90,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 - **压缩行**：`CompactionSummaryMessageComponent.prototype.updateDisplay` 补丁成 `⏺ Context compacted from N tokens` 一行，摘要走 `⎿` 槽展开；同时剥掉 Box 背景/内边距，让行贴平转录区。
 - **原生压缩指示器静音**：类未导出，所以在 TUI 组件树上搜 `CompactionStatusIndicator` 实例并覆盖其 `render` 为零行（实例级覆盖，pi 自己会在压缩结束时清理）。
 - **用户消息条**：`UserMessageComponent.prototype.rebuild` 补丁把子组件 `paddingY` 清零；markdown transformer 把 user 消息渲染成 `❯ ` 前缀 + rgb(55,55,55) 全宽背景条（NBSP 补宽），assistant 纯文本行强制白色、markdown 结构行保留主题色。
-- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（报错、提问、subagent、正文等）按原序拼接输出；多工具汇总收口后是 CC 的两格缩进无圆点行，单行仍保留绿色 `⏺`。折叠组按 `(width, 部分态位图, blink 相位桶, hint)` 签名缓存行；只有活跃组随 600 ms blink 相位重算，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-view`、`/claude-tui` 面板、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
+- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（提问、subagent、第三方工具、正文等）按原序拼接输出；多工具汇总收口后是 CC 的两格缩进无圆点行，单行成功仍保留绿色 `⏺`，单行失败保留红色 `⏺ … · failed` 并可展开原生错误卡。折叠组按 `(width, 部分态位图, 错误位图, blink 相位桶, hint)` 签名缓存行；活跃组随 600 ms blink 相位呼吸，任一成员失败时圆点用 error 色，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-view`、`/claude-tui` 面板、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
 
 ## 5. Statusline 子进程协议
 
