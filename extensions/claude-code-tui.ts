@@ -31,6 +31,7 @@ import {
 	type NoticeMode,
 } from "./lib/cc-notices.ts";
 import { createObsAdapter, type ObsSavingsSite } from "./lib/obs-savings.ts";
+import { createChatCompactPatch } from "./lib/cc-chat-compact.ts";
 import { PrototypeMethodAdapter } from "./lib/pi-proto-adapter.ts";
 import { ReplicaSession } from "./lib/replica-session.ts";
 
@@ -82,7 +83,7 @@ export default function (pi: ExtensionAPI) {
 	// args-only bubble. addMessageToChat is private in pi's d.ts, so the
 	// guard reads it through a typed view.
 	const interactiveModeProto = (InteractiveMode as unknown as {
-		prototype?: { addMessageToChat?: unknown };
+		prototype?: { addMessageToChat?: unknown; setHiddenThinkingLabel?: unknown };
 	}).prototype;
 	const skillOrderPatch =
 		typeof interactiveModeProto?.addMessageToChat === "function"
@@ -91,6 +92,21 @@ export default function (pi: ExtensionAPI) {
 	if (skillOrderPatch === null) {
 		diag.warn(
 			"[claude-tui] InteractiveMode.addMessageToChat missing — skill invocation order stays native",
+		);
+	}
+
+	const chatCompactPatch =
+		typeof interactiveModeProto?.setHiddenThinkingLabel === "function"
+			? createChatCompactPatch(interactiveModeProto, {
+				viewMode: () => session.viewMode(),
+				theme: () => session.ccTheme(),
+				requestRender: () => session.requestRender(),
+				now: () => Date.now(),
+			})
+			: null;
+	if (chatCompactPatch === null) {
+		diag.warn(
+			"[claude-tui] InteractiveMode compact-mode hooks missing — the chat keeps native rendering",
 		);
 	}
 
@@ -106,6 +122,7 @@ export default function (pi: ExtensionAPI) {
 				patchApiErrorRow(getFg);
 				userBarAdapter.apply(() => null);
 				noticeTaps?.apply();
+				chatCompactPatch?.apply();
 			},
 			restoreAll: () => {
 				restoreCompactionRow();
@@ -114,6 +131,7 @@ export default function (pi: ExtensionAPI) {
 				restoreApiErrorRow();
 				userBarAdapter.restore();
 				noticeTaps?.restore();
+				chatCompactPatch?.restore();
 			},
 		},
 		prefsPath,
@@ -239,6 +257,19 @@ export default function (pi: ExtensionAPI) {
 		description: "CC tool rows: on | off | auto (auto yields to other TUI extensions)",
 		handler: async (args, ctx) => {
 			ctx.ui.notify(session.setToolRows(args, ctx), "info");
+		},
+	});
+
+	pi.registerCommand("claude-view", {
+		description: "Compact tool grouping: compact | detailed (no arg shows the current mode)",
+		getArgumentCompletions: (prefix) => {
+			const value = prefix.trim();
+			return ["compact", "detailed"]
+				.filter((t) => t.startsWith(value))
+				.map((t) => ({ value: t, label: t }));
+		},
+		handler: async (args, ctx) => {
+			ctx.ui.notify(session.setViewMode(args, ctx), "info");
 		},
 	});
 

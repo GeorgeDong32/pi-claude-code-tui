@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assistantWhiteText, userMessageBar } from "../extensions/lib/cc-markdown.ts";
-import { ccCall, ccResult, callArgsFor, displayToolName, type CCTheme } from "../extensions/lib/cc-rows.ts";
+import { ccCall, ccResult, callArgsFor, displayToolName, imageBlockOf, type CCTheme } from "../extensions/lib/cc-rows.ts";
+import { attachMirrorMeta, MIRROR_ITEM_META, type MirrorItemMeta } from "../extensions/lib/cc-mirror-meta.ts";
 import { createSessionTail } from "../extensions/lib/cc-mirror-tail.ts";
 import { markdownThemeFrom, mirrorFooterRow, mirrorNoteRow, mirrorQueuedRow, mirrorStatusRow, mirrorThinkingRows, type MirrorModelInfo } from "../extensions/lib/cc-mirror-rows.ts";
 import type { MirrorEvent } from "../extensions/lib/cc-mirror-transcript.ts";
@@ -30,16 +31,21 @@ interface MirrorState {
 }
 
 // pi-tui runs render() outside any stack it can catch: one throwing row would take the whole mirror down.
-const guarded = (component: Component): Component => ({
-	invalidate: component.invalidate?.bind(component),
-	render: (width: number): readonly string[] => {
-		try {
-			return component.render(width);
-		} catch {
-			return [];
-		}
-	},
-});
+const guarded = (component: Component): Component => {
+	const wrapped: Component = {
+		invalidate: component.invalidate?.bind(component),
+		render: (width: number): readonly string[] => {
+			try {
+				return component.render(width);
+			} catch {
+				return [];
+			}
+		},
+	};
+	const meta = (component as unknown as Record<PropertyKey, unknown>)[MIRROR_ITEM_META];
+	if (typeof meta === "function") Object.defineProperty(wrapped, MIRROR_ITEM_META, { value: meta, configurable: true, enumerable: false });
+	return wrapped;
+};
 
 const renderTool = (state: MirrorState, theme: Theme, toolCallId: string, width: number): string[] => {
 	const tool = state.session?.transcript.tools.get(toolCallId);
@@ -76,10 +82,26 @@ const renderMirror = (state: MirrorState, event: MirrorEvent, theme: Theme): Com
 			return { invalidate: () => markdown.invalidate(), render: (width: number) => markdown.render(width) };
 		}
 		case "thinking": {
-			return { invalidate() {}, render: (width: number) => state.session ? mirrorThinkingRows(theme, event.text, state.session.thinkingExpanded, width) : [] };
+			const component: Component = { invalidate() {}, render: (width: number) => state.session ? mirrorThinkingRows(theme, event.text, state.session.thinkingExpanded, width) : [] };
+			return attachMirrorMeta(component, (): MirrorItemMeta => ({ kind: "thinking", expanded: state.session?.thinkingExpanded === true }));
 		}
 		case "tool": {
-			return { invalidate() {}, render: (width: number) => renderTool(state, theme, event.toolCallId, width) };
+			const component: Component = { invalidate() {}, render: (width: number) => renderTool(state, theme, event.toolCallId, width) };
+			return attachMirrorMeta(component, (): MirrorItemMeta | undefined => {
+				const tool = state.session?.transcript.tools.get(event.toolCallId);
+				if (!tool) return undefined;
+				return {
+					kind: "tool",
+					toolCallId: event.toolCallId,
+					toolName: tool.name,
+					args: tool.args,
+					isPartial: tool.status === "running",
+					isError: tool.result?.isError === true,
+					result: tool.result,
+					hasImage: imageBlockOf(tool.result) !== undefined,
+					expanded: state.expanded,
+				};
+			});
 		}
 		case "turn-done":
 		case "note":
