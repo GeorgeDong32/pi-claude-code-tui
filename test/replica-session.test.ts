@@ -1004,3 +1004,34 @@ test("AC-01 viewMode: detailed persists into the next session instance", () => {
 	const h = setupSession({ prefs: JSON.stringify({ viewMode: "detailed" }) });
 	assert.equal(h.session.viewMode(), "detailed");
 });
+
+test("F3 effectiveViewMode: /claude-tools off detaches compact projection without erasing the preference", () => {
+	const h = setupSession({ prefs: JSON.stringify({ viewMode: "compact" }) });
+	try {
+		h.session.enable(h.slots);
+		h.session.setStatusline("on", h.slots);
+		let repaints = 0;
+		h.session.renderStatusRow(100, { fg: (_c: string, s: string) => s, bold: (s: string) => s }, { requestRender: () => void repaints++ });
+		assert.equal(h.session.effectiveViewMode(), "compact");
+		const before = repaints;
+		h.session.setToolRows("off", h.slots);
+		assert.equal(h.session.effectiveViewMode(), "detailed");
+		assert.equal(h.session.viewMode(), "compact", "the user preference survives the rows switch");
+		assert.equal(repaints, before + 1, "turning rows off repaints the projection");
+		h.session.setToolRows("on", h.slots);
+		assert.equal(h.session.effectiveViewMode(), "compact");
+		assert.equal(repaints, before + 2, "turning rows back on repaints the projection");
+	} finally {
+		h.dispose();
+	}
+});
+
+test("F3 effectiveViewMode: CC_TUI_TOOL_ROWS=0 forces detailed even when compact is preferred", () => {
+	const h = setupSession({ prefs: JSON.stringify({ viewMode: "compact" }), toolRowsEnv: "0" });
+	try {
+		assert.equal(h.session.viewMode(), "compact");
+		assert.equal(h.session.effectiveViewMode(), "detailed");
+	} finally {
+		h.dispose();
+	}
+});

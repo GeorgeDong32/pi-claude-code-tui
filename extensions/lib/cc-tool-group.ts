@@ -1,6 +1,6 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
-import { blinkGlyph, collapseCommand, displayToolName, mcpDisplayName, type CCTheme, type CCDotStatus } from "./cc-rows.ts";
+import { blinkGlyph, builtinCallArgs, callArgsFor, collapseCommand, displayToolName, mcpDisplayName, mcpServerName, type CCTheme, type CCDotStatus } from "./cc-rows.ts";
 
 export type { CCTheme };
 import { CC_WHITE, expandKeyHint, GUTTER, RESET } from "./cc-style.ts";
@@ -32,6 +32,7 @@ export interface CompactToolInfo {
 	/** Epoch ms when the projection first saw this call running; the slow-bash hint derives its elapsed time from it. */
 	runningSince?: number;
 	serverName?: string;
+	displayLabel?: string;
 }
 
 export type CompactNodeKind = "collapsible" | "transparent" | "breaker";
@@ -187,7 +188,10 @@ export const partitionCompactItems = <T>(items: readonly CompactInputItem<T>[]):
 
 const capitalizeFirst = (s: string): string => (s === "" ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`);
 
-const compactLabel = (info: CompactToolInfo): string => info.serverName ?? capitalizeFirst(displayToolName(info.toolName));
+const COMPACT_DISPLAY_NAMES: Readonly<Record<string, string>> = { session_recall: "Recall Session" };
+
+export const compactLabel = (info: CompactToolInfo): string =>
+	info.displayLabel ?? mcpDisplayName(info.toolName, info.args) ?? info.serverName ?? capitalizeFirst(COMPACT_DISPLAY_NAMES[info.toolName] ?? displayToolName(info.toolName));
 
 const argsSummary = (args: unknown): string => {
 	if (args === null || typeof args !== "object" || Array.isArray(args)) return "";
@@ -197,7 +201,7 @@ const argsSummary = (args: unknown): string => {
 	return pairs.length > 80 ? `${pairs.slice(0, 77)}…` : pairs;
 };
 
-const compactTarget = (info: CompactToolInfo): { bare: boolean; text: string } => {
+export const compactTarget = (info: CompactToolInfo): { bare: boolean; text: string } => {
 	const name = info.toolName;
 	const rec = (info.args !== null && typeof info.args === "object" && !Array.isArray(info.args) ? info.args : {}) as Record<string, unknown>;
 	const str = (k: string): string => (typeof rec[k] === "string" ? (rec[k] as string) : "");
@@ -208,6 +212,7 @@ const compactTarget = (info: CompactToolInfo): { bare: boolean; text: string } =
 	}
 	if (name === "ls") return { bare: false, text: str("path") || "." };
 	if (name === "bash" || name === "powershell") return { bare: false, text: collapseCommand(str("command")) };
+	if (builtinCallArgs[name] !== undefined) return { bare: false, text: callArgsFor(name, rec) };
 	return { bare: false, text: argsSummary(info.args) };
 };
 
@@ -254,7 +259,7 @@ export const compactGroupPhrase = (items: readonly CompactToolInfo[]): string =>
 		if (cat === "mcp") {
 			const servers: string[] = [];
 			for (const item of set) {
-				const server = item.serverName ?? item.toolName;
+				const server = item.serverName ?? mcpServerName(item.toolName, item.args) ?? item.toolName;
 				if (!servers.includes(server)) servers.push(server);
 			}
 			const shown = servers.slice(0, 2).join(", ") + (servers.length > 2 ? ` +${servers.length - 2}` : "");
@@ -301,6 +306,7 @@ export const MIN_HINT_DISPLAY_MS = 600;
 
 export interface HintStabilizer {
 	hint(groupKey: string, candidate: string | undefined, settled: boolean, now: number): string | undefined;
+	prune(activeKeys: ReadonlySet<string>): void;
 }
 
 export const createHintStabilizer = (minDisplayMs: number = MIN_HINT_DISPLAY_MS): HintStabilizer => {
@@ -319,6 +325,9 @@ export const createHintStabilizer = (minDisplayMs: number = MIN_HINT_DISPLAY_MS)
 			if (cur.hint === candidate || now - cur.shownAt < minDisplayMs) return cur.hint;
 			state.set(groupKey, { hint: candidate, shownAt: now });
 			return candidate;
+		},
+		prune(activeKeys) {
+			for (const key of state.keys()) if (!activeKeys.has(key)) state.delete(key);
 		},
 	};
 };

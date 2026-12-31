@@ -98,7 +98,7 @@ export default function (pi: ExtensionAPI) {
 	const chatCompactPatch =
 		typeof interactiveModeProto?.setHiddenThinkingLabel === "function"
 			? createChatCompactPatch(interactiveModeProto, {
-				viewMode: () => session.viewMode(),
+				viewMode: () => session.effectiveViewMode(),
 				theme: () => session.ccTheme(),
 				requestRender: () => session.requestRender(),
 				now: () => Date.now(),

@@ -202,11 +202,13 @@ export interface Harness {
 	setBranch(entries: unknown[]): void;
 }
 
-export const setupSession = (over: { shellPath?: string; bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike; setTick?: (fn: () => void, ms: number) => { unref?(): void }; clearTick?: (handle: unknown) => void } = {}): Harness => {
+export const setupSession = (over: { shellPath?: string; bareStatusline?: boolean; prefs?: string; owner?: string; thinkingPref?: boolean; noThinkingPrefDep?: boolean; bareHostRead?: boolean; now?: () => number; boomBus?: boolean; boomPatches?: boolean; keepPhaseSnapshot?: boolean; noticeChip?: (t: unknown) => string; silenceResult?: boolean; theme?: ThemeLike; setTick?: (fn: () => void, ms: number) => { unref?(): void }; clearTick?: (handle: unknown) => void; toolRowsEnv?: string } = {}): Harness => {
 	const agentDir = mkdtempSync(join(tmpdir(), "cc-tui-session-"));
 	const prefsPath = join(agentDir, "claude-tui.json");
 	if (over.prefs !== undefined) writeFileSync(prefsPath, over.prefs);
-	delete process.env.CC_TUI_TOOL_ROWS;
+	const priorToolRowsEnv = process.env.CC_TUI_TOOL_ROWS;
+	if (over.toolRowsEnv === undefined) delete process.env.CC_TUI_TOOL_ROWS;
+	else process.env.CC_TUI_TOOL_ROWS = over.toolRowsEnv;
 	// Test isolation: drop any phase snapshot a previous test left behind —
 	// unless the test asks to inherit it (T7 instance-alternation).
 	if (!over.keepPhaseSnapshot) delete (globalThis as unknown as { [PHASE_KEY]?: unknown })[PHASE_KEY];
@@ -265,7 +267,11 @@ export const setupSession = (over: { shellPath?: string; bareStatusline?: boolea
 		},
 		agentDir,
 		prefsPath,
-		dispose: () => rmSync(agentDir, { recursive: true, force: true }),
+		dispose: () => {
+			if (priorToolRowsEnv === undefined) delete process.env.CC_TUI_TOOL_ROWS;
+			else process.env.CC_TUI_TOOL_ROWS = priorToolRowsEnv;
+			rmSync(agentDir, { recursive: true, force: true });
+		},
 		slots: makeSlots("tui", rec, over.theme, inputs),
 		rpc: makeSlots("rpc", rec, over.theme, inputs),
 	} as Harness;

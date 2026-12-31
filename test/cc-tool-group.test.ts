@@ -220,8 +220,25 @@ test("single row: bash shows the command and duration metric", () => {
 });
 
 test("single row: mcp uses the server - tool name and k=v summary", () => {
-	const row = formatSingleCompactRow(plain, info({ toolName: "mcp__exa__search", serverName: "exa - search", args: { q: "x" }, category: "mcp" }), 120, 0);
+	const row = formatSingleCompactRow(plain, info({ toolName: "mcp__exa__search", serverName: "exa", args: { q: "x" }, category: "mcp" }), 120, 0);
 	assert.equal(stripRow(row), "⏺ exa - search(q=x)");
+});
+
+test("single row: recall tools reuse the CC call-row summaries and readable names", () => {
+	const obs = formatSingleCompactRow(
+		plain,
+		info({ toolName: "obs_recall", args: { id: "obs_abc123", offset: 0 }, category: "read" }),
+		120,
+		0,
+	);
+	assert.equal(stripRow(obs), "⏺ Recall Observation(obs_abc123 · start)");
+	const session = formatSingleCompactRow(
+		plain,
+		info({ toolName: "session_recall", args: { query: "foo", since: "2d" }, category: "read" }),
+		120,
+		0,
+	);
+	assert.equal(stripRow(session), "⏺ Recall Session(foo · since 2d)");
 });
 
 test("single row: ls and find metrics", () => {
@@ -259,20 +276,29 @@ test("phrase: active verbs while any tool is partial", () => {
 	assert.equal(phrase, "Reading 1 file, running 1 command");
 });
 
-test("phrase: mcp servers dedupe in order, cap at two with +K, omit 1 time", () => {
-	const one = compactGroupPhrase([info({ toolName: "mcp__exa__s", serverName: "exa - s", category: "mcp" })]);
-	assert.equal(one, "Queried exa - s");
+test("phrase: pure mcp server names dedupe in order, cap at two with +K, omit 1 time", () => {
+	const one = compactGroupPhrase([info({ toolName: "mcp__exa__s", serverName: "exa", category: "mcp" })]);
+	assert.equal(one, "Queried exa");
 	const twice = compactGroupPhrase([
-		info({ toolName: "mcp__exa__s", serverName: "exa - s", category: "mcp" }),
-		info({ toolName: "mcp__exa__s", serverName: "exa - s", category: "mcp" }),
+		info({ toolName: "mcp__exa__s", serverName: "exa", category: "mcp" }),
+		info({ toolName: "mcp__exa__s", serverName: "exa", category: "mcp" }),
 	]);
-	assert.equal(twice, "Queried exa - s 2 times");
+	assert.equal(twice, "Queried exa 2 times");
 	const multi = compactGroupPhrase([
-		info({ toolName: "mcp__a__s", serverName: "a - s", category: "mcp" }),
-		info({ toolName: "mcp__b__s", serverName: "b - s", category: "mcp" }),
-		info({ toolName: "mcp__c__s", serverName: "c - s", category: "mcp" }),
+		info({ toolName: "mcp__a__s", serverName: "a", category: "mcp" }),
+		info({ toolName: "mcp__b__s", serverName: "b", category: "mcp" }),
+		info({ toolName: "mcp__c__s", serverName: "c", category: "mcp" }),
 	]);
-	assert.equal(multi, "Queried a - s, b - s +1 3 times");
+	assert.equal(multi, "Queried a, b +1 3 times");
+});
+
+test("phrase: three different tools on one mcp server count as one server", () => {
+	const phrase = compactGroupPhrase([
+		info({ toolName: "mcp__slack__search", serverName: "slack", category: "mcp" }),
+		info({ toolName: "mcp__slack__read_thread", serverName: "slack", category: "mcp" }),
+		info({ toolName: "mcp__slack__list_channels", serverName: "slack", category: "mcp" }),
+	]);
+	assert.equal(phrase, "Queried slack 3 times");
 });
 
 test("summary rows: settled group is one dim line with the expand hint", () => {
@@ -362,6 +388,16 @@ test("stabilizer: settled drops immediately, per group key", () => {
 	assert.equal(stab.hint("g", "d", false, 10 + MIN_HINT_DISPLAY_MS), "d");
 });
 
+test("stabilizer: prune drops inactive keys so a reused group starts fresh", () => {
+	const stab = createHintStabilizer(MIN_HINT_DISPLAY_MS);
+	assert.equal(stab.hint("g", "old", false, 0), "old");
+	stab.prune(new Set(["live"]));
+	assert.equal(stab.hint("g", "new", false, 100), "new");
+	assert.equal(stab.hint("live", "kept", false, 0), "kept");
+	stab.prune(new Set(["live"]));
+	assert.equal(stab.hint("live", "kept", false, 100), "kept");
+});
+
 // ── expansion tracker ────────────────────────────────────────────────────
 
 test("tracker: global expanded wins; locals die on the flip", () => {
@@ -394,6 +430,17 @@ test("compactResultMetric: durations for bash, counts from the result text other
 	assert.equal(compactResultMetric("find", resultOf("a"), undefined), "1 files");
 	assert.equal(compactResultMetric("ls", resultOf("a"), undefined), "1 entries");
 	assert.equal(compactResultMetric("codemode", resultOf("x"), undefined), "1 lines");
+});
+
+test("compactResultMetric: obs_recall counts real chunk lines without protocol headers", () => {
+	const page = [
+		"[obs_recall id=obs_abc123 offset=0 next_offset=12 eof=true]",
+		"[chunk_bytes=12 chunk_lines=3; use next_offset to continue]",
+		"one",
+		"two",
+		"three",
+	].join("\n");
+	assert.equal(compactResultMetric("obs_recall", resultOf(page), undefined), "3 lines");
 });
 
 test("compactResultMetric: empty and absent results yield no metric", () => {

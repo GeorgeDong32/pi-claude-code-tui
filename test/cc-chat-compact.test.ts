@@ -5,9 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { Container } from "@earendil-works/pi-tui";
+import { Container, Spacer } from "@earendil-works/pi-tui";
 
-import { CC_TAKEN_OVER } from "../extensions/lib/cc-rows.ts";
+import { CC_TAKEN_OVER, createCcToolResolver } from "../extensions/lib/cc-rows.ts";
 import { attachMirrorMeta } from "../extensions/lib/cc-mirror-meta.ts";
 import { createChatCompactPatch, type ChatCompactDeps } from "../extensions/lib/cc-chat-compact.ts";
 import { type CCTheme } from "../extensions/lib/cc-tool-group.ts";
@@ -103,6 +103,7 @@ class FakeCustomEntry {
 interface WorldOptions {
 	mode: "compact" | "detailed";
 	brokenTheme: boolean;
+	theme: CCTheme;
 }
 
 interface World {
@@ -120,7 +121,7 @@ let clock = 1200;
 
 const world = (): World => {
 	clock = 1200;
-	const options: WorldOptions = { mode: "compact", brokenTheme: false };
+	const options: WorldOptions = { mode: "compact", brokenTheme: false, theme };
 	const hostProto = {
 		setHiddenThinkingLabel(this: { hiddenLabel?: string }, label?: string) {
 			this.hiddenLabel = label ?? "default";
@@ -143,7 +144,7 @@ const world = (): World => {
 	};
 	const deps: ChatCompactDeps = {
 		viewMode: () => options.mode,
-		theme: () => (options.brokenTheme ? null : theme),
+		theme: () => (options.brokenTheme ? null : options.theme),
 		requestRender: () => {
 			renders++;
 		},
@@ -379,6 +380,196 @@ test("compact: active group shows summary plus ⎿ hint; slow bash gains elapsed
 	assert.equal(linesOf(w).map(stripRow)[2], "  ⎿  $ pnpm test (2s)");
 });
 
+
+test("compact cache: streaming args invalidate a single row inside the hint window", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tool = new FakeTool("read", "stream", {});
+	push(w.host.chatContainer, tool);
+	void linesOf(w);
+	tool.args = { path: "src/foo.ts" };
+	w.setNow(1300);
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "● Read src/foo.ts");
+});
+
+test("compact cache: a settling result's newer metric invalidates immediately", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tool = read("metric");
+	tool.settle("one");
+	push(w.host.chatContainer, tool);
+	assert.ok(stripRow(linesOf(w)[1] ?? "").includes("1 lines"));
+	tool.result = { content: [{ type: "text", text: "one\ntwo" }], isError: false };
+	assert.ok(stripRow(linesOf(w)[1] ?? "").includes("2 lines"), JSON.stringify(linesOf(w)));
+});
+
+test("compact cache: replacing the theme instance invalidates painted rows", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tool = read("painted");
+	tool.settle();
+	push(w.host.chatContainer, tool);
+	void linesOf(w);
+	w.options.theme = { fg: (_c, s) => s, bold: (s) => `<b>${s}</b>` };
+	assert.ok((linesOf(w)[1] ?? "").includes("<b>Read</b>"), JSON.stringify(linesOf(w)));
+});
+
+test("compact cache: streaming bash classification refreshes the group summary", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const settled = read("a");
+	settled.settle();
+	const streaming = bash("b", "");
+	push(w.host.chatContainer, settled, streaming);
+	assert.ok(stripRow(linesOf(w)[1] ?? "").includes("running 1 command"));
+	streaming.args = { command: "rg pattern" };
+	w.setNow(1300);
+	const summary = stripRow(linesOf(w)[1] ?? "");
+	assert.ok(summary.startsWith("● Searching 1 pattern, reading 1 file"), summary);
+	assert.ok(!summary.includes("running 1 command"), summary);
+});
+
+test("compact: a renderResult-only third-party customization stays standalone", () => {
+	type Renderer = { renderResult?: () => { render(width: number): string[] } };
+	const resolver = createCcToolResolver<Renderer>({
+		decision: () => ({ phase: "active", toolRowsEnabled: true, forced: false }),
+		schemaFor: () => undefined,
+		onSuspiciousYield: () => {},
+	});
+	const definition = resolver("custom_party_tool", () => ({ renderResult: () => ({ render: () => ["custom result"] }) }));
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const custom = new FakeTool("custom_party_tool", "party", {}, definition);
+	custom.settle();
+	const nativeRead = read("a");
+	nativeRead.settle();
+	push(w.host.chatContainer, custom, nativeRead);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ custom_party_tool(party)", "  ⎿ result", "", "⏺ Read a.ts · 1 lines"]);
+});
+
+test("compact: image content blocks stay standalone even without inline image components", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const before = read("a");
+	before.settle();
+	const image = read("img");
+	image.isPartial = false;
+	image.imageComponents = [];
+	image.result = { content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }], isError: false };
+	const after = read("b");
+	after.settle();
+	push(w.host.chatContainer, before, image, after);
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"⏺ Read a.ts · 1 lines",
+		"",
+		"⏺ read(img)",
+		"  ⎿ result",
+		"",
+		"⏺ Read b.ts · 1 lines",
+	]);
+});
+
+const mcp = (id: string, toolName: string): FakeTool => new FakeTool(toolName, id, { q: "x" });
+
+test("compact: MCP tools from one server dedupe to the pure server name", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tools = [mcp("m1", "mcp__slack__search"), mcp("m2", "mcp__slack__read_thread"), mcp("m3", "mcp__slack__list_channels")];
+	for (const tool of tools) tool.settle();
+	push(w.host.chatContainer, ...tools);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Queried slack 3 times (ctrl+o to expand)"]);
+});
+
+test("compact: a single MCP row keeps the full server - tool label", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tool = mcp("m1", "mcp__slack__search");
+	tool.settle();
+	push(w.host.chatContainer, tool);
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ slack - search(q=x) · 1 lines");
+});
+
+test("compact: a spacer sandwiched between tools is transparent to grouping", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const first = read("a");
+	const second = read("b");
+	first.settle();
+	second.settle();
+	push(w.host.chatContainer, first, new Spacer(1), second);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+});
+
+test("compact: a spacer beside a breaker still renders in order", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const note = new FakeCustomEntry("user");
+	const edit = new FakeTool("edit", "e", { path: "x.ts" });
+	edit.settle();
+	push(w.host.chatContainer, note, new Spacer(1), edit);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "user", "", "", "⏺ edit(e)", "  ⎿ result"]);
+});
+
+test("compact cache: clearing children prunes runningSince before an id is reused", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	w.setNow(1000);
+	push(w.host.chatContainer, bash("same", "pnpm test"));
+	void linesOf(w);
+	w.children.splice(0, w.children.length);
+	w.setNow(1500);
+	void linesOf(w);
+	const settled = read("companion");
+	settled.settle();
+	push(w.host.chatContainer, settled, bash("same", "pnpm test"));
+	w.setNow(2500);
+	void linesOf(w);
+	w.setNow(3501);
+	assert.equal(stripRow(linesOf(w)[2] ?? ""), "  ⎿  Bash(pnpm test)");
+});
+
+test("compact cache: clearing children prunes a stabilized group hint", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	w.setNow(1000);
+	push(w.host.chatContainer, read("a"), read("b"));
+	void linesOf(w);
+	w.children.splice(0, w.children.length);
+	w.setNow(1100);
+	void linesOf(w);
+	push(w.host.chatContainer, read("a"), new FakeTool("grep", "g", { pattern: "foo" }));
+	w.setNow(1200);
+	assert.equal(stripRow(linesOf(w)[2] ?? ""), `  ⎿  Grep("foo")`);
+});
+
+test("compact cache: same-count child replacement still prunes a stale runningSince entry", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const x = read("x");
+	push(w.host.chatContainer, x, bash("a", "make"));
+	linesOf(w);
+	w.host.chatContainer.children.splice(1, 1, read("b") as never);
+	w.setNow(2000);
+	linesOf(w);
+	w.host.chatContainer.children.splice(1, 1, bash("a", "make") as never);
+	w.setNow(3000);
+	linesOf(w);
+	w.setNow(4000);
+	assert.equal(linesOf(w).map(stripRow)[2], "  ⎿  Bash(make)");
+});
+
+test("hint stabilizer: a single active row does not pre-lock the multi-row hint", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	w.setNow(1000);
+	push(w.host.chatContainer, read("a"));
+	void linesOf(w);
+	push(w.host.chatContainer, new FakeTool("grep", "g", { pattern: "foo" }));
+	w.setNow(1200);
+	assert.equal(stripRow(linesOf(w)[2] ?? ""), `  ⎿  Grep("foo")`);
+});
+
 // ── expansion ────────────────────────────────────────────────────────────
 
 test("mouse: clicking the summary expands that group only; clicking the header folds it back", () => {
@@ -424,6 +615,21 @@ test("mouse: clicking the summary expands that group only; clicking the header f
 	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
 });
 
+test("mouse: a single collapsed row expands with a clickable collapse header and folds back", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const single = read("a");
+	single.settle();
+	push(w.host.chatContainer, single);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.deepEqual(collapsed, ["", "⏺ Read a.ts · 1 lines"]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "▾ Read a.ts (click to collapse)", "", "⏺ read(a)", "  ⎿ result"]);
+	assert.deepEqual(handleMouse(mouseEvent(1, 5)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
+});
+
 test("mouse: clicks inside an expanded group reach the original child with mapped coordinates", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
@@ -433,11 +639,12 @@ test("mouse: clicks inside an expanded group reach the original child with mappe
 	void linesOf(w);
 	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
 	handleMouse(mouseEvent(1, 2));
-	void linesOf(w);
-	handleMouse(mouseEvent(2, 4));
+	const expanded = linesOf(w);
+	assert.equal(stripRow(expanded[1] ?? ""), "▾ Read a.ts (click to collapse)");
+	handleMouse(mouseEvent(3, expanded.length));
 	const child = w.children[0] as unknown as FakeTool;
 	const forwarded = child.lastMouse as { y: number; height: number };
-	assert.equal(forwarded.y, 2);
+	assert.equal(forwarded.y, 1);
 	assert.equal(forwarded.height, 3);
 });
 
@@ -454,7 +661,8 @@ test("ctrl+o: host setToolsExpanded(true) opens everything; false collapses and 
 	assert.ok(linesOf(w).length > 2);
 	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, true);
 	const open = linesOf(w).map(stripRow);
-	assert.deepEqual(open, ["", "▾ Read 2 files (click to collapse)", "", "⏺ read(a)", "  ⎿ result", "", "⏺ read(b)", "  ⎿ result"]);
+	assert.deepEqual(open, ["", "⏺ read(a)", "  ⎿ result", "", "⏺ read(b)", "  ⎿ result"]);
+	assert.ok(!open.some((line) => line.includes("(click to collapse)")));
 	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, false);
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
 });
@@ -467,6 +675,30 @@ const metaTool = (label: string, meta: () => unknown): FakeCustomEntry => {
 	attachMirrorMeta(entry.customComponent!, meta as never);
 	return entry;
 };
+
+test("mirror: a single meta tool expands through its collapse header and folds back", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const entry = metaTool("native-read", () => ({
+		kind: "tool",
+		toolCallId: "ma",
+		toolName: "read",
+		args: { path: "a.ts" },
+		isPartial: false,
+		isError: false,
+		result: undefined,
+		hasImage: false,
+		expanded: false,
+	}));
+	push(w.host.chatContainer, entry);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.deepEqual(collapsed, ["", "⏺ Read a.ts"]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "▾ Read a.ts (click to collapse)", "", "native-read", "native-read"]);
+	assert.deepEqual(handleMouse(mouseEvent(1, 5)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
+});
 
 test("mirror: meta-annotated custom entries group like native tools", () => {
 	const w = world();
@@ -561,6 +793,18 @@ test("detailed: viewMode detailed renders natively; compact restores the groupin
 	push(w.host.chatContainer, t1, t2);
 	w.options.mode = "detailed";
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ read(a)", "  ⎿ result", "", "⏺ read(b)", "  ⎿ result"]);
+	w.options.mode = "compact";
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+});
+
+test("detailed: mirror entries also fall back to their native rows", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const first = metaTool("mirror-a", () => ({ kind: "tool", toolCallId: "ma", toolName: "read", args: { path: "a.ts" }, isPartial: false, isError: false, result: undefined, hasImage: false, expanded: false }));
+	const second = metaTool("mirror-b", () => ({ kind: "tool", toolCallId: "mb", toolName: "read", args: { path: "b.ts" }, isPartial: false, isError: false, result: undefined, hasImage: false, expanded: false }));
+	push(w.host.chatContainer, first, second);
+	w.options.mode = "detailed";
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "mirror-a", "mirror-a", "", "mirror-b", "mirror-b"]);
 	w.options.mode = "compact";
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
 });

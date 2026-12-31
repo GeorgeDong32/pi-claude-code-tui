@@ -1,12 +1,14 @@
-import { Container, truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Container, Spacer, truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
-import { CC_TAKEN_OVER, compactResultMetric, mcpDisplayName, type CCTheme } from "./cc-rows.ts";
+import { CC_TAKEN_OVER, compactResultMetric, imageBlockOf, mcpDisplayName, mcpServerName, type CCTheme } from "./cc-rows.ts";
 import { readMirrorMeta, type MirrorItemMeta } from "./cc-mirror-meta.ts";
 import { CC_WHITE, RESET } from "./cc-style.ts";
 import {
 	assistantTransparency,
 	classifyToolForCompact,
 	compactGroupPhrase,
+	compactLabel,
+	compactTarget,
 	compactHintText,
 	createGroupExpansionTracker,
 	createHintStabilizer,
@@ -107,7 +109,16 @@ const isAssistantLike = (component: unknown): component is AssistantLike =>
 	(component as AssistantLike).lastMessage!.role === "assistant" &&
 	Array.isArray((component as AssistantLike).lastMessage!.content);
 
-const mcpServerOf = (toolName: string, args: unknown): string | undefined => mcpDisplayName(toolName, args) ?? undefined;
+const mcpNamesOf = (toolName: string, args: unknown): { serverName: string | undefined; displayLabel: string | undefined } => ({
+	serverName: mcpServerName(toolName, args) ?? undefined,
+	displayLabel: mcpDisplayName(toolName, args) ?? undefined,
+});
+
+const isSpacerLike = (child: unknown): boolean => {
+	if (child instanceof Spacer) return true;
+	const ctor = (child as { constructor?: { name?: unknown } } | null | undefined)?.constructor;
+	return ctor?.name === "Spacer";
+};
 
 type LayoutEntry = { start: number; height: number; child: unknown } | { start: number; height: number; groupKey: string; collapsed: boolean };
 
@@ -117,7 +128,7 @@ interface ProjectionState {
 	tracker: GroupExpansionTracker;
 	hints: HintStabilizer;
 	runningSince: Map<string, number>;
-	groupCache: Map<string, { sig: string; lines: string[] }>;
+	groupCache: Map<string, { sig: string; lines: string[]; theme: CCTheme }>;
 	lastGlobal: boolean | undefined;
 	lastLayout: LayoutEntry[] | null;
 	lastWidth: number;
@@ -170,6 +181,7 @@ const dispatchToChild = (child: unknown, event: TuiMouseEvent): unknown => {
 
 const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number): CompactInputItem<unknown> => {
 	try {
+		if (isSpacerLike(child)) return { item: child, kind: "transparent", thinkingLike: false };
 		// The host wraps entry renderers in CustomEntryComponent; the mirror annotates the inner one.
 		const meta = readMirrorMeta((child as { customComponent?: unknown }).customComponent) ?? readMirrorMeta(child);
 		if (meta !== undefined) return mirrorNodeOf(meta, child, runningSince, now);
@@ -186,11 +198,12 @@ const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number):
 		const definition = child.toolDefinition as Record<PropertyKey, unknown> | undefined;
 		const taken = definition !== undefined && definition !== null && definition[CC_TAKEN_OVER] === true;
 		const isError = child.result?.isError === true;
-		const hasImage = Array.isArray(child.imageComponents) && child.imageComponents.length > 0;
+		const hasImage = (Array.isArray(child.imageComponents) && child.imageComponents.length > 0) || imageBlockOf(child.result) !== undefined;
 		const isPartial = child.isPartial !== false;
 		const classification = classifyToolForCompact({ toolName: child.toolName, args: child.args, isPartial, isError, hasImage, isTakenOverByCc: taken });
 		if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 		if (isPartial && !runningSince.has(child.toolCallId)) runningSince.set(child.toolCallId, now);
+		const mcpNames = mcpNamesOf(child.toolName, child.args);
 		const info: CompactToolInfo = {
 			toolCallId: child.toolCallId,
 			toolName: child.toolName,
@@ -200,7 +213,8 @@ const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number):
 			isError,
 			metric: isPartial ? undefined : compactResultMetric(child.toolName, child.result, child.result?.durationMs),
 			runningSince: runningSince.get(child.toolCallId),
-			serverName: mcpServerOf(child.toolName, child.args),
+			serverName: mcpNames.serverName,
+			displayLabel: mcpNames.displayLabel,
 		};
 		return { item: child, kind: "collapsible", category: classification.category, info };
 	} catch {
@@ -212,10 +226,11 @@ const mirrorNodeOf = (meta: MirrorItemMeta, child: unknown, runningSince: Map<st
 	if (meta.kind === "thinking") return meta.expanded ? { item: child, kind: "breaker" } : { item: child, kind: "transparent", thinkingLike: true };
 	const isError = meta.isError === true || meta.result?.isError === true;
 	const isPartial = meta.isPartial === true;
-	const hasImage = meta.hasImage === true;
+	const hasImage = meta.hasImage === true || imageBlockOf(meta.result) !== undefined;
 	const classification = classifyToolForCompact({ toolName: meta.toolName, args: meta.args, isPartial, isError, hasImage, isTakenOverByCc: true });
 	if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 	if (isPartial && !runningSince.has(meta.toolCallId)) runningSince.set(meta.toolCallId, now);
+	const mcpNames = mcpNamesOf(meta.toolName, meta.args);
 	const info: CompactToolInfo = {
 		toolCallId: meta.toolCallId,
 		toolName: meta.toolName,
@@ -225,7 +240,8 @@ const mirrorNodeOf = (meta: MirrorItemMeta, child: unknown, runningSince: Map<st
 		isError,
 		metric: isPartial ? undefined : compactResultMetric(meta.toolName, meta.result, undefined),
 		runningSince: runningSince.get(meta.toolCallId),
-		serverName: mcpServerOf(meta.toolName, meta.args),
+		serverName: mcpNames.serverName,
+		displayLabel: mcpNames.displayLabel,
 	};
 	return { item: child, kind: "collapsible", category: classification.category, info };
 };
@@ -293,25 +309,54 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 		}
 	};
 
+	const boundedSignaturePart = (value: string): string => {
+		if (value.length <= 96) return `${value.length}:${value}`;
+		let hash = 2166136261;
+		for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619) >>> 0;
+		return `${value.length}:${hash.toString(36)}:${value.slice(0, 48)}…${value.slice(-32)}`;
+	};
+
+	const infoSignature = (info: CompactToolInfo): string => {
+		const target = compactTarget(info);
+		return [
+			info.toolCallId,
+			info.toolName,
+			info.category,
+			info.isPartial ? "1" : "0",
+			info.isError ? "1" : "0",
+			info.metric ?? "",
+			info.serverName ?? "",
+			info.displayLabel ?? "",
+			compactLabel(info),
+			target.bare ? "bare" : "paren",
+			target.text,
+		]
+			.map(boundedSignaturePart)
+			.join("\u001f");
+	};
+
 	const collapsedLines = (state: ProjectionState, theme: CCTheme, seg: CompactSegment<unknown> & { kind: "group" }, width: number, now: number): string[] => {
 		const infos: CompactToolInfo[] = seg.tools.map((tool) => tool.info);
 		if (infos.length === 0) return [];
 		const active = infos.some((info) => info.isPartial);
 		let hint: string | undefined;
 		if (active) {
-			const latest = [...infos].reverse().find((info) => info.isPartial) ?? infos[infos.length - 1]!;
-			hint = state.hints.hint(seg.groupKey, compactHintText(latest, now), false, now);
+			if (infos.length >= 2) {
+				const latest = [...infos].reverse().find((info) => info.isPartial) ?? infos[infos.length - 1]!;
+				hint = state.hints.hint(seg.groupKey, compactHintText(latest, now), false, now);
+			}
 		} else {
 			state.hints.hint(seg.groupKey, undefined, true, now);
 		}
 		const partialBits = infos.map((info) => (info.isPartial ? "1" : "0")).join("");
 		const blink = active ? Math.floor(now / 600) : 0;
-		const sig = `${width}|${partialBits}|${blink}|${hint ?? ""}`;
+		const inputSig = infos.map(infoSignature).join("\u001e");
+		const sig = [String(width), partialBits, String(blink), hint ?? "", inputSig].map(boundedSignaturePart).join("\u001f");
 		const cached = state.groupCache.get(seg.groupKey);
-		if (cached !== undefined && cached.sig === sig) return cached.lines;
+		if (cached !== undefined && cached.theme === theme && cached.sig === sig) return cached.lines;
 		const body = infos.length === 1 ? [formatSingleCompactRow(theme, infos[0]!, width, now)] : formatGroupSummaryRows(theme, { items: infos, hint }, width, now);
 		const groupLines = ["", ...body];
-		state.groupCache.set(seg.groupKey, { sig, lines: groupLines });
+		state.groupCache.set(seg.groupKey, { sig, lines: groupLines, theme });
 		return groupLines;
 	};
 
@@ -328,6 +373,8 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 		const segments = partitionCompactItems(items);
 		const lines: string[] = [];
 		const layout: LayoutEntry[] = [];
+		const liveToolKeys = new Set<string>();
+		const liveGroupKeys = new Set<string>();
 		for (const seg of segments) {
 			if (seg.kind === "pass") {
 				const childLines = safeChildLines(seg.item, width);
@@ -335,10 +382,18 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 				for (const line of childLines) lines.push(line);
 				continue;
 			}
+			liveGroupKeys.add(seg.groupKey);
+			for (const tool of seg.tools) liveToolKeys.add(tool.info.toolCallId);
 			if (state.tracker.effective(seg.groupKey, global)) {
-				const infos: CompactToolInfo[] = seg.tools.map((tool) => tool.info);
-				if (seg.tools.length >= 2) {
-					const header = truncateToWidth(`${theme.fg("dim", "▾ ")}${CC_WHITE}${compactGroupPhrase(infos)}${theme.fg("dim", " (click to collapse)")}${RESET}`, Math.max(1, width), "…");
+				if (!global) {
+					const infos: CompactToolInfo[] = seg.tools.map((tool) => tool.info);
+					const heading = (() => {
+						if (infos.length !== 1) return compactGroupPhrase(infos);
+						const info = infos[0]!;
+						const target = compactTarget(info);
+						return `${compactLabel(info)}${target.bare ? ` ${target.text}` : `(${target.text})`}`;
+					})();
+					const header = truncateToWidth(`${theme.fg("dim", "▾ ")}${CC_WHITE}${heading}${theme.fg("dim", " (click to collapse)")}${RESET}`, Math.max(1, width), "…");
 					layout.push({ start: lines.length, height: 2, groupKey: seg.groupKey, collapsed: false });
 					lines.push("");
 					lines.push(header);
@@ -355,6 +410,13 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 			layout.push({ start: lines.length, height: groupLines.length, groupKey: seg.groupKey, collapsed: true });
 			for (const line of groupLines) lines.push(line);
 		}
+		if (state.runningSince.size > liveToolKeys.size) {
+			for (const key of Array.from(state.runningSince.keys())) if (!liveToolKeys.has(key)) state.runningSince.delete(key);
+		}
+		if (state.groupCache.size > liveGroupKeys.size) {
+			for (const key of Array.from(state.groupCache.keys())) if (!liveGroupKeys.has(key)) state.groupCache.delete(key);
+		}
+		state.hints.prune(liveGroupKeys);
 		state.lastLayout = layout;
 		state.lastWidth = width;
 		return lines;

@@ -19,8 +19,10 @@ partitionCompactItems([tool, hiddenThinking, tool]) // → one group; the thinki
 partitionCompactItems([tool, visibleTextAssistant, tool]) // → three passthroughs: hard boundary
 formatSingleCompactRow(theme, oneTool, 80, now) // → "⏺ Read src/a.ts · 120 lines": one line with the target
 formatGroupSummaryRows(theme, { items: [t1, t2] }, 80, now) // → ≤ 2 rows while active, exactly 1 when settled
+formatSingleCompactRow(theme, oneSlackMcpTool, 80, now) // → "⏺ slack - search(...)": the full server - tool label
+formatGroupSummaryRows(theme, { items: threeSlackMcpTools }, 80, now) // → "Queried slack 3 times": dedupe by the pure server name
 createGroupExpansionTracker() // → global expanded wins over any local toggle; locals die on a global flip
-createHintStabilizer(600) // → a hint younger than 600 ms keeps the previous one; settled drops it at once
+createHintStabilizer(600) // → a hint younger than 600 ms keeps the previous one; settled drops it at once; prune drops inactive keys
 compactHintText(bashRunning4s) // → "$ pnpm test (4s)"
 ```
 
@@ -44,7 +46,8 @@ the black box this mode exists to remove) — it renders the tool's own target
 and metric on one line. While the group is active the summary may add one `⎿`
 hint row; the hint may not flicker — a new activity younger than 600 ms keeps
 the previous hint, and once every tool settles the hint row disappears
-immediately. A bash running past two seconds shows its elapsed time.
+immediately. Pruning the stabilizer drops keys no live group owns; a kept key
+keeps its anti-flicker window. A bash running past two seconds shows its elapsed time.
 `ctrl+o` is the authority: while the host says globally expanded every group
 renders open no matter what was clicked, and local overrides do not survive
 a global flip, so leaving global expansion collapses everything.
@@ -58,7 +61,7 @@ sandwiched between collapsibles, inside a transparent run whose last item
 is hidden thinking and whose next item opens a group, or mid-run inside
 either shape — never by scanning the way production scans. Phrase text
 comes from a verb/noun table with the pluralization and capitalization the
-spec states, deduplicating the mcp servers a plan's tools name. The driver
+spec states, deduplicating the pure MCP server names a plan's tools carry; the full `server - tool` label is only the row label, never the dedupe key. The driver
 calls the real functions on plans of tools, assistant messages and spacers,
 renders the groups under an identity theme (rows are then plain strings,
 predicted as pi-tui's truncation of the exact row), and observes the
@@ -142,6 +145,8 @@ interface ToolNode {
 	command: string;
 	argsKind: ArgsKind;
 	server: 0 | 1 | 2;
+	mcpTool: 0 | 1;
+	omitServer: boolean;
 	metric: string | undefined;
 	runningSince: number | undefined;
 }
@@ -218,8 +223,12 @@ const FAMILY_ARGS: Readonly<Record<ToolFamily, unknown>> = {
 	thirdparty: {},
 };
 
-const MCP_SERVER = "exa - web_search_exa";
-const SERVERS: readonly string[] = [MCP_SERVER, "ghub - issues", "docs - fetch"];
+const MCP_SERVERS: readonly string[] = ["slack", "github", "docs"];
+const MCP_TOOLS: ReadonlyArray<readonly [string, string]> = [
+	["search", "read_thread"],
+	["list_issues", "get_repo"],
+	["fetch", "search_docs"],
+];
 const DEFAULT_COMMAND = "pnpm test";
 
 // The args-shape probes: every shape a host may hand the engine, including the ones that must not throw.
@@ -238,7 +247,11 @@ const argsOf = (family: ToolFamily, shape: ToolNode): unknown =>
 			? { command: shape.command }
 			: FAMILY_ARGS[family]
 		: ARGS_PROBES[shape.argsKind];
-const serverNameOf = (family: ToolFamily, shape: ToolNode): string | undefined => (family === "mcp" ? SERVERS[shape.server] : undefined);
+const serverNameOf = (family: ToolFamily, shape: ToolNode): string | undefined => (family === "mcp" ? MCP_SERVERS[shape.server] : undefined);
+const mcpDisplayNameOf = (shape: ToolNode): string => `${MCP_SERVERS[shape.server]} - ${MCP_TOOLS[shape.server]![shape.mcpTool]!}`;
+const toolNameOf = (family: ToolFamily, shape: ToolNode): string =>
+	family === "mcp" ? `mcp__${MCP_SERVERS[shape.server]}__${MCP_TOOLS[shape.server]![shape.mcpTool]!}` : FAMILY_NAME[family]!;
+const displayLabelOf = (family: ToolFamily, shape: ToolNode): string | undefined => (family === "mcp" ? mcpDisplayNameOf(shape) : undefined);
 
 // The model's classification tables, read straight off spec §3.1.
 const NEVER_FOLD = new Set(["edit", "write", "notebook_edit", "ask_user_question"]);
@@ -294,7 +307,7 @@ const modelArgsCommand = (args: unknown): string =>
 	args !== null && typeof args === "object" && typeof (args as { command?: unknown }).command === "string" ? (args as { command: string }).command : "";
 
 const modelClassify = (family: ToolFamily, shape: ToolNode): { fold: boolean; category: CompactCategory | undefined } => {
-	const name = FAMILY_NAME[family]!;
+	const name = toolNameOf(family, shape);
 	if (shape.isError || shape.hasImage || !shape.taken) return { fold: false, category: undefined };
 	if (NEVER_FOLD.has(name) || (name === "subagent" || name === "subagents" || name.startsWith("subagent_"))) return { fold: false, category: undefined };
 	if (family === "mcp") return { fold: true, category: "mcp" };
@@ -398,6 +411,7 @@ interface InfoLike {
 	isPartial: boolean;
 	toolName: string;
 	serverName: string | undefined;
+	displayLabel: string | undefined;
 }
 
 const modelPhrase = (items: readonly InfoLike[]): string => {
@@ -422,9 +436,9 @@ const modelPhrase = (items: readonly InfoLike[]): string => {
 };
 
 // The model's label and target, per the spec's single-row examples.
-const MODEL_LABEL: Readonly<Record<string, string>> = { obs_recall: "Recall Observation" };
-const modelLabel = (toolName: string, serverName: string | undefined): string => {
-	if (serverName !== undefined) return serverName;
+const MODEL_LABEL: Readonly<Record<string, string>> = { obs_recall: "Recall Observation", session_recall: "Recall Session" };
+const modelLabel = (toolName: string, displayLabel: string | undefined): string => {
+	if (displayLabel !== undefined) return displayLabel;
 	const base = MODEL_LABEL[toolName] ?? toolName;
 	return base.charAt(0).toUpperCase() + base.slice(1);
 };
@@ -450,6 +464,17 @@ const modelTargetText = (name: string, args: unknown, command: string): { bare: 
 		const first = command.split("\n")[0] ?? "";
 		return { bare: false, text: command.includes("\n") ? `${first} …` : first };
 	}
+	if (name === "obs_recall") {
+		const idRaw = str("id") || "obs_?";
+		const id = idRaw.length <= 16 ? idRaw : idRaw.slice(0, 16);
+		const offset = typeof rec.offset === "number" && rec.offset > 0 ? `+${(rec.offset / 1024).toFixed(1)}KB` : "start";
+		return { bare: false, text: `${id} · ${offset}` };
+	}
+	if (name === "session_recall") {
+		const query = str("query").replace(/\s+/g, " ").trim();
+		const shortQuery = query.length > 40 ? `${query.slice(0, 39)}…` : query;
+		return { bare: false, text: [shortQuery, str("since") ? `since ${str("since")}` : ""].filter(Boolean).join(" · ") };
+	}
 	return { bare: false, text: modelSummary(args) };
 };
 
@@ -461,16 +486,16 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 		const node = plan.nodes[segment.memberNodes[0]!]!;
 		const info: InfoLike =
 			node.t === "tool"
-				? { category: modelClassify(node.family, node.shape).category ?? "other", isPartial: node.shape.isPartial, toolName: FAMILY_NAME[node.family]!, serverName: serverNameOf(node.family, node.shape) }
-				: { category: "other", isPartial: false, toolName: "read", serverName: undefined };
+				? { category: modelClassify(node.family, node.shape).category ?? "other", isPartial: node.shape.isPartial, toolName: toolNameOf(node.family, node.shape), serverName: serverNameOf(node.family, node.shape), displayLabel: displayLabelOf(node.family, node.shape) }
+				: { category: "other", isPartial: false, toolName: "read", serverName: undefined, displayLabel: undefined };
 		const family = node.t === "tool" ? node.family : "read";
-		const shape: ToolNode = node.t === "tool" ? node.shape : { isError: false, hasImage: false, taken: true, isPartial: false, command: DEFAULT_COMMAND, argsKind: "default", server: 0, metric: undefined, runningSince: undefined };
+		const shape: ToolNode = node.t === "tool" ? node.shape : { isError: false, hasImage: false, taken: true, isPartial: false, command: DEFAULT_COMMAND, argsKind: "default", server: 0, mcpTool: 0, omitServer: false, metric: undefined, runningSince: undefined };
 		const args = node.t === "tool" ? argsOf(node.family, node.shape) : FAMILY_ARGS.read;
 		const cmd = family === "bash" || family === "powershell" ? modelArgsCommand(args) : shape.command;
-		const target = modelTargetText(FAMILY_NAME[family]!, args, cmd);
+		const target = modelTargetText(toolNameOf(family, shape), args, cmd);
 		const tgt = target.bare ? ` ${target.text}` : `(${target.text})`;
 		const metric = shape.metric ? ` · ${shape.metric}` : "";
-		const head = info.isPartial ? `${blinkGlyphModel(plan.now)} ${modelLabel(info.toolName, info.serverName)}` : `⏺ ${modelLabel(info.toolName, info.serverName)}`;
+		const head = info.isPartial ? `${blinkGlyphModel(plan.now)} ${modelLabel(info.toolName, info.displayLabel)}` : `⏺ ${modelLabel(info.toolName, info.displayLabel)}`;
 		return [truncateToWidth(`${head}${tgt}${metric}`, width, "…")];
 	}
 	const infos: InfoLike[] = segment.memberNodes.flatMap((idx) => {
@@ -480,8 +505,9 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 			{
 				category: modelClassify(node.family, node.shape).category ?? "other",
 				isPartial: node.shape.isPartial,
-				toolName: FAMILY_NAME[node.family]!,
+				toolName: toolNameOf(node.family, node.shape),
 				serverName: serverNameOf(node.family, node.shape),
+				displayLabel: displayLabelOf(node.family, node.shape),
 			},
 		];
 	});
@@ -496,14 +522,15 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 
 const productionInfo = (family: ToolFamily, shape: ToolNode, id: string): CompactToolInfo => ({
 	toolCallId: id,
-	toolName: FAMILY_NAME[family]!,
+	toolName: toolNameOf(family, shape),
 	args: argsOf(family, shape),
 	category: modelClassify(family, shape).category ?? "other",
 	isPartial: shape.isPartial,
 	isError: shape.isError,
 	metric: shape.metric,
 	runningSince: shape.runningSince,
-	serverName: serverNameOf(family, shape),
+	serverName: family === "mcp" && shape.omitServer ? undefined : serverNameOf(family, shape),
+	displayLabel: displayLabelOf(family, shape),
 });
 
 const toInputItems = (nodes: readonly Node[]): CompactInputItem<unknown>[] =>
@@ -522,7 +549,7 @@ const toInputItems = (nodes: readonly Node[]): CompactInputItem<unknown>[] =>
 			};
 		}
 		const c = classifyToolForCompact({
-			toolName: FAMILY_NAME[node.family]!,
+			toolName: toolNameOf(node.family, node.shape),
 			args: argsOf(node.family, node.shape),
 			isPartial: node.shape.isPartial,
 			isError: node.shape.isError,
@@ -577,7 +604,7 @@ const runPlan = (plan: History): PlanView => {
 	const items = toInputItems(plan.nodes);
 	const classify = plan.nodes.map((node) => {
 		if (node.t !== "tool") return { fold: false, category: undefined };
-		const c = classifyToolForCompact({ toolName: FAMILY_NAME[node.family]!, args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isError: node.shape.isError, hasImage: node.shape.hasImage, isTakenOverByCc: node.shape.taken });
+		const c = classifyToolForCompact({ toolName: toolNameOf(node.family, node.shape), args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isError: node.shape.isError, hasImage: node.shape.hasImage, isTakenOverByCc: node.shape.taken });
 		return { fold: c.kind === "collapsible", category: c.kind === "collapsible" ? c.category : undefined };
 	});
 	const view: SegView[] = [];
@@ -661,6 +688,8 @@ const toolShapeArb: fc.Arbitrary<ToolNode> = fc.record({
 	command: commandArb,
 	argsKind: fc.constantFrom<ArgsKind>("default", "missing", "null", "num", "arr", "objval", "pair78", "pair100"),
 	server: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+	mcpTool: fc.constantFrom<0 | 1>(0, 1),
+	omitServer: fc.boolean(),
 	metric: fc.option(fc.constantFrom("120 lines", "12 matches", "1.8s"), { nil: undefined }),
 	runningSince: fc.option(fc.constantFrom(0, 1000), { nil: undefined }),
 });
@@ -690,7 +719,7 @@ const defaultCommandOf = (family: ToolFamily): string => {
 const tool = (family: ToolFamily, shape: Partial<ToolNode> = {}): Node => ({
 	t: "tool",
 	family,
-	shape: { isError: false, hasImage: false, taken: true, isPartial: false, command: defaultCommandOf(family), argsKind: "default", server: 0, metric: undefined, runningSince: undefined, ...shape },
+	shape: { isError: false, hasImage: false, taken: true, isPartial: false, command: defaultCommandOf(family), argsKind: "default", server: 0, mcpTool: 0, omitServer: false, metric: undefined, runningSince: undefined, ...shape },
 });
 const assistant = (thinking: AssistantNode["thinking"] = "hidden", text = false, indicator: AssistantNode["indicator"] = "none"): Node => ({
 	t: "assistant",
@@ -711,6 +740,7 @@ const nodeConstructed: NonNullable<GeneratedHistories<History>["constructed"]> =
 	{ name: "a third-party tool pops", enters: ["third-party pops"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("thirdparty", { taken: false })) },
 	{ name: "every never-fold name stays out", enters: ["standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("edit"), tool("write"), tool("notebookEdit"), tool("subagent"), tool("subagentStatus"), tool("ask")) },
 	{ name: "an mcp pair", enters: ["mcp group"], build: (): History => nodeHistory(200, 0, undefined, tool("mcp"), tool("mcp")) },
+	{ name: "three tools on one mcp server", enters: ["mcp group", "mcp same server"], build: (): History => nodeHistory(200, 0, undefined, tool("mcp", { server: 0, mcpTool: 0, omitServer: true }), tool("mcp", { server: 0, mcpTool: 1, omitServer: true }), tool("mcp", { server: 0, mcpTool: 0 })) },
 	{ name: "bash shapes", enters: ["bash group", "bash pure read", "bash pure search", "bash pure list", "bash chained"], build: (): History => nodeHistory(200, 0, undefined, tool("bash", { command: "pnpm test" }), tool("bash", { command: "cat a.txt" }), tool("bash", { command: "rg needle" }), tool("bash", { command: "ls src" }), tool("bash", { command: "cat a | wc" })) },
 	{ name: "an empty assistant between tools", enters: ["empty assistant absorbed"], build: (): History => nodeHistory(80, 0, undefined, tool("read"), assistant("none"), tool("read")) },
 	{ name: "a visible answer splits", enters: ["visible text splits"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), assistant("hidden", true), tool("grep")) },
@@ -753,6 +783,7 @@ const NODE_STATES: readonly string[] = [
 	"image pops",
 	"third-party pops",
 	"mcp group",
+	"mcp same server",
 	"bash group",
 	"bash pure read",
 	"bash pure search",
@@ -862,6 +893,20 @@ const reachOf = (plan: History): string[] => {
 	});
 	if (mcpServers.size === 2) reached.add("mcp two servers");
 	if (mcpServers.size >= 3) reached.add("mcp three servers");
+	for (const seg of model.segments) {
+		if (seg.kind !== "group") continue;
+		const groupServers = new Set<string>();
+		let mcpCount = 0;
+		for (const idx of seg.memberNodes) {
+			const node = plan.nodes[idx]!;
+			if (node.t === "tool" && node.family === "mcp") {
+				mcpCount++;
+				const server = serverNameOf(node.family, node.shape);
+				if (server !== undefined) groupServers.add(server);
+			}
+		}
+		if (mcpCount >= 2 && groupServers.size === 1) reached.add("mcp same server");
+	}
 	return [...reached];
 };
 
@@ -1366,12 +1411,9 @@ oracleProperty<History, { kinds: Array<{ kind: string; thinkingLike: boolean }>;
 
 // CG-07: hint behavior ------------------------------------------------------------------------------
 
-interface HintOp {
-	key: number;
-	candidate: string | undefined;
-	settled: boolean;
-	dt: number;
-}
+type HintOp =
+	| { kind: "hint"; key: 0 | 1; candidate: string | undefined; settled: boolean; dt: number }
+	| { kind: "prune"; active: readonly (0 | 1)[]; probeKey: 0 | 1; probeCandidate: string; dt: number };
 interface HintHistory {
 	minMs: number;
 	ops: readonly HintOp[];
@@ -1383,12 +1425,28 @@ interface HintHistory {
 const hintHistoryArb: fc.Arbitrary<HintHistory> = fc.record({
 	minMs: fc.constant(600),
 	ops: fc.array(
-		fc.record({
-			key: fc.constantFrom(0, 1),
-			candidate: fc.option(fc.constantFrom("Read a.ts", "Grep(\"p\")", "$ make (3s)"), { nil: undefined }),
-			settled: fc.boolean(),
-			dt: fc.constantFrom(0, 50, 100, 300, 600, 700, 900),
-		}),
+		fc.oneof(
+			{
+				arbitrary: fc.record({
+					kind: fc.constant("hint" as const),
+					key: fc.constantFrom<0 | 1>(0, 1),
+					candidate: fc.option(fc.constantFrom("Read a.ts", "Grep(\"p\")", "$ make (3s)"), { nil: undefined }),
+					settled: fc.boolean(),
+					dt: fc.constantFrom(0, 50, 100, 300, 600, 700, 900),
+				}),
+				weight: 8,
+			},
+			{
+				arbitrary: fc.record({
+					kind: fc.constant("prune" as const),
+					active: fc.array(fc.constantFrom<0 | 1>(0, 1), { maxLength: 2 }),
+					probeKey: fc.constantFrom<0 | 1>(0, 1),
+					probeCandidate: fc.constantFrom("After prune", "Next hint"),
+					dt: fc.constantFrom(0, 50, 100, 300, 600, 700, 900),
+				}),
+				weight: 1,
+			},
+		),
 		{ maxLength: 8 },
 	),
 	bashCommand: fc.constantFrom("pnpm test", "make all", "cat a | wc"),
@@ -1398,7 +1456,7 @@ const hintHistoryArb: fc.Arbitrary<HintHistory> = fc.record({
 });
 
 const modelHintText = (info: CompactToolInfo, now: number): string => {
-	const label = modelLabel(info.toolName, info.serverName);
+	const label = modelLabel(info.toolName, info.displayLabel);
 	const command = typeof (info.args as { command?: unknown })?.command === "string" ? (info.args as { command: string }).command : "";
 	const target = modelTargetText(info.toolName, info.args, command);
 	const tgt = target.bare ? ` ${target.text}` : `(${target.text})`;
@@ -1411,13 +1469,13 @@ const modelHintText = (info: CompactToolInfo, now: number): string => {
 	return `${label}${tgt}`;
 };
 
-oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string; readText: string; settledText: string }>({
+oracleProperty<HintHistory, { hints: Array<string | undefined>; pruneErrors: Array<string | null>; bashText: string; readText: string; settledText: string }>({
 	id: "cg-07-hint",
 	// The hint conditions are pure boolean work: any extra site evaluation beyond the model's is a mutant, not a slower path.
 	work: { ratio: 1 },
 	law: {
 		statement:
-			"The ⎿ hint names the current activity — a bash running past two seconds shows its elapsed time — and the stabilizer keeps the previous hint while a new one is younger than the minimum display time, adopts it once the time is up, and drops the hint row as soon as every tool in the group has settled.",
+			"The ⎿ hint names the current activity — a bash running past two seconds shows its elapsed time — and the stabilizer keeps the previous hint while a new one is younger than the minimum display time, adopts it once the time is up, and drops the hint row as soon as every tool in the group has settled; pruning drops inactive group keys while active keys keep their windows.",
 		authority: "Spec §3.3 anti-flicker rule (MIN_HINT_DISPLAY_MS = 600, slow bash at 2000 ms) and AC-08, approved in specs/2026-12-31-cctui-compact-mode.md.",
 		limits: "Which candidate the projection picks (newest running, else newest settled) is the caller's rule; the stabilizer judges the candidate it is handed.",
 	},
@@ -1426,38 +1484,48 @@ oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string
 		runs: 100,
 		fixedSeeds: [7, 13],
 			constructed: [
-				{ name: "switch inside the window", enters: ["young candidate keeps old hint"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { key: 0, candidate: "Grep(\"p\")", settled: false, dt: 100 }] }) },
-				{ name: "switch after the window", enters: ["aged candidate adopts"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { key: 0, candidate: "Grep(\"p\")", settled: false, dt: 700 }] }) },
-				{ name: "settle drops at once", enters: ["settled drops immediately"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { key: 0, candidate: "Read a.ts", settled: true, dt: 50 }] }) },
-				{ name: "a slow bash", enters: ["slow bash shows elapsed"], build: (base: HintHistory): HintHistory => ({ ...base, elapsed: 4000 }) },
-				{ name: "a bash at exactly two seconds", enters: ["fast bash hides elapsed"], build: (base: HintHistory): HintHistory => ({ ...base, elapsed: 2000 }) },
-				{ name: "a settled bash with a stale runningSince", enters: ["stale runningSince settled bash"], build: (base: HintHistory): HintHistory => ({ ...base, settledElapsed: 4000 }) },
+				{ name: "switch inside the window", enters: ["young candidate keeps old hint"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ kind: "hint", key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { kind: "hint", key: 0, candidate: "Grep(\"p\")", settled: false, dt: 100 }] }) },
+				{ name: "switch after the window", enters: ["aged candidate adopts"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ kind: "hint", key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { kind: "hint", key: 0, candidate: "Grep(\"p\")", settled: false, dt: 700 }] }) },
+				{ name: "settle drops at once", enters: ["settled drops immediately"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ kind: "hint", key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { kind: "hint", key: 0, candidate: "Read a.ts", settled: true, dt: 50 }] }) },
+				{ name: "prune drops an inactive hint", enters: ["prune drops inactive key"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ kind: "hint", key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { kind: "prune", active: [1], probeKey: 0, probeCandidate: "After prune", dt: 100 }] }) },
+				{ name: "prune keeps an active hint", enters: ["prune keeps active key"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [{ kind: "hint", key: 0, candidate: "Read a.ts", settled: false, dt: 0 }, { kind: "prune", active: [0], probeKey: 0, probeCandidate: "After prune", dt: 100 }] }) },
+				{ name: "a slow bash", enters: ["slow bash shows elapsed"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [], elapsed: 4000 }) },
+				{ name: "a bash at exactly two seconds", enters: ["fast bash hides elapsed"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [], elapsed: 2000 }) },
+				{ name: "a settled bash with a stale runningSince", enters: ["stale runningSince settled bash"], build: (base: HintHistory): HintHistory => ({ ...base, ops: [], settledElapsed: 4000 }) },
 			],
-			states: ["young candidate keeps old hint", "aged candidate adopts", "settled drops immediately", "slow bash shows elapsed", "fast bash hides elapsed", "stale runningSince settled bash"],
+			states: ["young candidate keeps old hint", "aged candidate adopts", "settled drops immediately", "slow bash shows elapsed", "fast bash hides elapsed", "stale runningSince settled bash", "prune drops inactive key", "prune keeps active key"],
 		},
 	reached: (plan: HintHistory): string[] => {
 		const reached = new Set<string>();
 		let clock = 0;
 		let current: string | undefined = undefined;
 		let shownAt = 0;
+		const noteCandidate = (candidate: string): void => {
+			if (current === undefined) {
+				current = candidate;
+				shownAt = clock;
+				return;
+			}
+			if (current !== candidate) {
+				if (clock - shownAt < plan.minMs) reached.add("young candidate keeps old hint");
+				else reached.add("aged candidate adopts");
+				current = clock - shownAt < plan.minMs ? current : candidate;
+				shownAt = clock - shownAt < plan.minMs ? shownAt : clock;
+			}
+		};
 		for (const op of plan.ops) {
 			clock += op.dt;
+			if (op.kind === "prune") {
+				reached.add(op.active.includes(op.probeKey) ? "prune keeps active key" : "prune drops inactive key");
+				noteCandidate(op.probeCandidate);
+				continue;
+			}
 			if (op.settled || op.candidate === undefined) {
 				reached.add("settled drops immediately");
 				current = undefined;
 				continue;
 			}
-			if (current === undefined) {
-				current = op.candidate;
-				shownAt = clock;
-				continue;
-			}
-			if (current !== op.candidate) {
-				if (clock - shownAt < plan.minMs) reached.add("young candidate keeps old hint");
-				else reached.add("aged candidate adopts");
-				current = clock - shownAt < plan.minMs ? current : op.candidate;
-				shownAt = clock - shownAt < plan.minMs ? shownAt : clock;
-			}
+			noteCandidate(op.candidate);
 		}
 		if (plan.elapsed > 2000) reached.add("slow bash shows elapsed");
 		else reached.add("fast bash hides elapsed");
@@ -1466,43 +1534,47 @@ oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string
 	},
 	model: (plan: HintHistory) => {
 		const hints: Array<string | undefined> = [];
-		const state = new Map<number, { hint: string; shownAt: number }>();
+		const state = new Map<0 | 1, { hint: string; shownAt: number }>();
 		let clock = 0;
-		for (const op of plan.ops) {
-			clock += op.dt;
-			const key = op.key;
-			if (op.settled || op.candidate === undefined) {
+		const offer = (key: 0 | 1, candidate: string | undefined, settled: boolean): void => {
+			if (settled || candidate === undefined) {
 				state.delete(key);
 				hints.push(undefined);
-				continue;
+				return;
 			}
 			const cur = state.get(key);
 			if (cur === undefined) {
-				state.set(key, { hint: op.candidate!, shownAt: clock });
-				hints.push(op.candidate!);
-				continue;
+				state.set(key, { hint: candidate, shownAt: clock });
+				hints.push(candidate);
+				return;
 			}
-			if (cur.hint === op.candidate) {
+			if (cur.hint === candidate || clock - cur.shownAt < plan.minMs) {
 				hints.push(cur.hint);
+				return;
+			}
+			state.set(key, { hint: candidate, shownAt: clock });
+			hints.push(candidate);
+		};
+		for (const op of plan.ops) {
+			clock += op.dt;
+			if (op.kind === "prune") {
+				for (const key of Array.from(state.keys())) if (!op.active.includes(key)) state.delete(key);
+				offer(op.probeKey, op.probeCandidate, false);
 				continue;
 			}
-			if (clock - cur.shownAt < plan.minMs) {
-				hints.push(cur.hint);
-				continue;
-			}
-			state.set(key, { hint: op.candidate!, shownAt: clock });
-			hints.push(op.candidate!);
+			offer(op.key, op.candidate, op.settled);
 		}
 		const now = 5000;
 		const bashText = modelHintText({ toolCallId: "b", toolName: "bash", args: { command: plan.bashCommand }, category: "bash", isPartial: true, isError: false, runningSince: now - plan.elapsed }, now);
 		const readText = modelHintText({ toolCallId: "r", toolName: "read", args: { path: plan.readPath }, category: "read", isPartial: true, isError: false }, now);
 		const settledText = modelHintText({ toolCallId: "sb", toolName: "bash", args: { command: plan.bashCommand }, category: "bash", isPartial: false, isError: false, runningSince: now - plan.settledElapsed }, now);
-		return { hints, bashText, readText, settledText };
+		return { hints, pruneErrors: plan.ops.filter((op) => op.kind === "prune").map(() => null), bashText, readText, settledText };
 	},
 	driver: (plan: HintHistory, observe) => {
 		const stab = createHintStabilizer(plan.minMs);
 		let clock = 0;
 		const hints: Array<string | undefined> = [];
+		const pruneErrors: Array<string | null> = [];
 		const safe = (fn: () => string | undefined): string | undefined => {
 			try {
 				return fn();
@@ -1512,6 +1584,18 @@ oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string
 		};
 		for (const op of plan.ops) {
 			clock += op.dt;
+			if (op.kind === "prune") {
+				try {
+					const prunable = stab as unknown as { prune?: (activeKeys: ReadonlySet<string>) => void };
+					if (typeof prunable.prune !== "function") throw new Error("prune missing");
+					prunable.prune(new Set(op.active.map((key) => `g${key}`)));
+					pruneErrors.push(null);
+				} catch (error) {
+					pruneErrors.push(String((error as Error)?.message ?? error));
+				}
+				hints.push(safe(() => stab.hint(`g${op.probeKey}`, op.probeCandidate, false, clock)));
+				continue;
+			}
 			hints.push(safe(() => stab.hint(`g${op.key}`, op.candidate, op.settled, clock)));
 		}
 		const now = 5000;
@@ -1519,13 +1603,16 @@ oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string
 		const readText = safe(() => compactHintText({ toolCallId: "r", toolName: "read", args: { path: plan.readPath }, category: "read", isPartial: true, isError: false }, now));
 		const settledText = safe(() => compactHintText({ toolCallId: "sb", toolName: "bash", args: { command: plan.bashCommand }, category: "bash", isPartial: false, isError: false, runningSince: now - plan.settledElapsed }, now));
 		observe("hints", hints);
+		observe("pruneErrors", pruneErrors);
 		observe("texts", { bashText, readText, settledText });
 	},
 	check: (plan, obs, expected) => {
 		const hints = obs.find((o) => o.checkpoint === "hints")?.value as Array<string | undefined> | undefined;
 		const texts = obs.find((o) => o.checkpoint === "texts")?.value as { bashText: string; readText: string; settledText: string } | undefined;
+		const pruneErrors = obs.find((o) => o.checkpoint === "pruneErrors")?.value as Array<string | null> | undefined;
 		return (
 			differs("hints", "cg-07", hints, expected.hints, "stabilized hints disagree with the anti-flicker model")
+			?? differs("pruneErrors", "cg-07", pruneErrors, expected.pruneErrors, "prune reported an error or dropped the wrong keys")
 			?? differs("texts", "cg-07", texts?.bashText, expected.bashText, "slow-bash hint text disagrees with the model")
 			?? differs("texts", "cg-07", texts?.readText, expected.readText, "read hint text disagrees with the model")
 			?? differs("texts", "cg-07", texts?.settledText, expected.settledText, "settled-bash hint text disagrees with the model")
@@ -1551,9 +1638,11 @@ oracleProperty<HintHistory, { hints: Array<string | undefined>; bashText: string
 				const hints: Array<string | undefined> = [];
 				for (const op of plan.ops) {
 					clock += op.dt;
+					if (op.kind !== "hint") continue;
 					hints.push(stab.hint(`g${op.key}`, op.candidate, op.settled, clock));
 				}
 				observe("hints", hints);
+				observe("pruneErrors", []);
 			},
 		},
 	],

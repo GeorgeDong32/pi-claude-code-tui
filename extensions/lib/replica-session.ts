@@ -282,6 +282,10 @@ export class ReplicaSession {
 		return this.viewModePref;
 	}
 
+	effectiveViewMode(): ViewMode {
+		return this.toolRowsEnabled ? this.viewModePref : "detailed";
+	}
+
 	setViewMode(args: string, _ctx: unknown): string {
 		const a = args.trim().toLowerCase();
 		if (a !== "compact" && a !== "detailed") {
@@ -595,6 +599,7 @@ export class ReplicaSession {
 			savePrefs({ toolRows: undefined }, this.deps.prefsPath);
 			const owner = this.externalToolOwner();
 			this.toolRowsEnabled = !owner;
+			this.requestRender();
 			if (owner) return `CC tool rows auto-off — tools owned by ${owner} (run /claude-tools on to override)`;
 			return "CC tool rows auto-on — no other owner detected";
 		}
@@ -602,6 +607,7 @@ export class ReplicaSession {
 		this.toolRowsPref = next;
 		this.toolRowsEnabled = next;
 		savePrefs({ toolRows: next }, this.deps.prefsPath);
+		this.requestRender();
 		return next
 			? "CC tool rows on — every new tool call renders as CC rows (other renderers yield; execute untouched)"
 			: "CC tool rows off — new tool calls render stock (another TUI extension, if any, takes over immediately)";

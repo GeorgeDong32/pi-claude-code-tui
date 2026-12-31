@@ -32,6 +32,16 @@ export const compactResultMetric = (toolName: string, result: unknown, durationM
 		const lines = countResultLines(result);
 		return lines > 0 ? `${lines} lines` : "done";
 	}
+	if (toolName === "obs_recall") {
+		const prefix = obsRecallPrefix(result);
+		if (prefix !== null) {
+			const structured = parseObsDetails((result as { details?: unknown } | null | undefined)?.details);
+			if (structured !== null) return `${structured.lines} lines`;
+			const text = textOfResult(result);
+			const bodyLines = countLinesBetween(text, prefix.bodyStart, trimmedEndIndex(text));
+			return bodyLines > 0 ? `${bodyLines} lines` : undefined;
+		}
+	}
 	const lines = countResultLines(result);
 	if (lines <= 0) return undefined;
 	if (toolName === "grep" || toolName === "web_search" || toolName === "tool_search") return `${lines} matches`;
@@ -515,6 +525,13 @@ export const mcpDisplayName = (name: string, args?: unknown): string | null => {
 	return null;
 };
 
+export const mcpServerName = (name: string, args?: unknown): string | null => {
+	const display = mcpDisplayName(name, args);
+	if (display === null) return null;
+	const separator = display.indexOf(" - ");
+	return separator < 0 ? null : display.slice(0, separator);
+};
+
 export const mcpArgsSummary = (args: unknown): string => {
 	if (args == null || typeof args !== "object" || Array.isArray(args)) return "";
 	const pairs = Object.entries(args as Record<string, unknown>)
@@ -740,10 +757,9 @@ export function createCcToolResolver<R extends ResolverRenderer>(
 			);
 		};
 		return {
-			// The fold marker rides the call slot: a tool whose call row stays with the
-			// third-party renderer (auto yield) must never fold; forced subagents keep
-			// their own call row and stay standalone via the subagent name rule instead.
-			[CC_TAKEN_OVER]: plan.call === "cc" ? (true as const) : undefined,
+			// Folding replaces the whole tool card: both the call and result rows must be CC-owned.
+			// A third-party renderResult-only customization otherwise disappears inside the compact row.
+			[CC_TAKEN_OVER]: plan.call === "cc" && plan.result === "cc" ? (true as const) : undefined,
 			renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
 			renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
 			renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,

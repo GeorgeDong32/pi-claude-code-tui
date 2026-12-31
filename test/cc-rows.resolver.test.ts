@@ -75,7 +75,7 @@ test("resolver: active — a non-builtin tool with a native renderer yields in a
 	const forced = makeResolver({ phase: "active", toolRowsEnabled: true, forced: true }).resolve("subagent", () => orig)!;
 	assert.equal(typeof forced.renderCall, "function", "forced: cc call");
 	assert.equal(forced.renderResult, orig.renderResult, "forced: subagent result stays native (keepsOwnResultInForceMode)");
-	assert.equal(markerOf(forced), true, "forced: call is ours, marker on");
+	assert.equal(markerOf(forced), undefined, "forced: the result row stays third-party, so the tool must not fold");
 });
 
 test("resolver: active — an auto-yielded third-party renderer keeps its rows without the fold marker", () => {
@@ -84,6 +84,14 @@ test("resolver: active — an auto-yielded third-party renderer keeps its rows w
 	assert.equal(markerOf(out), undefined, "no fold marker on a yielded renderer");
 	assert.equal(out.renderCall, orig.renderCall, "call delegates to the third-party renderer");
 	assert.equal(out.renderResult, orig.renderResult, "result delegates to the third-party renderer");
+});
+
+test("resolver: active — a third-party renderer customizing only renderResult never carries the fold marker", () => {
+	const resultOnly: Renderer = { renderResult: () => ({ render: () => ["custom result"] }) };
+	const out = makeResolver({ phase: "active", toolRowsEnabled: true, forced: false }).resolve("custom_party_tool", () => resultOnly)!;
+	assert.equal(typeof out.renderCall, "function", "the missing call row still falls back to CC");
+	assert.equal(out.renderResult, resultOnly.renderResult, "the custom result row is preserved");
+	assert.equal(markerOf(out), undefined, "call-only CC ownership is not enough to fold the result away");
 });
 
 test("resolver: active — forced mode keeps every pi-subagents tool's own result row and takes its call row", () => {
