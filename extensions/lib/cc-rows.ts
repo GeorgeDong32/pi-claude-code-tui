@@ -3,8 +3,42 @@ import { CC_WHITE, expandKeyHint, GUTTER, RESET } from "./cc-style.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { formatCcFileSize, formatPackedTokens } from "./format.ts";
+import { formatCcFileSize, formatDuration, formatPackedTokens } from "./format.ts";
 import { isBuiltinToolName, planResolverTakeover, type ChannelPhase } from "./takeover-rules.ts";
+
+// Read-only marker on the renderer object pi stores as toolDefinition: the compact
+// projection folds only tools this resolver took over, never third-party renderers.
+export const CC_TAKEN_OVER = Symbol.for("cc-tui.ccTakenOver");
+
+// CC compact rows show durations as `1.8s` (one decimal below a minute), not the completion line's rounded `2s`.
+export const compactDurationLabel = (ms: number): string => {
+	const clamped = Math.max(0, ms);
+	return clamped < 60_000 ? `${(clamped / 1000).toFixed(1)}s` : formatDuration(clamped);
+};
+
+const countResultLines = (result: unknown): number => {
+	if (result === undefined || result === null) return 0;
+	const text = textOfResult(result);
+	if (!text.trim()) return 0;
+	let lines = 1;
+	for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lines++;
+	return lines;
+};
+
+// The one-line metric a compact row shows after `·`: durations for bash, counts from the result text otherwise.
+export const compactResultMetric = (toolName: string, result: unknown, durationMs: number | undefined): string | undefined => {
+	if (toolName === "bash" || toolName === "powershell") {
+		if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0) return compactDurationLabel(durationMs);
+		const lines = countResultLines(result);
+		return lines > 0 ? `${lines} lines` : "done";
+	}
+	const lines = countResultLines(result);
+	if (lines <= 0) return undefined;
+	if (toolName === "grep" || toolName === "web_search" || toolName === "tool_search") return `${lines} matches`;
+	if (toolName === "find" || toolName === "glob") return `${lines} files`;
+	if (toolName === "ls") return `${lines} entries`;
+	return `${lines} lines`;
+};
 import type { ToolParamSchema } from "./tool-summary.ts";
 import { summarizeArgs } from "./tool-summary.ts";
 
@@ -706,9 +740,10 @@ export function createCcToolResolver<R extends ResolverRenderer>(
 			);
 		};
 		return {
+			[CC_TAKEN_OVER]: true as const,
 			renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
 			renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
 			renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,
-		} as R;
+		} as unknown as R;
 	};
 }
