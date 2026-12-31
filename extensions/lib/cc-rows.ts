@@ -740,7 +740,10 @@ export function createCcToolResolver<R extends ResolverRenderer>(
 			);
 		};
 		return {
-			[CC_TAKEN_OVER]: true as const,
+			// The fold marker rides the call slot: a tool whose call row stays with the
+			// third-party renderer (auto yield) must never fold; forced subagents keep
+			// their own call row and stay standalone via the subagent name rule instead.
+			[CC_TAKEN_OVER]: plan.call === "cc" ? (true as const) : undefined,
 			renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
 			renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
 			renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,

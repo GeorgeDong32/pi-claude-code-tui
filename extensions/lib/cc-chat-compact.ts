@@ -249,19 +249,6 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 		}
 	};
 
-	const stateOf = (host: ProjectionState["host"]): ProjectionState | undefined => {
-		const container = (host as { chatContainer?: unknown }).chatContainer;
-		return typeof container === "object" && container !== null ? attached.get(container as Container) : undefined;
-	};
-
-	const syncGlobal = (host: ProjectionState["host"]): void => {
-		const state = stateOf(host);
-		if (state === undefined) return;
-		const global = globalOf(host);
-		if (state.lastGlobal !== undefined && global !== state.lastGlobal) state.tracker.clearAll();
-		state.lastGlobal = global;
-	};
-
 	const createState = (host: ProjectionState["host"], container: Container): ProjectionState => {
 		const state: ProjectionState = {
 			container,
@@ -424,7 +411,6 @@ export const createChatCompactPatch = (proto: object, deps: ChatCompactDeps): Ch
 				hostMatches: (host): boolean => typeof host === "object" && host !== null && "chatContainer" in host,
 				body: (host, _fg, original, args) => {
 					attach(host as ProjectionState["host"]);
-					if (method === "setToolsExpanded") syncGlobal(host as ProjectionState["host"]);
 					original?.apply(host, [...args]);
 				},
 			}),

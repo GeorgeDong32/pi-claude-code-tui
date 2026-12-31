@@ -7,11 +7,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createCcToolResolver, type CcToolResolverDeps } from "../extensions/lib/cc-rows.ts";
+import { CC_TAKEN_OVER, createCcToolResolver, type CcToolResolverDeps } from "../extensions/lib/cc-rows.ts";
 import type { ChannelPhase } from "../extensions/lib/takeover-rules.ts";
 
 type Decision = { phase: ChannelPhase; toolRowsEnabled: boolean; forced: boolean };
-type Renderer = { renderShell?: unknown; renderCall?: unknown; renderResult?: unknown };
+type Renderer = { renderShell?: unknown; renderCall?: unknown; renderResult?: unknown; [CC_TAKEN_OVER]?: unknown };
+
+const markerOf = (out: Renderer): unknown => out[CC_TAKEN_OVER];
 
 const identity = { fg: (_c: string, s: string) => s, bold: (s: string) => s };
 
@@ -58,6 +60,7 @@ test("resolver: active — builtin seven always take cc call/result and a self s
 		assert.equal(typeof out.renderCall, "function", `call cc (orig=${withOrig})`);
 		assert.equal(typeof out.renderResult, "function", `result cc (orig=${withOrig})`);
 		assert.equal(out.renderShell, "self");
+		assert.equal(markerOf(out), true, `fold marker on (orig=${withOrig})`);
 	}
 });
 
@@ -67,10 +70,20 @@ test("resolver: active — a non-builtin tool with a native renderer yields in a
 	assert.equal(auto.renderCall, orig.renderCall, "auto: native call kept");
 	assert.equal(auto.renderResult, orig.renderResult, "auto: native result kept");
 	assert.equal(auto.renderShell, "self", "non-builtin shell is ours");
+	assert.equal(markerOf(auto), undefined, "auto: yielded tool must not carry the fold marker");
 
 	const forced = makeResolver({ phase: "active", toolRowsEnabled: true, forced: true }).resolve("subagent", () => orig)!;
 	assert.equal(typeof forced.renderCall, "function", "forced: cc call");
 	assert.equal(forced.renderResult, orig.renderResult, "forced: subagent result stays native (keepsOwnResultInForceMode)");
+	assert.equal(markerOf(forced), true, "forced: call is ours, marker on");
+});
+
+test("resolver: active — an auto-yielded third-party renderer keeps its rows without the fold marker", () => {
+	const orig = origRenderer();
+	const out = makeResolver({ phase: "active", toolRowsEnabled: true, forced: false }).resolve("custom_party_tool", () => orig)!;
+	assert.equal(markerOf(out), undefined, "no fold marker on a yielded renderer");
+	assert.equal(out.renderCall, orig.renderCall, "call delegates to the third-party renderer");
+	assert.equal(out.renderResult, orig.renderResult, "result delegates to the third-party renderer");
 });
 
 test("resolver: active — forced mode keeps every pi-subagents tool's own result row and takes its call row", () => {
@@ -88,6 +101,7 @@ test("resolver: active — a non-builtin tool without a native renderer (obs_rec
 	assert.equal(typeof out.renderCall, "function");
 	assert.equal(typeof out.renderResult, "function");
 	assert.equal(out.renderShell, "self");
+	assert.equal(markerOf(out), true, "no native renderer: cc owns the call, marker on");
 });
 
 test("resolver: obs_recall result — the protocol header is rewritten to one human line inside the result factory", () => {

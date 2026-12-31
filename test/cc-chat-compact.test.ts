@@ -318,18 +318,46 @@ test("compact: an errored tool pops out as its own full rendering", () => {
 test("compact: a third-party renderer (no CC marker) is never folded", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
-	const party = new FakeTool("custom_party_tool", "p", {}, {});
+	const yielded = {
+		renderShell: "self",
+		renderCall: () => ({ render: () => ["party call"] }),
+		renderResult: () => ({ render: () => ["party result"] }),
+	};
+	const party = new FakeTool("custom_party_tool", "p", {}, yielded);
 	party.settle();
 	push(w.host.chatContainer, read("a"), party);
 	(w.children[0] as unknown as FakeTool).settle();
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts · 1 lines", "", "⏺ custom_party_tool(p)", "  ⎿ result"]);
 });
 
+test("compact: a yielded renderer delegating to the third party (marker undefined) is never folded", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const delegating = { [CC_TAKEN_OVER]: undefined, renderCall: () => ({ render: () => ["party call"] }) };
+	const party = new FakeTool("obsidian_note", "q", { path: "notes/x.md" }, delegating);
+	party.settle();
+	const party2 = new FakeTool("obsidian_note", "r", { path: "notes/y.md" }, delegating);
+	party2.settle();
+	push(w.host.chatContainer, read("a"), party, party2);
+	(w.children[0] as unknown as FakeTool).settle();
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"⏺ Read a.ts · 1 lines",
+		"",
+		"⏺ obsidian_note(q)",
+		"  ⎿ result",
+		"",
+		"⏺ obsidian_note(r)",
+		"  ⎿ result",
+	]);
+});
+
 test("compact: toolRows-off equivalent — unmarked tools all render natively", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
-	const plainTool1 = new FakeTool("read", "a", { path: "a.ts" }, {});
-	const plainTool2 = new FakeTool("grep", "b", { pattern: "p" }, {});
+	const plain = { renderShell: undefined, renderCall: () => ({ render: () => ["orig call"] }), renderResult: () => ({ render: () => ["orig result"] }) };
+	const plainTool1 = new FakeTool("read", "a", { path: "a.ts" }, plain);
+	const plainTool2 = new FakeTool("grep", "b", { pattern: "p" }, plain);
 	plainTool1.settle();
 	plainTool2.settle();
 	push(w.host.chatContainer, plainTool1, plainTool2);
