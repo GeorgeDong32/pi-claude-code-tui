@@ -170,7 +170,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
 	loopCount: fc.nat({ max: 3 }),
 	loopNoEta: fc.boolean(),
 	loopRemMs: fc.oneof(
-		fc.constantFrom(0, 60_000, 3_600_000, 7_200_000, 86_400_000, 172_800_000),
+		fc.constantFrom(0, 60_000, 3_599_000, 3_600_000, 5_400_000, 7_199_000, 7_200_000, 86_399_000, 86_400_000, 172_800_000),
 		fc.integer({ min: 0, max: 200_000_000 }),
 	),
 	scriptOn: fc.boolean(),
@@ -215,8 +215,11 @@ const constructedHistories: NonNullable<GeneratedHistories<History>["constructed
 	{ name: "an active loop with no next fire", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopNoEta: true }) },
 	{ name: "an empty loop channel", enters: ["idle-without-completion", "no-right-numbers"], build: (): History => history({ loop: "empty" }) },
 	{ name: "a loop eta on the hour", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 7_200_000 }) },
+	{ name: "a loop eta rounding up to the hour", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 3_599_000 }) },
+	{ name: "a loop eta rounding up to two hours", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 7_199_000 }) },
 	{ name: "a loop eta at the minute boundary", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 2, loopRemMs: 60_000 }) },
 	{ name: "a loop eta at the day boundary", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 86_400_000 }) },
+	{ name: "a loop eta rounding up to the day", enters: ["loop-pill"], build: (): History => history({ loop: "active", loopCount: 1, loopRemMs: 86_399_000 }) },
 	{ name: "a chip beside typed text", enters: ["chip-beside-typed-text"], build: (): History => history({ mode: "auto", editorHasText: true, chipLen: 4 }) },
 	{ name: "typing", enters: ["typed-text-hides-hints", "shell-pill"], build: (): History => history({ mode: "auto", editorHasText: true, bgShells: 1 }) },
 	{ name: "hints left out", enters: ["hints-left-out"], build: (): History => history({ mode: "bypass", includeHints: false, coreLines: 1 }) },
@@ -378,12 +381,15 @@ const loopPillOf = (h: History): string => {
 		let eta = "";
 		if (rem !== null) {
 			if (rem < 60_000) eta = "<1m";
-			else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
-			else if (rem < 86_400_000) {
-				const hours = Math.floor(rem / 3_600_000);
-				const mins = Math.ceil((rem % 3_600_000) / 60_000);
-				eta = mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
-			} else eta = `${Math.floor(rem / 86_400_000)}d`;
+			else {
+				const totalMins = Math.ceil(rem / 60_000);
+				if (totalMins < 60) eta = `${totalMins}m`;
+				else if (totalMins < 1440) {
+					const hours = Math.floor(totalMins / 60);
+					const mins = totalMins % 60;
+					eta = mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+				} else eta = `${Math.floor(totalMins / 1440)}d`;
+			}
 		}
 		return ` ${accent(`· ⟳ ${n === 1 ? "1 loop" : `${n} loops`}${eta ? ` (${eta})` : ""}`)}`;
 	}

@@ -97,12 +97,15 @@ export function formatLoopPill(loop: LoopStatus | null | undefined, now: number,
 		let eta = "";
 		if (rem !== null) {
 			if (rem < 60_000) eta = "<1m";
-			else if (rem < 3_600_000) eta = `${Math.ceil(rem / 60_000)}m`;
-			else if (rem < 86_400_000) {
-				const h = Math.floor(rem / 3_600_000);
-				const m = Math.ceil((rem % 3_600_000) / 60_000);
-				eta = m > 0 ? `${h}h${m}m` : `${h}h`;
-			} else eta = `${Math.floor(rem / 86_400_000)}d`;
+			else {
+				const totalMins = Math.ceil(rem / 60_000);
+				if (totalMins < 60) eta = `${totalMins}m`;
+				else if (totalMins < 1440) {
+					const h = Math.floor(totalMins / 60);
+					const m = totalMins % 60;
+					eta = m > 0 ? `${h}h${m}m` : `${h}h`;
+				} else eta = `${Math.floor(totalMins / 1440)}d`;
+			}
 		}
 		const n = loop.activeCount;
 		return ` ${theme.fg("accent", `· ⟳ ${n === 1 ? "1 loop" : `${n} loops`}${eta ? ` (${eta})` : ""}`)}`;

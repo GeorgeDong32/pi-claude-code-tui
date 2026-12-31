@@ -226,6 +226,19 @@ test("formatLoopPill: active shows a countdown in accent; paused shows a warning
 	assert.equal(formatLoopPill(loop({ activeCount: 1, nextFireAt: now - 5_000 }), now, plain), " · ⟳ 1 loop (<1m)");
 });
 
+test("formatLoopPill: eta rounds at minute granularity — no 60m, 1h60m or 23h60m", () => {
+	const now = 10_000_000;
+	const eta = (rem: number): string => formatLoopPill(loop({ activeCount: 1, nextFireAt: now + rem }), now, plain);
+	assert.equal(eta(3_599_000), " · ⟳ 1 loop (1h)", "59m59s rounds up to 1h, not 60m");
+	assert.equal(eta(7_199_000), " · ⟳ 1 loop (2h)", "1h59m59s rounds up to 2h, not 1h60m");
+	assert.equal(eta(86_399_000), " · ⟳ 1 loop (1d)", "23h59m59s rounds up to 1d, not 23h60m");
+	assert.equal(eta(60_000), " · ⟳ 1 loop (1m)");
+	assert.equal(eta(3_600_000), " · ⟳ 1 loop (1h)");
+	assert.equal(eta(5_400_000), " · ⟳ 1 loop (1h30m)");
+	assert.equal(eta(86_400_000), " · ⟳ 1 loop (1d)");
+	assert.equal(eta(59_999), " · ⟳ 1 loop (<1m)");
+});
+
 test("frame footer: the loop pill rides after the bg pill, retreats while typing, survives the chip pinning", () => {
 	const withLoop = frame({ bgShells: 1, loop: loop({ activeCount: 1, nextFireAt: 10_000 + 240_000 }) });
 	const hintsRow = renderFooterRows(withLoop, plain, true)[0]!;
