@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CC_TAKEN_OVER, createCcToolResolver, type CcToolResolverDeps } from "../extensions/lib/cc-rows.ts";
+import { CC_TAKEN_OVER, compactResultMetric, createCcToolResolver, type CcToolResolverDeps } from "../extensions/lib/cc-rows.ts";
 import type { ChannelPhase } from "../extensions/lib/takeover-rules.ts";
 
 type Decision = { phase: ChannelPhase; toolRowsEnabled: boolean; forced: boolean };
@@ -33,6 +33,52 @@ const origRenderer = (): Renderer => ({
 	renderShell: "orig-shell",
 	renderCall: () => ({ render: () => ["orig call"] }),
 	renderResult: () => ({ render: () => ["orig result"] }),
+});
+
+
+
+test("resolver: pi-claude-code-core recall/memory tools keep their orig rows in auto but are foldable in compact mode", () => {
+	for (const name of ["obs_recall", "session_recall", "memory_consolidate"]) {
+		const orig = origRenderer();
+		const out = makeResolver({ phase: "active", toolRowsEnabled: true, forced: false }).resolve(name, () => orig)!;
+		assert.equal(out.renderCall, orig.renderCall, `${name}: detailed mode keeps the core call renderer`);
+		assert.equal(out.renderResult, orig.renderResult, `${name}: detailed mode keeps the core result renderer`);
+		assert.equal(markerOf(out), true, `${name}: compact projection may fold the whole card`);
+	}
+});
+
+test("resolver: unknown third-party renderers customizing rows stay unfoldable in auto", () => {
+	const orig = origRenderer();
+	const out = makeResolver({ phase: "active", toolRowsEnabled: true, forced: false }).resolve("custom_party_tool", () => orig)!;
+	assert.equal(out.renderCall, orig.renderCall);
+	assert.equal(out.renderResult, orig.renderResult);
+	assert.equal(markerOf(out), undefined);
+});
+
+const textResult = (text: string): unknown => ({ content: [{ type: "text", text }] });
+
+test("compactResultMetric: edit counts diff additions and removals", () => {
+	const result = { content: [{ type: "text", text: "Updated" }], details: { diff: "--- a/x\n+++ b/x\n-old\n+new\n+next" } };
+	assert.equal(compactResultMetric("edit", result, undefined, { path: "x" }), "+2/-1");
+	assert.equal(compactResultMetric("edit", { details: { diff: "+one" } }, undefined, {}), "+1");
+	assert.equal(compactResultMetric("edit", { details: { diff: "-one" } }, undefined, {}), "-1");
+	assert.equal(compactResultMetric("edit", textResult("Updated"), undefined, {}), "updated");
+});
+
+test("compactResultMetric: write counts the content being written, never the success sentence", () => {
+	const written = textResult("Successfully wrote to y.ts");
+	assert.equal(compactResultMetric("write", written, undefined, { path: "y.ts", content: "one\ntwo\n" }), "2 lines");
+	assert.equal(compactResultMetric("write", written, undefined, { path: "y.ts", content: "" }), "wrote");
+	assert.equal(compactResultMetric("write", written, undefined, { path: "y.ts" }), "wrote");
+});
+
+test("compactResultMetric: image reads and session recall hits use concise facts", () => {
+	const image = { content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }] };
+	assert.equal(compactResultMetric("read", image, undefined, { path: "x.png" }), "image");
+	const hits = { content: [{ type: "text", text: "done" }], details: { hits: 1 } };
+	assert.equal(compactResultMetric("session_recall", hits, undefined, {}), "1 hit");
+	(hits.details as { hits: number }).hits = 3;
+	assert.equal(compactResultMetric("session_recall", hits, undefined, {}), "3 hits");
 });
 
 test("resolver: inactive phases hand back next() untouched; window + enabled + auto flags the suspicious yield", () => {

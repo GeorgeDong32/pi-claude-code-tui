@@ -23,7 +23,7 @@ const stripRow = (row: string): string =>
 
 class FakeTool {
 	isPartial = true;
-	result: { content?: unknown; isError?: boolean; durationMs?: number } | undefined;
+	result: { content?: unknown; isError?: boolean; durationMs?: number; details?: unknown } | undefined;
 	expanded = false;
 	imageComponents: unknown[] = [];
 	hideComponent = false;
@@ -86,6 +86,7 @@ class FakeAssistant {
 
 class FakeCustomEntry {
 	customComponent: { render(width: number): string[] } | undefined;
+	entry: { id?: string; customType?: string; data?: unknown } | undefined;
 	label: string;
 	constructor(label: string) {
 		this.label = label;
@@ -249,7 +250,7 @@ test("compact: three settled reads collapse into one summary line", () => {
 	push(w.host.chatContainer, read("a"), read("b"), read("c"));
 	for (const child of w.children as unknown as FakeTool[]) child.settle();
 	assert.equal(w.children.length, 3);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 3 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 3 files (ctrl+o to expand)"]);
 	assert.equal(w.children.length, 3);
 });
 
@@ -273,7 +274,7 @@ test("compact: hidden thinking placeholders are absorbed across turns", () => {
 	t1.settle();
 	t2.settle();
 	push(w.host.chatContainer, thinkingA(), t1, thinkingA(), t2);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 test("compact: a visible assistant answer is a hard boundary", () => {
@@ -447,27 +448,121 @@ test("compact: a renderResult-only third-party customization stays standalone", 
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ custom_party_tool(party)", "  ⎿ result", "", "⏺ Read a.ts · 1 lines"]);
 });
 
-test("compact: image content blocks stay standalone even without inline image components", () => {
+test("compact: image reads fold with the image metric", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
-	const before = read("a");
-	before.settle();
 	const image = read("img");
 	image.isPartial = false;
 	image.imageComponents = [];
 	image.result = { content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }], isError: false };
-	const after = read("b");
-	after.settle();
-	push(w.host.chatContainer, before, image, after);
+	push(w.host.chatContainer, image);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read img.ts · image"]);
+});
+
+test("compact: edit, write and image reads fold into one group and expand back to full components", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const edit = new FakeTool("edit", "e", { path: "x.ts" });
+	edit.isPartial = false;
+	edit.result = { content: [{ type: "text", text: "Updated x.ts" }], isError: false, details: { diff: "--- a/x.ts\n+++ b/x.ts\n-old\n+new\n+next" } };
+	const write = new FakeTool("write", "w", { path: "y.ts", content: "one\ntwo\n" });
+	write.settle("Successfully wrote to y.ts");
+	const image = read("img");
+	image.isPartial = false;
+	image.result = { content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }], isError: false };
+	push(w.host.chatContainer, edit, write, image);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.deepEqual(collapsed, ["", "  Read 1 file, edited 1 file, wrote 1 file (ctrl+o to expand)"]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
 	assert.deepEqual(linesOf(w).map(stripRow), [
 		"",
-		"⏺ Read a.ts · 1 lines",
+		"▾ Read 1 file, edited 1 file, wrote 1 file (click to collapse)",
+		"",
+		"⏺ edit(e)",
+		"  ⎿ result",
+		"",
+		"⏺ write(w)",
+		"  ⎿ result",
 		"",
 		"⏺ read(img)",
 		"  ⎿ result",
-		"",
-		"⏺ Read b.ts · 1 lines",
 	]);
+	assert.deepEqual(handleMouse(mouseEvent(1, 11)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), collapsed);
+});
+
+test("compact: single edit and write rows use diff/content metrics", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const edit = new FakeTool("edit", "e", { path: "x.ts" });
+	edit.isPartial = false;
+	edit.result = { content: [{ type: "text", text: "Updated x.ts" }], isError: false, details: { diff: "--- a/x.ts\n+++ b/x.ts\n-old\n+new\n+next" } };
+	push(w.host.chatContainer, edit);
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Edit x.ts · +2/-1");
+	w.children.splice(0, w.children.length);
+	const write = new FakeTool("write", "w", { path: "y.ts", content: "one\ntwo\n" });
+	write.settle("Successfully wrote to y.ts");
+	push(w.host.chatContainer, write);
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Write y.ts · 2 lines");
+});
+
+const packedEntry = (label: string, sites: unknown, id = "entry-1"): FakeCustomEntry => {
+	const entry = new FakeCustomEntry(label);
+	entry.entry = { id, customType: "cc-tui/observation-packed", data: { sites } };
+	return entry;
+};
+
+test("compact: an observation-packed entry folds as a single row and expands back to the entry", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const packed = packedEntry("packed-full", [{ tool: "bash", id: "obs_a", avoidedTokens: 100 }]);
+	push(w.host.chatContainer, packed);
+	const collapsed = linesOf(w).map(stripRow);
+	assert.deepEqual(collapsed, ["", "⏺ Observation Packed(bash · 100 tokens avoided)"]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.deepEqual(handleMouse(mouseEvent(1, collapsed.length)), { handled: true });
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "▾ Observation Packed(bash · 100 tokens avoided) (click to collapse)", "", "packed-full"]);
+});
+
+test("compact: observation-packed entries join a tool group; empty sites stay transparent", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const first = read("a");
+	first.settle();
+	const packed = packedEntry("packed-full", [
+		{ tool: "bash", id: "obs_a", avoidedTokens: 1000 },
+		{ tool: "read", id: "obs_b", avoidedTokens: 200 },
+	]);
+	push(w.host.chatContainer, first, packed);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 1 file, packed 1 output (ctrl+o to expand)"]);
+	w.children.splice(0, w.children.length);
+	const empty = packedEntry("packed-empty", [], "entry-empty");
+	push(w.host.chatContainer, empty);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "packed-empty"]);
+});
+
+test("compact: obs_recall and session_recall fold through the resolver even when core keeps its detailed renderers", () => {
+	type Renderer = { renderShell?: unknown; renderCall?: unknown; renderResult?: unknown; [CC_TAKEN_OVER]?: unknown };
+	const resolver = createCcToolResolver<Renderer>({
+		decision: () => ({ phase: "active", toolRowsEnabled: true, forced: false }),
+		schemaFor: () => undefined,
+		onSuspiciousYield: () => {},
+	});
+	const coreRenderer = (): Renderer => ({ renderCall: () => ({ render: () => ["core call"] }), renderResult: () => ({ render: () => ["core result"] }) });
+	const obsDefinition = resolver("obs_recall", coreRenderer);
+	const sessionDefinition = resolver("session_recall", coreRenderer);
+	assert.equal(obsDefinition?.[CC_TAKEN_OVER], true);
+	assert.equal(sessionDefinition?.[CC_TAKEN_OVER], true);
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const obs = new FakeTool("obs_recall", "obs", { id: "obs_abc123", offset: 0 }, obsDefinition);
+	obs.settle("body");
+	const session = new FakeTool("session_recall", "sess", { query: "compact mode" }, sessionDefinition);
+	session.isPartial = false;
+	session.result = { content: [{ type: "text", text: "done" }], isError: false, details: { hits: 2 } };
+	push(w.host.chatContainer, obs, session);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 const mcp = (id: string, toolName: string): FakeTool => new FakeTool(toolName, id, { q: "x" });
@@ -478,7 +573,7 @@ test("compact: MCP tools from one server dedupe to the pure server name", () => 
 	const tools = [mcp("m1", "mcp__slack__search"), mcp("m2", "mcp__slack__read_thread"), mcp("m3", "mcp__slack__list_channels")];
 	for (const tool of tools) tool.settle();
 	push(w.host.chatContainer, ...tools);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Queried slack 3 times (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Queried slack 3 times (ctrl+o to expand)"]);
 });
 
 test("compact: a single MCP row keeps the full server - tool label", () => {
@@ -498,17 +593,17 @@ test("compact: a spacer sandwiched between tools is transparent to grouping", ()
 	first.settle();
 	second.settle();
 	push(w.host.chatContainer, first, new Spacer(1), second);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 test("compact: a spacer beside a breaker still renders in order", () => {
 	const w = world();
 	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
 	const note = new FakeCustomEntry("user");
-	const edit = new FakeTool("edit", "e", { path: "x.ts" });
-	edit.settle();
-	push(w.host.chatContainer, note, new Spacer(1), edit);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "user", "", "", "⏺ edit(e)", "  ⎿ result"]);
+	const ask = new FakeTool("ask_user_question", "e", { question: "continue?" });
+	ask.settle();
+	push(w.host.chatContainer, note, new Spacer(1), ask);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "user", "", "", "⏺ ask_user_question(e)", "  ⎿ result"]);
 });
 
 test("compact cache: clearing children prunes runningSince before an id is reused", () => {
@@ -585,7 +680,7 @@ test("mouse: clicking the summary expands that group only; clicking the header f
 	const collapsed = linesOf(w).map(stripRow);
 	assert.deepEqual(collapsed, [
 		"",
-		"⏺ Read 2 files (ctrl+o to expand)",
+		"  Read 2 files (ctrl+o to expand)",
 		"",
 		"✻ Thinking…",
 		"done",
@@ -664,7 +759,7 @@ test("ctrl+o: host setToolsExpanded(true) opens everything; false collapses and 
 	assert.deepEqual(open, ["", "⏺ read(a)", "  ⎿ result", "", "⏺ read(b)", "  ⎿ result"]);
 	assert.ok(!open.some((line) => line.includes("(click to collapse)")));
 	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, false);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 // ── mirror entries ───────────────────────────────────────────────────────
@@ -727,7 +822,7 @@ test("mirror: meta-annotated custom entries group like native tools", () => {
 		expanded: false,
 	}));
 	push(w.host.chatContainer, first, thinking, second);
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Searched 1 pattern, read 1 file (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Searched 1 pattern, read 1 file (ctrl+o to expand)"]);
 });
 
 test("mirror: a note entry without meta is a breaker; expanded thinking meta splits", () => {
@@ -794,7 +889,7 @@ test("detailed: viewMode detailed renders natively; compact restores the groupin
 	w.options.mode = "detailed";
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ read(a)", "  ⎿ result", "", "⏺ read(b)", "  ⎿ result"]);
 	w.options.mode = "compact";
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 test("detailed: mirror entries also fall back to their native rows", () => {
@@ -806,7 +901,7 @@ test("detailed: mirror entries also fall back to their native rows", () => {
 	w.options.mode = "detailed";
 	assert.deepEqual(linesOf(w).map(stripRow), ["", "mirror-a", "mirror-a", "", "mirror-b", "mirror-b"]);
 	w.options.mode = "compact";
-	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
 });
 
 test("theme: no theme available falls back to native rendering", () => {

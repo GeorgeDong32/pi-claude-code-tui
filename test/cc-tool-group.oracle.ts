@@ -1,7 +1,7 @@
 /*
 This oracle owns the pure compact-grouping engine of `cc-tool-group.ts`: the
 promise that consecutive read/search/list/mcp/script/bash tool calls fold into
-one- or two-line group rows while every high-signal tool stays outside any
+one- or two-line group rows while errors, questions, subagents and third-party rows stay outside any
 group, that the fold loses and duplicates nothing, that global expansion
 always wins, that hidden-thinking placeholders are absorbed only around tool
 groups, that every rendered row fits the terminal width without throwing, and
@@ -12,7 +12,7 @@ that the live `⎿` hint names the running work without flickering. It owns
 `#createGroupExpansionTracker`, `#createHintStabilizer` and `#compactHintText`.
 
 ```ts
-classifyToolForCompact({ toolName: "edit", … }) // → standalone: never folds
+classifyToolForCompact({ toolName: "edit", … }) // → collapsible, category "edit"
 classifyToolForCompact({ toolName: "grep", … }) // → collapsible, category "search"
 classifyBashCommand("cat a.txt") // → "read";  classifyBashCommand("cat a | wc") // → "bash"
 partitionCompactItems([tool, hiddenThinking, tool]) // → one group; the thinking is absorbed
@@ -26,9 +26,9 @@ createHintStabilizer(600) // → a hint younger than 600 ms keeps the previous o
 compactHintText(bashRunning4s) // → "$ pnpm test (4s)"
 ```
 
-Why does a group never swallow an `edit` or a failed call? Those rows are the
-reason a user watches the transcript: a diff to review, a red line to read, an
-image to see. The classifier answers `standalone` for them, and
+Why does a group never swallow a failed call? Red rows are the
+reason a user watches the transcript. The classifier answers `standalone` for errors,
+questions, subagents and third-party rows, and
 `partitionCompactItems` treats standalone as a hard boundary — a group only
 grows through collapsible tools, with hidden-thinking placeholders and
 spacers absorbed in between. A hidden thinking run is absorbed in two shapes
@@ -53,7 +53,7 @@ renders open no matter what was clicked, and local overrides do not survive
 a global flip, so leaving global expansion collapses everything.
 
 The model is tables and a per-item predicate. Classification reads the
-never-fold and category tables plus a first-word table for plain read-only
+question/subagent boundary and category tables plus a first-word table for plain read-only
 bash, with the bash command always derived from the args the way
 `commandArgOf` does — missing, null or non-object args mean no command.
 Absorption is decided per item from the surrounding kinds alone —
@@ -129,13 +129,15 @@ type ToolFamily =
 	| "edit"
 	| "write"
 	| "notebookEdit"
+	| "memoryConsolidate"
+	| "observationPack"
 	| "subagent"
 	| "subagentStatus"
 	| "ask"
 	| "mcp"
 	| "thirdparty";
 
-type ArgsKind = "default" | "missing" | "null" | "num" | "arr" | "objval" | "pair78" | "pair100";
+type ArgsKind = "default" | "missing" | "null" | "num" | "arr" | "objval" | "pair78" | "pair100" | "notebookPathFallback";
 
 interface ToolNode {
 	isError: boolean;
@@ -189,6 +191,8 @@ const FAMILY_NAME: Readonly<Record<ToolFamily, string>> = {
 	edit: "edit",
 	write: "write",
 	notebookEdit: "notebook_edit",
+	memoryConsolidate: "memory_consolidate",
+	observationPack: "observation_pack",
 	subagent: "subagent",
 	subagentStatus: "subagent_status",
 	ask: "ask_user_question",
@@ -215,7 +219,9 @@ const FAMILY_ARGS: Readonly<Record<ToolFamily, unknown>> = {
 	executeCode: { code: "1" },
 	edit: { path: "src/a.ts" },
 	write: { path: "src/a.ts" },
-	notebookEdit: { path: "n.ipynb" },
+	notebookEdit: { notebook_path: "n.ipynb" },
+	memoryConsolidate: { reason: "compact" },
+	observationPack: { summary: "2 results · 1.2k tokens avoided" },
 	subagent: { agent: "explore" },
 	subagentStatus: { view: "fleet" },
 	ask: { q: "?" },
@@ -240,6 +246,7 @@ const ARGS_PROBES: Readonly<Record<Exclude<ArgsKind, "default">, unknown>> = {
 	objval: { code: 3 },
 	pair78: { a: "x".repeat(78) },
 	pair100: { a: "x".repeat(100) },
+	notebookPathFallback: { path: "n.ipynb" },
 };
 const argsOf = (family: ToolFamily, shape: ToolNode): unknown =>
 	shape.argsKind === "default"
@@ -254,7 +261,7 @@ const toolNameOf = (family: ToolFamily, shape: ToolNode): string =>
 const displayLabelOf = (family: ToolFamily, shape: ToolNode): string | undefined => (family === "mcp" ? mcpDisplayNameOf(shape) : undefined);
 
 // The model's classification tables, read straight off spec §3.1.
-const NEVER_FOLD = new Set(["edit", "write", "notebook_edit", "ask_user_question"]);
+const NEVER_FOLD = new Set(["ask_user_question"]);
 const MODEL_CATEGORY: Readonly<Record<string, CompactCategory>> = {
 	read: "read",
 	obs_recall: "read",
@@ -262,6 +269,10 @@ const MODEL_CATEGORY: Readonly<Record<string, CompactCategory>> = {
 	webfetch: "read",
 	read_page_content: "read",
 	notebook_read: "read",
+	edit: "edit",
+	notebook_edit: "edit",
+	write: "write",
+	observation_pack: "pack",
 	grep: "search",
 	find: "search",
 	glob: "search",
@@ -308,7 +319,7 @@ const modelArgsCommand = (args: unknown): string =>
 
 const modelClassify = (family: ToolFamily, shape: ToolNode): { fold: boolean; category: CompactCategory | undefined } => {
 	const name = toolNameOf(family, shape);
-	if (shape.isError || shape.hasImage || !shape.taken) return { fold: false, category: undefined };
+	if (shape.isError || !shape.taken) return { fold: false, category: undefined };
 	if (NEVER_FOLD.has(name) || (name === "subagent" || name === "subagents" || name.startsWith("subagent_"))) return { fold: false, category: undefined };
 	if (family === "mcp") return { fold: true, category: "mcp" };
 	if (name === "bash" || name === "powershell") {
@@ -386,11 +397,14 @@ const modelPlan = (nodes: readonly Node[]): { kinds: KindView[]; segments: Model
 };
 
 // The model's phrase: the spec's verb/noun tables, fixed category order, plural on everything but 1.
-const MODEL_CATS: readonly CompactCategory[] = ["search", "read", "list", "mcp", "script", "bash", "other"];
+const MODEL_CATS: readonly CompactCategory[] = ["search", "read", "list", "edit", "write", "pack", "mcp", "script", "bash", "other"];
 const MODEL_VERBS: Readonly<Record<CompactCategory, [active: string, settled: string]>> = {
 	search: ["searching", "searched"],
 	read: ["reading", "read"],
 	list: ["listing", "listed"],
+	edit: ["editing", "edited"],
+	write: ["writing", "wrote"],
+	pack: ["packing", "packed"],
 	mcp: ["querying", "queried"],
 	script: ["running", "ran"],
 	bash: ["running", "ran"],
@@ -400,6 +414,9 @@ const MODEL_NOUNS: Readonly<Record<CompactCategory, string>> = {
 	search: "pattern",
 	read: "file",
 	list: "dir",
+	edit: "file",
+	write: "file",
+	pack: "output",
 	mcp: "time",
 	script: "script",
 	bash: "command",
@@ -436,7 +453,7 @@ const modelPhrase = (items: readonly InfoLike[]): string => {
 };
 
 // The model's label and target, per the spec's single-row examples.
-const MODEL_LABEL: Readonly<Record<string, string>> = { obs_recall: "Recall Observation", session_recall: "Recall Session" };
+const MODEL_LABEL: Readonly<Record<string, string>> = { obs_recall: "Recall Observation", session_recall: "Recall Session", observation_pack: "Observation Packed" };
 const modelLabel = (toolName: string, displayLabel: string | undefined): string => {
 	if (displayLabel !== undefined) return displayLabel;
 	const base = MODEL_LABEL[toolName] ?? toolName;
@@ -454,7 +471,9 @@ const modelSummary = (args: unknown): string => {
 const modelTargetText = (name: string, args: unknown, command: string): { bare: boolean; text: string } => {
 	const rec = (args ?? {}) as Record<string, unknown>;
 	const str = (k: string): string => (typeof rec[k] === "string" ? (rec[k] as string) : "");
-	if (name === "read") return { bare: true, text: str("path") };
+	if (name === "read" || name === "edit" || name === "write") return { bare: true, text: str("path") };
+	if (name === "notebook_edit") return { bare: true, text: str("notebook_path") || str("path") };
+	if (name === "observation_pack") return { bare: false, text: str("summary") };
 	if (name === "grep" || name === "find" || name === "glob") {
 		const path = str("path");
 		return { bare: false, text: `"${str("pattern")}"${path ? ` in ${path}` : ""}` };
@@ -463,6 +482,12 @@ const modelTargetText = (name: string, args: unknown, command: string): { bare: 
 	if (name === "bash" || name === "powershell") {
 		const first = command.split("\n")[0] ?? "";
 		return { bare: false, text: command.includes("\n") ? `${first} …` : first };
+	}
+	if (name === "memory_consolidate") {
+		const operations = rec.operations;
+		if (Array.isArray(operations) && operations.length > 0) return { bare: false, text: `${operations.length} ops` };
+		const reason = str("reason").replace(/\s+/g, " ").trim();
+		return { bare: false, text: reason.length > 40 ? `${reason.slice(0, 39)}…` : reason };
 	}
 	if (name === "obs_recall") {
 		const idRaw = str("id") || "obs_?";
@@ -512,7 +537,7 @@ const modelGroupRows = (plan: History, segment: ModelSegment): string[] => {
 		];
 	});
 	const phrase = modelPhrase(infos);
-	if (!infos.some((i) => i.isPartial)) return [truncateToWidth(`⏺ ${phrase} (${EXPAND_HINT} to expand)`, width, "…")];
+	if (!infos.some((i) => i.isPartial)) return [truncateToWidth(`  ${phrase} (${EXPAND_HINT} to expand)`, width, "…")];
 	const rows = [truncateToWidth(`${blinkGlyphModel(plan.now)} ${phrase}… (${EXPAND_HINT} to expand)`, width, "…")];
 	if (plan.hint !== undefined) rows.push(truncateToWidth(`  ⎿  ${plan.hint}`, width, "…"));
 	return rows;
@@ -553,7 +578,6 @@ const toInputItems = (nodes: readonly Node[]): CompactInputItem<unknown>[] =>
 			args: argsOf(node.family, node.shape),
 			isPartial: node.shape.isPartial,
 			isError: node.shape.isError,
-			hasImage: node.shape.hasImage,
 			isTakenOverByCc: node.shape.taken,
 		});
 		if (c.kind !== "collapsible") return { item: { i }, kind: "breaker" as const };
@@ -604,7 +628,7 @@ const runPlan = (plan: History): PlanView => {
 	const items = toInputItems(plan.nodes);
 	const classify = plan.nodes.map((node) => {
 		if (node.t !== "tool") return { fold: false, category: undefined };
-		const c = classifyToolForCompact({ toolName: toolNameOf(node.family, node.shape), args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isError: node.shape.isError, hasImage: node.shape.hasImage, isTakenOverByCc: node.shape.taken });
+		const c = classifyToolForCompact({ toolName: toolNameOf(node.family, node.shape), args: argsOf(node.family, node.shape), isPartial: node.shape.isPartial, isError: node.shape.isError, isTakenOverByCc: node.shape.taken });
 		return { fold: c.kind === "collapsible", category: c.kind === "collapsible" ? c.category : undefined };
 	});
 	const view: SegView[] = [];
@@ -686,7 +710,7 @@ const toolShapeArb: fc.Arbitrary<ToolNode> = fc.record({
 	taken: fc.boolean(),
 	isPartial: fc.boolean(),
 	command: commandArb,
-	argsKind: fc.constantFrom<ArgsKind>("default", "missing", "null", "num", "arr", "objval", "pair78", "pair100"),
+	argsKind: fc.constantFrom<ArgsKind>("default", "missing", "null", "num", "arr", "objval", "pair78", "pair100", "notebookPathFallback"),
 	server: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
 	mcpTool: fc.constantFrom<0 | 1>(0, 1),
 	omitServer: fc.boolean(),
@@ -732,13 +756,15 @@ const nodeConstructed: NonNullable<GeneratedHistories<History>["constructed"]> =
 	{ name: "reads greps and bash in a run", enters: ["multi-tool group", "active group", "all settled group"], build: (): History => nodeHistory(200, 0, undefined, tool("read"), tool("read"), tool("read", { isPartial: true }), tool("grep"), tool("grep"), tool("bash"), tool("bash")) },
 	{ name: "thinking sandwiched", enters: ["sandwiched thinking absorbed"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), assistant(), tool("grep")) },
 	{ name: "thinking ahead of its tools", enters: ["leading thinking attached"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("read"), tool("grep")) },
-	{ name: "thinking ahead of an edit", enters: ["trailing thinking kept", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("edit")) },
-	{ name: "a standalone after an attached group", enters: ["leading thinking attached", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("read"), tool("edit")) },
+	{ name: "thinking ahead of a question", enters: ["trailing thinking kept", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("ask")) },
+	{ name: "a standalone after an attached group", enters: ["leading thinking attached", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, assistant(), tool("read"), tool("ask")) },
 	{ name: "thinking after the last tool", enters: ["trailing thinking kept"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), assistant()) },
 	{ name: "a failed call pops", enters: ["error pops", "standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("bash", { isError: true }), tool("grep")) },
-	{ name: "an image pops", enters: ["image pops"], build: (): History => nodeHistory(80, 0, undefined, tool("read"), tool("read", { hasImage: true })) },
+	{ name: "an image read folds", enters: ["image read folds"], build: (): History => nodeHistory(80, 0, undefined, tool("read"), tool("read", { hasImage: true })) },
 	{ name: "a third-party tool pops", enters: ["third-party pops"], build: (): History => nodeHistory(80, 0, undefined, tool("grep"), tool("thirdparty", { taken: false })) },
-	{ name: "every never-fold name stays out", enters: ["standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("edit"), tool("write"), tool("notebookEdit"), tool("subagent"), tool("subagentStatus"), tool("ask")) },
+	{ name: "every never-fold name stays out", enters: ["standalone splits"], build: (): History => nodeHistory(80, 0, undefined, tool("subagent"), tool("subagentStatus"), tool("ask")) },
+	{ name: "edit write notebook and pack in a run", enters: ["edit write pack fold"], build: (): History => nodeHistory(200, 0, undefined, tool("grep"), tool("read"), tool("edit"), tool("write"), tool("notebookEdit"), tool("observationPack"), tool("bash")) },
+	{ name: "a notebook edit with only a path arg", enters: ["edit write pack fold"], build: (): History => nodeHistory(200, 0, undefined, tool("notebookEdit", { argsKind: "notebookPathFallback" })) },
 	{ name: "an mcp pair", enters: ["mcp group"], build: (): History => nodeHistory(200, 0, undefined, tool("mcp"), tool("mcp")) },
 	{ name: "three tools on one mcp server", enters: ["mcp group", "mcp same server"], build: (): History => nodeHistory(200, 0, undefined, tool("mcp", { server: 0, mcpTool: 0, omitServer: true }), tool("mcp", { server: 0, mcpTool: 1, omitServer: true }), tool("mcp", { server: 0, mcpTool: 0 })) },
 	{ name: "bash shapes", enters: ["bash group", "bash pure read", "bash pure search", "bash pure list", "bash chained"], build: (): History => nodeHistory(200, 0, undefined, tool("bash", { command: "pnpm test" }), tool("bash", { command: "cat a.txt" }), tool("bash", { command: "rg needle" }), tool("bash", { command: "ls src" }), tool("bash", { command: "cat a | wc" })) },
@@ -780,8 +806,9 @@ const NODE_STATES: readonly string[] = [
 	"trailing thinking kept",
 	"standalone splits",
 	"error pops",
-	"image pops",
+	"image read folds",
 	"third-party pops",
+	"edit write pack fold",
 	"mcp group",
 	"mcp same server",
 	"bash group",
@@ -856,10 +883,11 @@ const reachOf = (plan: History): string[] => {
 		if (!c.fold) {
 			reached.add("standalone splits");
 			if (node.shape.isError) reached.add("error pops");
-			else if (node.shape.hasImage) reached.add("image pops");
 			else if (!node.shape.taken) reached.add("third-party pops");
 			return;
 		}
+		if (node.family === "read" && node.shape.hasImage) reached.add("image read folds");
+		if (node.family === "edit" || node.family === "write" || node.family === "notebookEdit" || node.family === "observationPack") reached.add("edit write pack fold");
 		if (node.family === "mcp") reached.add("mcp group");
 		if (node.family === "bash" || node.family === "powershell") {
 			reached.add("bash group");
@@ -930,7 +958,7 @@ oracleProperty<History, { classify: PlanView["classify"]; bashClass: Array<"read
 	id: "cg-01-never-fold",
 	law: {
 		statement:
-			"For every tool and status transition, an item with isError, an inline image, no CC takeover, or a never-fold name (edit, write, notebook_edit, subagent*, ask_user_question) is classified standalone, and no standalone item ever appears inside a CompactGroup.",
+			"For every tool and status transition, an item with isError, no CC takeover, or a never-fold name (subagent*, ask_user_question) is classified standalone; edit, write, notebook_edit, observation_pack and image reads are collapsible in their categories, and no standalone item ever appears inside a CompactGroup.",
 		authority: "Spec §6 LAW-CG-01 and §3.1, approved in specs/2026-12-31-cctui-compact-mode.md.",
 		limits: "Classification is judged over the plan's 24 tool-name families with fixed sample args; bash folding varies the command string.",
 	},
@@ -1059,7 +1087,7 @@ oracleProperty<History, { groups: Array<{ rows: string[]; error: string | null }
 	id: "cg-03-shape",
 	law: {
 		statement:
-			"A group of exactly one tool renders one line carrying the tool's target (never a singular count such as '1 file'); a group of two or more renders at most two lines while active (summary plus optional ⎿ hint) and exactly one dim line when settled.",
+			"A group of exactly one tool renders one line carrying the tool's target (never a singular count such as '1 file'); a group of two or more renders at most two lines while active (summary plus optional ⎿ hint) and exactly one two-space-indented dim line without a dot when settled.",
 		authority: "Spec §6 LAW-CG-03, §3.3 and decision D3, approved in specs/2026-12-31-cctui-compact-mode.md.",
 		limits: "Rows are compared under an identity theme at the plan width; the ANSI painting and the hint's provenance are judged elsewhere (CG-05, CG-07).",
 	},

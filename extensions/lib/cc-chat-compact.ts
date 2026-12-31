@@ -1,6 +1,6 @@
 import { Container, Spacer, truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
-import { CC_TAKEN_OVER, compactResultMetric, imageBlockOf, mcpDisplayName, mcpServerName, type CCTheme } from "./cc-rows.ts";
+import { CC_TAKEN_OVER, compactResultMetric, mcpDisplayName, mcpServerName, packedEventSummary, type CCTheme, type PackedEventSite } from "./cc-rows.ts";
 import { readMirrorMeta, type MirrorItemMeta } from "./cc-mirror-meta.ts";
 import { CC_WHITE, RESET } from "./cc-style.ts";
 import {
@@ -114,6 +114,34 @@ const mcpNamesOf = (toolName: string, args: unknown): { serverName: string | und
 	displayLabel: mcpDisplayName(toolName, args) ?? undefined,
 });
 
+const packedSitesOf = (value: unknown): readonly PackedEventSite[] | undefined => {
+	if (!Array.isArray(value) || value.length === 0) return undefined;
+	for (const site of value) {
+		if (site === null || typeof site !== "object") return undefined;
+		const candidate = site as { tool?: unknown; id?: unknown; avoidedTokens?: unknown };
+		if (typeof candidate.tool !== "string" || typeof candidate.id !== "string" || typeof candidate.avoidedTokens !== "number") return undefined;
+	}
+	return value as readonly PackedEventSite[];
+};
+
+const observationPackNodeOf = (child: unknown): CompactInputItem<unknown> | undefined => {
+	const entry = (child as { entry?: { id?: unknown; customType?: unknown; data?: unknown } } | null | undefined)?.entry;
+	if (entry?.customType !== "cc-tui/observation-packed") return undefined;
+	const sites = packedSitesOf((entry.data as { sites?: unknown } | null | undefined)?.sites);
+	if (sites === undefined) return { item: child, kind: "transparent", thinkingLike: false };
+	const lastId = sites[sites.length - 1]!.id;
+	const toolCallId = typeof entry.id === "string" && entry.id !== "" ? `obs-pack:${entry.id}` : `obs-pack:${lastId}`;
+	const info: CompactToolInfo = {
+		toolCallId,
+		toolName: "observation_pack",
+		args: { summary: packedEventSummary(sites) },
+		category: "pack",
+		isPartial: false,
+		isError: false,
+	};
+	return { item: child, kind: "collapsible", category: "pack", info };
+};
+
 const isSpacerLike = (child: unknown): boolean => {
 	if (child instanceof Spacer) return true;
 	const ctor = (child as { constructor?: { name?: unknown } } | null | undefined)?.constructor;
@@ -182,6 +210,8 @@ const dispatchToChild = (child: unknown, event: TuiMouseEvent): unknown => {
 const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number): CompactInputItem<unknown> => {
 	try {
 		if (isSpacerLike(child)) return { item: child, kind: "transparent", thinkingLike: false };
+		const packNode = observationPackNodeOf(child);
+		if (packNode !== undefined) return packNode;
 		// The host wraps entry renderers in CustomEntryComponent; the mirror annotates the inner one.
 		const meta = readMirrorMeta((child as { customComponent?: unknown }).customComponent) ?? readMirrorMeta(child);
 		if (meta !== undefined) return mirrorNodeOf(meta, child, runningSince, now);
@@ -198,9 +228,8 @@ const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number):
 		const definition = child.toolDefinition as Record<PropertyKey, unknown> | undefined;
 		const taken = definition !== undefined && definition !== null && definition[CC_TAKEN_OVER] === true;
 		const isError = child.result?.isError === true;
-		const hasImage = (Array.isArray(child.imageComponents) && child.imageComponents.length > 0) || imageBlockOf(child.result) !== undefined;
 		const isPartial = child.isPartial !== false;
-		const classification = classifyToolForCompact({ toolName: child.toolName, args: child.args, isPartial, isError, hasImage, isTakenOverByCc: taken });
+		const classification = classifyToolForCompact({ toolName: child.toolName, args: child.args, isPartial, isError, isTakenOverByCc: taken });
 		if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 		if (isPartial && !runningSince.has(child.toolCallId)) runningSince.set(child.toolCallId, now);
 		const mcpNames = mcpNamesOf(child.toolName, child.args);
@@ -211,7 +240,7 @@ const nodeOf = (child: unknown, runningSince: Map<string, number>, now: number):
 			category: classification.category,
 			isPartial,
 			isError,
-			metric: isPartial ? undefined : compactResultMetric(child.toolName, child.result, child.result?.durationMs),
+			metric: isPartial ? undefined : compactResultMetric(child.toolName, child.result, child.result?.durationMs, child.args),
 			runningSince: runningSince.get(child.toolCallId),
 			serverName: mcpNames.serverName,
 			displayLabel: mcpNames.displayLabel,
@@ -226,8 +255,7 @@ const mirrorNodeOf = (meta: MirrorItemMeta, child: unknown, runningSince: Map<st
 	if (meta.kind === "thinking") return meta.expanded ? { item: child, kind: "breaker" } : { item: child, kind: "transparent", thinkingLike: true };
 	const isError = meta.isError === true || meta.result?.isError === true;
 	const isPartial = meta.isPartial === true;
-	const hasImage = meta.hasImage === true || imageBlockOf(meta.result) !== undefined;
-	const classification = classifyToolForCompact({ toolName: meta.toolName, args: meta.args, isPartial, isError, hasImage, isTakenOverByCc: true });
+	const classification = classifyToolForCompact({ toolName: meta.toolName, args: meta.args, isPartial, isError, isTakenOverByCc: true });
 	if (classification.kind !== "collapsible") return { item: child, kind: "breaker" };
 	if (isPartial && !runningSince.has(meta.toolCallId)) runningSince.set(meta.toolCallId, now);
 	const mcpNames = mcpNamesOf(meta.toolName, meta.args);
@@ -238,7 +266,7 @@ const mirrorNodeOf = (meta: MirrorItemMeta, child: unknown, runningSince: Map<st
 		category: classification.category,
 		isPartial,
 		isError,
-		metric: isPartial ? undefined : compactResultMetric(meta.toolName, meta.result, undefined),
+		metric: isPartial ? undefined : compactResultMetric(meta.toolName, meta.result, undefined, meta.args),
 		runningSince: runningSince.get(meta.toolCallId),
 		serverName: mcpNames.serverName,
 		displayLabel: mcpNames.displayLabel,

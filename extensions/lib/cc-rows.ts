@@ -10,6 +10,8 @@ import { isBuiltinToolName, planResolverTakeover, type ChannelPhase } from "./ta
 // projection folds only tools this resolver took over, never third-party renderers.
 export const CC_TAKEN_OVER = Symbol.for("cc-tui.ccTakenOver");
 
+const CC_CORE_FOLDABLE_TOOLS: ReadonlySet<string> = new Set(["obs_recall", "session_recall", "memory_consolidate"]);
+
 // CC compact rows show durations as `1.8s` (one decimal below a minute), not the completion line's rounded `2s`.
 export const compactDurationLabel = (ms: number): string => {
 	const clamped = Math.max(0, ms);
@@ -25,12 +27,37 @@ const countResultLines = (result: unknown): number => {
 	return lines;
 };
 
-// The one-line metric a compact row shows after `·`: durations for bash, counts from the result text otherwise.
-export const compactResultMetric = (toolName: string, result: unknown, durationMs: number | undefined): string | undefined => {
+// The one-line metric a compact row shows after `·`: durations for bash, concise write/edit/read facts, counts otherwise.
+export const compactResultMetric = (toolName: string, result: unknown, durationMs: number | undefined, args?: unknown): string | undefined => {
 	if (toolName === "bash" || toolName === "powershell") {
 		if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0) return compactDurationLabel(durationMs);
 		const lines = countResultLines(result);
 		return lines > 0 ? `${lines} lines` : "done";
+	}
+	if (toolName === "read" && imageBlockOf(result) !== undefined) return "image";
+	if (toolName === "edit") {
+		const diff = (result as { details?: { diff?: unknown } } | null | undefined)?.details?.diff;
+		if (typeof diff !== "string") return "updated";
+		let added = 0;
+		let removed = 0;
+		for (const line of diff.split("\n")) {
+			if (line.startsWith("+") && !line.startsWith("+++")) added++;
+			else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+		}
+		if (added > 0 && removed > 0) return `+${added}/-${removed}`;
+		if (added > 0) return `+${added}`;
+		if (removed > 0) return `-${removed}`;
+		return "updated";
+	}
+	if (toolName === "write") {
+		const content = (args as { content?: unknown } | null | undefined)?.content;
+		if (typeof content !== "string") return "wrote";
+		const lines = countLinesBetween(content, 0, trimmedEndIndex(content));
+		return lines > 0 ? `${lines} lines` : "wrote";
+	}
+	if (toolName === "session_recall") {
+		const hits = (result as { details?: { hits?: unknown } } | null | undefined)?.details?.hits;
+		if (typeof hits === "number" && Number.isFinite(hits) && hits >= 0) return `${hits} ${hits === 1 ? "hit" : "hits"}`;
 	}
 	if (toolName === "obs_recall") {
 		const prefix = obsRecallPrefix(result);
@@ -272,14 +299,14 @@ export interface PackedEventSite {
 	readonly avoidedTokens: number;
 }
 
+export const packedEventSummary = (sites: readonly PackedEventSite[]): string => {
+	const tokens = sites.reduce((sum, site) => sum + Math.max(0, Math.round(site.avoidedTokens)), 0);
+	return sites.length > 1 ? `${sites.length} results · ${formatPackedTokens(tokens)} tokens avoided` : `${sites[0]!.tool} · ${formatPackedTokens(tokens)} tokens avoided`;
+};
+
 export const packedEventRows = (theme: CCTheme, sites: readonly PackedEventSite[], width: number): string[] => {
 	if (sites.length === 0) return [];
-	const tokens = sites.reduce((sum, site) => sum + Math.max(0, Math.round(site.avoidedTokens)), 0);
-	const args =
-		sites.length > 1
-			? `${sites.length} results · ${formatPackedTokens(tokens)} tokens avoided`
-			: `${sites[0]!.tool} · ${formatPackedTokens(tokens)} tokens avoided`;
-	const call = ccCall(theme, "Observation Packed", args, "success").render(width)[0] ?? "";
+	const call = ccCall(theme, "Observation Packed", packedEventSummary(sites), "success").render(width)[0] ?? "";
 	const latest = sites[sites.length - 1]!;
 	const idTag = latest.id.length > 16 ? `${latest.id.slice(0, 16)}…` : latest.id;
 	const detail = `${theme.fg("dim", GUTTER)}${theme.fg("toolOutput", `${idTag} · recall via obs_recall`)}`;
@@ -759,7 +786,7 @@ export function createCcToolResolver<R extends ResolverRenderer>(
 		return {
 			// Folding replaces the whole tool card: both the call and result rows must be CC-owned.
 			// A third-party renderResult-only customization otherwise disappears inside the compact row.
-			[CC_TAKEN_OVER]: plan.call === "cc" && plan.result === "cc" ? (true as const) : undefined,
+			[CC_TAKEN_OVER]: (plan.call === "cc" && plan.result === "cc") || CC_CORE_FOLDABLE_TOOLS.has(toolName) ? (true as const) : undefined,
 			renderShell: plan.shell === "self" ? ("self" as const) : orig?.renderShell,
 			renderCall: plan.call === "cc" ? callFactory : orig?.renderCall,
 			renderResult: plan.result === "cc" ? resultFactory : orig?.renderResult,

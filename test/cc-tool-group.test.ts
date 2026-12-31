@@ -43,7 +43,6 @@ const fold = (over: Partial<Parameters<typeof classifyToolForCompact>[0]> = {}):
 		args: { path: "a.ts" },
 		isPartial: false,
 		isError: false,
-		hasImage: false,
 		isTakenOverByCc: true,
 		...over,
 	});
@@ -68,17 +67,24 @@ test("classify: search/list/mcp/script families", () => {
 	assert.deepEqual(fold({ toolName: "execute_code" }), { kind: "collapsible", category: "script" });
 });
 
+test("classify: edit, write, notebook edit and observation pack fold into their own categories", () => {
+	assert.deepEqual(fold({ toolName: "edit" }), { kind: "collapsible", category: "edit" });
+	assert.deepEqual(fold({ toolName: "notebook_edit" }), { kind: "collapsible", category: "edit" });
+	assert.deepEqual(fold({ toolName: "write" }), { kind: "collapsible", category: "write" });
+	assert.deepEqual(fold({ toolName: "observation_pack" }), { kind: "collapsible", category: "pack" });
+});
+
 test("classify: never-fold hard boundaries", () => {
-	for (const name of ["edit", "write", "notebook_edit", "ask_user_question", "subagent", "subagents", "subagent_status", "subagent_steer"]) {
+	for (const name of ["ask_user_question", "subagent", "subagents", "subagent_status", "subagent_steer"]) {
 		assert.deepEqual(fold({ toolName: name }), { kind: "standalone" }, name);
 	}
 });
 
-test("classify: error, image and third-party yield standalone regardless of name", () => {
+test("classify: error and third-party yield standalone regardless of name", () => {
 	assert.deepEqual(fold({ isError: true }), { kind: "standalone" });
-	assert.deepEqual(fold({ hasImage: true }), { kind: "standalone" });
 	assert.deepEqual(fold({ isTakenOverByCc: false }), { kind: "standalone" });
 	assert.deepEqual(fold({ toolName: "grep", isError: true }), { kind: "standalone" });
+	assert.deepEqual(fold({ toolName: "edit", isError: true }), { kind: "standalone" });
 });
 
 test("classify: unknown taken-over tool folds as other", () => {
@@ -241,6 +247,19 @@ test("single row: recall tools reuse the CC call-row summaries and readable name
 	assert.equal(stripRow(session), "⏺ Recall Session(foo · since 2d)");
 });
 
+test("single row: edit, write, notebook edit and observation pack targets", () => {
+	assert.equal(stripRow(formatSingleCompactRow(plain, info({ toolName: "edit", args: { path: "src/e.ts" }, category: "edit", metric: "+2/-1" }), 120, 0)), "⏺ Edit src/e.ts · +2/-1");
+	assert.equal(stripRow(formatSingleCompactRow(plain, info({ toolName: "write", args: { path: "src/w.ts" }, category: "write", metric: "3 lines" }), 120, 0)), "⏺ Write src/w.ts · 3 lines");
+	assert.equal(
+		stripRow(formatSingleCompactRow(plain, info({ toolName: "notebook_edit", args: { notebook_path: "nb.ipynb" }, category: "edit", metric: "updated" }), 120, 0)),
+		"⏺ Notebook_edit nb.ipynb · updated",
+	);
+	assert.equal(
+		stripRow(formatSingleCompactRow(plain, info({ toolName: "observation_pack", args: { summary: "2 results · 1.2K tokens avoided" }, category: "pack" }), 120, 0)),
+		"⏺ Observation Packed(2 results · 1.2K tokens avoided)",
+	);
+});
+
 test("single row: ls and find metrics", () => {
 	assert.equal(stripRow(formatSingleCompactRow(plain, info({ toolName: "ls", args: { path: "extensions" }, category: "list", metric: "15 entries" }), 120, 0)), "⏺ Ls(extensions) · 15 entries");
 	assert.equal(stripRow(formatSingleCompactRow(plain, info({ toolName: "find", args: { pattern: "*.ts" }, category: "search", metric: "8 files" }), 120, 0)), `⏺ Find("*.ts") · 8 files`);
@@ -262,8 +281,11 @@ test("phrase: fixed category order, pluralization, capitalization", () => {
 		info({ category: "read" }),
 		info({ toolName: "grep", category: "search" }),
 		info({ toolName: "grep", category: "search" }),
+		info({ toolName: "edit", category: "edit" }),
+		info({ toolName: "write", category: "write" }),
+		info({ toolName: "observation_pack", category: "pack" }),
 	]);
-	assert.equal(phrase, "Searched 2 patterns, read 4 files, ran 2 commands");
+	assert.equal(phrase, "Searched 2 patterns, read 4 files, edited 1 file, wrote 1 file, packed 1 output, ran 2 commands");
 });
 
 test("phrase: singular counts drop the plural s", () => {
@@ -303,7 +325,7 @@ test("phrase: three different tools on one mcp server count as one server", () =
 
 test("summary rows: settled group is one dim line with the expand hint", () => {
 	const rows = formatGroupSummaryRows(plain, { items: [info(), info({ toolCallId: "2" })] }, 120, 0);
-	assert.deepEqual(rows.map(stripRow), ["⏺ Read 2 files (ctrl+o to expand)"]);
+	assert.deepEqual(rows.map(stripRow), ["  Read 2 files (ctrl+o to expand)"]);
 });
 
 test("summary rows: active group is the summary plus a ⎿ hint row", () => {

@@ -8,14 +8,13 @@ import { formatDuration } from "./format.ts";
 
 export type ViewMode = "compact" | "detailed";
 
-export type CompactCategory = "search" | "read" | "list" | "mcp" | "script" | "bash" | "other";
+export type CompactCategory = "search" | "read" | "list" | "edit" | "write" | "pack" | "mcp" | "script" | "bash" | "other";
 
 export interface ClassifyInput {
 	toolName: string;
 	args: unknown;
 	isPartial: boolean;
 	isError: boolean;
-	hasImage: boolean;
 	isTakenOverByCc: boolean;
 }
 
@@ -55,7 +54,7 @@ export type CompactSegment<T> =
 	  }
 	| { readonly kind: "pass"; readonly item: T };
 
-const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "notebook_edit", "ask_user_question"]);
+const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["ask_user_question"]);
 const SUBAGENT_RE = /^(subagents?)(_|$)/;
 
 const BASH_READ_WORDS: ReadonlySet<string> = new Set(["cat", "head", "tail", "bat", "wc", "stat", "file"]);
@@ -82,9 +81,12 @@ const commandArgOf = (args: unknown): string => {
 };
 
 export const classifyToolForCompact = (input: ClassifyInput): ToolCompactClassification => {
-	if (input.isError || input.hasImage || !input.isTakenOverByCc) return { kind: "standalone" };
+	if (input.isError || !input.isTakenOverByCc) return { kind: "standalone" };
 	const name = input.toolName;
 	if (STANDALONE_TOOLS.has(name) || SUBAGENT_RE.test(name)) return { kind: "standalone" };
+	if (name === "edit" || name === "notebook_edit") return { kind: "collapsible", category: "edit" };
+	if (name === "write") return { kind: "collapsible", category: "write" };
+	if (name === "observation_pack") return { kind: "collapsible", category: "pack" };
 	if (mcpDisplayName(name, input.args) !== null) return { kind: "collapsible", category: "mcp" };
 	if (name === "read" || name === "obs_recall" || name === "session_recall" || name === "webfetch" || name === "read_page_content" || name === "notebook_read") {
 		return { kind: "collapsible", category: "read" };
@@ -188,7 +190,7 @@ export const partitionCompactItems = <T>(items: readonly CompactInputItem<T>[]):
 
 const capitalizeFirst = (s: string): string => (s === "" ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`);
 
-const COMPACT_DISPLAY_NAMES: Readonly<Record<string, string>> = { session_recall: "Recall Session" };
+const COMPACT_DISPLAY_NAMES: Readonly<Record<string, string>> = { session_recall: "Recall Session", observation_pack: "Observation Packed" };
 
 export const compactLabel = (info: CompactToolInfo): string =>
 	info.displayLabel ?? mcpDisplayName(info.toolName, info.args) ?? info.serverName ?? capitalizeFirst(COMPACT_DISPLAY_NAMES[info.toolName] ?? displayToolName(info.toolName));
@@ -205,7 +207,9 @@ export const compactTarget = (info: CompactToolInfo): { bare: boolean; text: str
 	const name = info.toolName;
 	const rec = (info.args !== null && typeof info.args === "object" && !Array.isArray(info.args) ? info.args : {}) as Record<string, unknown>;
 	const str = (k: string): string => (typeof rec[k] === "string" ? (rec[k] as string) : "");
-	if (name === "read") return { bare: true, text: str("path") };
+	if (name === "read" || name === "edit" || name === "write") return { bare: true, text: str("path") };
+	if (name === "notebook_edit") return { bare: true, text: str("notebook_path") || str("path") };
+	if (name === "observation_pack") return { bare: false, text: str("summary") };
 	if (name === "grep" || name === "find" || name === "glob") {
 		const path = str("path");
 		return { bare: false, text: `"${str("pattern")}"${path ? ` in ${path}` : ""}` };
@@ -227,11 +231,14 @@ export const compactHintText = (item: CompactToolInfo, now: number): string => {
 	return `${label}${target.bare ? ` ${target.text}` : `(${target.text})`}`;
 };
 
-const CATEGORY_ORDER: readonly CompactCategory[] = ["search", "read", "list", "mcp", "script", "bash", "other"];
+const CATEGORY_ORDER: readonly CompactCategory[] = ["search", "read", "list", "edit", "write", "pack", "mcp", "script", "bash", "other"];
 const CATEGORY_VERB: Readonly<Record<CompactCategory, [active: string, settled: string]>> = {
 	search: ["searching", "searched"],
 	read: ["reading", "read"],
 	list: ["listing", "listed"],
+	edit: ["editing", "edited"],
+	write: ["writing", "wrote"],
+	pack: ["packing", "packed"],
 	mcp: ["querying", "queried"],
 	script: ["running", "ran"],
 	bash: ["running", "ran"],
@@ -241,6 +248,9 @@ const CATEGORY_NOUN: Readonly<Record<CompactCategory, string>> = {
 	search: "pattern",
 	read: "file",
 	list: "dir",
+	edit: "file",
+	write: "file",
+	pack: "output",
 	mcp: "time",
 	script: "script",
 	bash: "command",
@@ -295,7 +305,7 @@ export const formatGroupSummaryRows = (theme: CCTheme, group: CompactGroupView, 
 	const phrase = compactGroupPhrase(group.items);
 	const suffix = ` (${expandKeyHint()} to expand)`;
 	if (!group.items.some((i) => i.isPartial)) {
-		return [truncateToWidth(`${theme.fg("dim", "⏺ ")}${theme.fg("dim", phrase)}${theme.fg("dim", suffix)}${RESET}`, w, "…")];
+		return [truncateToWidth(`  ${theme.fg("dim", `${phrase}${suffix}`)}${RESET}`, w, "…")];
 	}
 	const rows = [truncateToWidth(`${theme.fg("dim", blinkDot(now))} ${CC_WHITE}${phrase}${theme.fg("dim", `…${suffix}`)}${RESET}`, w, "…")];
 	if (group.hint !== undefined) rows.push(truncateToWidth(`${theme.fg("dim", GUTTER)}${theme.fg("toolOutput", group.hint)}${RESET}`, w, "…"));

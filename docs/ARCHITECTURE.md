@@ -30,8 +30,8 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/status-snapshot.ts` | `UsageTracker`：按 pi 事件采样会话用量快照，每帧只读缓存。 |
 | `lib/cc-status-line.ts` | cc-status 行与 cc-footer 行的纯渲染，输入 `StatusFrame`：右侧组（model·effort │ Ctx p% │ cost）、左右拼接、footer 组合、PM 模式标签、effort badge。 |
 | `lib/cc-rows.ts` | 工具行渲染（golden 逐字节钉死）与 `createCcToolResolver`：pi 逐组件求值的 resolver 组装。调用行摘要：内置七件套、MCP、pi-subagents 的 `subagent`（agent · task，`tasks` 批次同 workflow lane）与其余八个 typed 工具（run · message）。 |
-| `lib/cc-tool-group.ts` | 简洁模式的纯分组引擎（零宿主运行时依赖）：工具分类（成功/进行中 `bash` 可折叠、报错/图片/`edit`/`write`/`subagent*`/第三方接管永不折叠、纯只读单命令 bash 细分 read/search/list）、相邻合并与跨轮隐藏 thinking 透明吸收（`partitionCompactItems`）、单条 1 行带目标+指标与多条 1–2 行汇总（固定类别顺序、MCP server 去重封顶 `+K`）、`⎿` 实时提示文本与 600 ms 防闪烁稳定器、`Ctrl+O` 全局展开追踪器。由 `test/cc-tool-group.test.ts` 与 `test/cc-tool-group.oracle.ts`（LAW-CG-01–07）驱动。
-| `lib/cc-chat-compact.ts` | `InteractiveMode.chatContainer` 的非破坏性投影补丁：`PrototypeMethodAdapter` 幂等包装 `setHiddenThinkingLabel` / `addMessageToChat` / `showLoadedResources` / `setToolsExpanded` 四个入口，在 live `chatContainer` 实例上挂自有 `render`/`handleMouse`（pi-tui 以 `child.render === containerRender` 判定，实例自有方法即被外层容器严格调用）。绝不修改 `children` 数组；鸭子类型探测 `ToolExecutionComponent`（含 `cc-rows.ts` 打的 `cc-tui.ccTakenOver` 只读标记）、`AssistantMessageComponent`（无可见正文/无错误提示/全部 thinking 隐藏才可吸收）、镜像条目（内层 `customComponent` 上的 `cc-tui.mirror.itemMeta`）；点击单组展开/收起与透传组件的鼠标坐标按行号映射转发（dispatch 语义与 pi-tui 的 `dispatchMouseEvent` 对齐，根路径未导出故本地复刻）；渲染/探测任何异常回退原生 `Container.prototype.render`。restore 删除实例自有方法与原型包装，可重复 `/reload`。
+| `lib/cc-tool-group.ts` | 简洁模式的纯分组引擎（零宿主运行时依赖）：工具分类（成功/进行中 `bash`、`edit`/`write`/`notebook_edit`/图片读取/observation pack 可折叠，报错/`subagent*`/`ask_user_question`/第三方接管永不折叠，纯只读单命令 bash 细分 read/search/list）、相邻合并与跨轮隐藏 thinking 透明吸收（`partitionCompactItems`）、单条 1 行带目标+指标与多条 1–2 行汇总（固定类别顺序、MCP server 去重封顶 `+K`）、`⎿` 实时提示文本与 600 ms 防闪烁稳定器、`Ctrl+O` 全局展开追踪器。由 `test/cc-tool-group.test.ts` 与 `test/cc-tool-group.oracle.ts`（LAW-CG-01–07）驱动。
+| `lib/cc-chat-compact.ts` | `InteractiveMode.chatContainer` 的非破坏性投影补丁：`PrototypeMethodAdapter` 幂等包装 `setHiddenThinkingLabel` / `addMessageToChat` / `showLoadedResources` / `setToolsExpanded` 四个入口，在 live `chatContainer` 实例上挂自有 `render`/`handleMouse`（pi-tui 以 `child.render === containerRender` 判定，实例自有方法即被外层容器严格调用）。绝不修改 `children` 数组；鸭子类型探测 `ToolExecutionComponent`（含 `cc-rows.ts` 打的 `cc-tui.ccTakenOver` 只读标记）、`AssistantMessageComponent`（无可见正文/无错误提示/全部 thinking 隐藏才可吸收）、`cc-tui/observation-packed` 自定义条目（有效 sites 折叠成 `pack`，空/畸形 sites 透明）、镜像条目（内层 `customComponent` 上的 `cc-tui.mirror.itemMeta`）；点击单组展开/收起与透传组件的鼠标坐标按行号映射转发（dispatch 语义与 pi-tui 的 `dispatchMouseEvent` 对齐，根路径未导出故本地复刻）；渲染/探测任何异常回退原生 `Container.prototype.render`。restore 删除实例自有方法与原型包装，可重复 `/reload`。
 | `lib/cc-mirror-meta.ts` | 镜像条目的只读元数据协议（`Symbol.for("cc-tui.mirror.itemMeta")`）：镜像给 `tool` / `thinking` 渲染组件附着读取器，投影层鸭子类型读取后与主会话共用同一套简洁模式引擎；不改 `cc-mirror-transcript.ts` 的 append-only 事件流。
 | `lib/takeover-rules.ts` | 接管决策矩阵，纯函数、全组合表测。强制模式接管扩展工具的调用行，但 `subagent…` 命名空间（pi-subagents 自渲染 `⎿` 结果槽与 live 卡片）的结果行始终让给它自己。 |
 | `lib/tool-summary.ts` | schema 驱动的工具参数摘要（call 行的 args 文本）。 |
@@ -90,7 +90,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 - **压缩行**：`CompactionSummaryMessageComponent.prototype.updateDisplay` 补丁成 `⏺ Context compacted from N tokens` 一行，摘要走 `⎿` 槽展开；同时剥掉 Box 背景/内边距，让行贴平转录区。
 - **原生压缩指示器静音**：类未导出，所以在 TUI 组件树上搜 `CompactionStatusIndicator` 实例并覆盖其 `render` 为零行（实例级覆盖，pi 自己会在压缩结束时清理）。
 - **用户消息条**：`UserMessageComponent.prototype.rebuild` 补丁把子组件 `paddingY` 清零；markdown transformer 把 user 消息渲染成 `❯ ` 前缀 + rgb(55,55,55) 全宽背景条（NBSP 补宽），assistant 纯文本行强制白色、markdown 结构行保留主题色。
-- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（`edit`、报错、正文等）按原序拼接输出。折叠组按 `(width, 部分态位图, blink 相位桶, hint)` 签名缓存行；只有活跃组随 600 ms blink 相位重算，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-view`、`/claude-tui` 面板、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
+- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（报错、提问、subagent、正文等）按原序拼接输出；多工具汇总收口后是 CC 的两格缩进无圆点行，单行仍保留绿色 `⏺`。折叠组按 `(width, 部分态位图, blink 相位桶, hint)` 签名缓存行；只有活跃组随 600 ms blink 相位重算，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-view`、`/claude-tui` 面板、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
 
 ## 5. Statusline 子进程协议
 
@@ -139,7 +139,7 @@ rename 只保证读者永远看到完整文档，不保证合并：多个 pi 进
 - golden 逐字节钉住 `cc-rows` 的渲染输出（identity / recording 两种 theme），是渲染改动的等价网；字节同步测试钉住默认 statusline 脚本。
 - 联合测试在 sibling `pi-claude-code-core` 存在时才跑，否则 skip。
 - `docs/manual-verification.md` 覆盖自动化测不到的视觉行为。
-- oracle（`@tanstack/oracles`，`pnpm run gaps`）：`cc-status-line`、`statusline`、`pi-proto-adapter`、`subagent-presentation`、`replica-session`、`cc-tool-group`（LAW-CG-01–07：永不折叠、计数守恒、单条/多条形态、`Ctrl+O` 权威、宽度与零异常、透明吸收边界、提示防闪烁），以及管外部停靠的 `test/external-dock.oracle.ts`（`readExternalDock` / `publishExternalDock` / `clearExternalDock` / `ReplicaSession.dockedRows` / `ReplicaSession.ensureStatuslineRunner`）。
+- oracle（`@tanstack/oracles`，`pnpm run gaps`）：`cc-status-line`、`statusline`、`pi-proto-adapter`、`subagent-presentation`、`replica-session`、`cc-tool-group`（LAW-CG-01–07：折叠范围与硬边界、计数守恒、单条/多条形态、`Ctrl+O` 权威、宽度与零异常、透明吸收边界、提示防闪烁），以及管外部停靠的 `test/external-dock.oracle.ts`（`readExternalDock` / `publishExternalDock` / `clearExternalDock` / `ReplicaSession.dockedRows` / `ReplicaSession.ensureStatuslineRunner`）。
 
 ## 11. 历史设计文档
 
