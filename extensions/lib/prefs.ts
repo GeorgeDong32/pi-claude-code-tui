@@ -2,6 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, s
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { NoticeMode } from "./cc-notices.ts";
+import type { ViewMode } from "./cc-tool-group.ts";
 
 export interface StatusLinePrefs {
 
@@ -19,6 +20,7 @@ export interface ClaudeTuiPrefs {
 	statusLine?: Partial<StatusLinePrefs>;
 
 	notices?: { mode?: NoticeMode };
+	viewMode?: ViewMode;
 }
 
 export const defaultPrefsPath = (): string =>
@@ -149,4 +151,8 @@ export function resolveStatusLinePrefs(raw: Partial<StatusLinePrefs> | undefined
 
 export function resolveNoticeMode(raw: NoticeMode | undefined): NoticeMode {
 	return raw === "quiet" || raw === "off" ? raw : "compact";
+}
+
+export function resolveViewMode(raw: unknown): ViewMode {
+	return raw === "detailed" ? "detailed" : "compact";
 }

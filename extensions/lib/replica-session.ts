@@ -37,7 +37,9 @@ import { createCoreBusClient, createFooterChannel, createNotificationAdapter, ty
 import { noticeChip as noticeChipText, sharedNoticeCenter, type NoticeCenter, type NoticeMode } from "./cc-notices.ts";
 import type { ObsAdapter } from "./obs-savings.ts";
 import type { ToolParamSchema } from "./tool-summary.ts";
-import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs, type StatusLinePrefs } from "./prefs.ts";
+import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, resolveViewMode, savePrefs, type StatusLinePrefs } from "./prefs.ts";
+import type { ViewMode } from "./cc-tool-group.ts";
+import type { CCTheme } from "./cc-rows.ts";
 import { SPINNER_TICK_MS } from "./spinner-shimmer.ts";
 
 export interface UiSlots {
@@ -158,6 +160,7 @@ export class ReplicaSession {
 	private suspiciousYieldNotified = false;
 	private toolRowsPref: boolean | undefined;
 	private statusLinePrefs: StatusLinePrefs;
+	private viewModePref: ViewMode;
 	private toolRowsEnabled = true;
 	private autoYieldNotified = false;
 	private thinkingTipShown = false;
@@ -176,6 +179,7 @@ export class ReplicaSession {
 	private showNativeFooter = false;
 	private accentOpenAnsi = "\x1b[38;2;138;190;183m";
 	private themeFg: ((color: string, text: string) => string) | null = null;
+	private cachedTheme: CCTheme | null = null;
 	private ui: UiSlots | null = null;
 	private sessionGeneration = 0;
 	private footerRequeueTimer: ReturnType<typeof setTimeout> | null = null;
@@ -214,6 +218,7 @@ export class ReplicaSession {
 			});
 		this.toolRowsPref = initial.toolRows === true || initial.toolRows === false ? initial.toolRows : undefined;
 		this.statusLinePrefs = resolveStatusLinePrefs(initial.statusLine);
+		this.viewModePref = resolveViewMode(initial.viewMode);
 		this.toolRowsEnabled = this.toolRowsPref !== false && process.env.CC_TUI_TOOL_ROWS !== "0";
 		this.runState = new RunStateMachine({
 			now: () => (deps.now ? deps.now() : Date.now()),
@@ -271,6 +276,27 @@ export class ReplicaSession {
 
 	noticeMode(): NoticeMode {
 		return this.noticeCenter.mode();
+	}
+
+	viewMode(): ViewMode {
+		return this.viewModePref;
+	}
+
+	setViewMode(args: string, _ctx: unknown): string {
+		const a = args.trim().toLowerCase();
+		if (a !== "compact" && a !== "detailed") {
+			return `View mode: ${this.viewModePref} — usage: /claude-view compact|detailed`;
+		}
+		this.viewModePref = a;
+		savePrefs({ viewMode: a }, this.deps.prefsPath);
+		this.requestRender();
+		return `View mode: ${a}`;
+	}
+
+	// The compact projection renders between frames, outside pi's widget factories, so it
+	// re-reads the theme cached at every enable() (AGENTS trap 3: ctx dies with the session).
+	ccTheme(): CCTheme | null {
+		return this.cachedTheme;
 	}
 
 	setNoticeMode(mode: NoticeMode): void {
@@ -426,6 +452,7 @@ export class ReplicaSession {
 			this.dockTui = null;
 			this.lastGoodStatusRows = null;
 			this.lastGoodFooterRows = null;
+			this.cachedTheme = null;
 			this.headerModelLabel = "Default model";
 			this.headerCwd = process.cwd();
 		});
@@ -991,13 +1018,17 @@ export class ReplicaSession {
 	private cacheAccentAnsi(ui: UiSlots): void {
 		try {
 			const t = ui.theme;
-			if (t?.fg) this.themeFg = (c, s) => t.fg(c, s);
+			if (t !== undefined && t.fg) {
+				this.themeFg = (c, s) => t.fg(c, s);
+				this.cachedTheme = { fg: (c, s) => t.fg(c, s), bold: (s) => t.bold(s) };
+			} else this.cachedTheme = null;
 			const seq = t?.fg?.("accent", "");
 			if (typeof seq === "string" && seq.includes("38;")) {
 				this.accentOpenAnsi = seq.slice(0, seq.indexOf("m") + 1);
 				setEditorAccentOpen(this.accentOpenAnsi);
 			}
 		} catch {
+			this.cachedTheme = null;
 		}
 	}
 

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, savePrefs, withPrefsLock } from "../extensions/lib/prefs.ts";
+import { loadPrefs, resolveNoticeMode, resolveStatusLinePrefs, resolveViewMode, savePrefs, withPrefsLock } from "../extensions/lib/prefs.ts";
 
 test("loadPrefs reads a file saved with a UTF-8 byte-order mark (Windows editors)", () => {
 	const path = withTempFile();
@@ -200,4 +200,22 @@ test("savePrefs: an unusable lock location is not an error", () => {
 	writeFileSync(notADir, "x");
 	savePrefs({ toolRows: true }, join(notADir, "claude-tui.json"));
 	assert.equal(readFileSync(notADir, "utf8"), "x");
+});
+
+test("AC-01 resolveViewMode: absent, corrupt or unknown values fall back to compact", () => {
+	assert.equal(resolveViewMode(undefined), "compact");
+	assert.equal(resolveViewMode("detailed"), "detailed");
+	assert.equal(resolveViewMode("compact"), "compact");
+	assert.equal(resolveViewMode("bogus"), "compact");
+	assert.equal(resolveViewMode(null), "compact");
+	assert.equal(resolveViewMode(42), "compact");
+});
+
+test("AC-01 viewMode round-trips through savePrefs without touching siblings", () => {
+	const path = withTempFile();
+	savePrefs({ toolRows: true }, path);
+	savePrefs({ viewMode: "detailed" }, path);
+	assert.deepEqual(loadPrefs(path), { toolRows: true, viewMode: "detailed" });
+	const parsed = JSON.parse(readFileSync(path, "utf8")) as { viewMode?: unknown };
+	assert.equal(resolveViewMode(parsed.viewMode), "detailed");
 });

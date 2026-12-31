@@ -7,6 +7,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { diagLog, makeSlots, setupSession, PHASE_KEY, type Holder } from "./support/replica-session-harness.ts";
@@ -981,4 +984,23 @@ test("loop pill: the change check is by value — a fresh object with equal coun
 	} finally {
 		h.dispose();
 	}
+});
+
+test("AC-01 viewMode: fresh prefs default to compact; setViewMode persists and redraws", () => {
+	const h = setupSession({ prefs: "{ not json" });
+	assert.equal(h.session.viewMode(), "compact");
+	assert.match(h.session.setViewMode("", h.slots), /usage/);
+	assert.equal(h.session.viewMode(), "compact");
+	assert.equal(h.session.setViewMode("detailed", h.slots), "View mode: detailed");
+	assert.equal(h.session.viewMode(), "detailed");
+	assert.equal(readFileSync(h.prefsPath, "utf8").includes('"viewMode": "detailed"'), true);
+	assert.equal(h.session.setViewMode("compact", h.slots), "View mode: compact");
+});
+
+test("AC-01 viewMode: detailed persists into the next session instance", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cctui-viewmode-"));
+	const prefsPath = join(dir, "claude-tui.json");
+	writeFileSync(prefsPath, JSON.stringify({ viewMode: "detailed" }));
+	const h = setupSession({ prefs: JSON.stringify({ viewMode: "detailed" }) });
+	assert.equal(h.session.viewMode(), "detailed");
 });

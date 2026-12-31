@@ -9,6 +9,7 @@ import {
 	rootMenuItems,
 	statuslineMenuItems,
 	toolRowsMenuItems,
+	viewModeMenuItems,
 	type CcTuiMenuState,
 	openSettingsMenu,
 	snapshotMenuState,
@@ -17,6 +18,7 @@ import {
 const base: CcTuiMenuState = {
 	replicaOn: true,
 	toolRows: "auto",
+	viewMode: "compact",
 	nativeFooter: false,
 	statuslineOn: true,
 	statuslineBadge: true,
@@ -30,6 +32,7 @@ test("rootMenuItems reflects current state in labels", () => {
 	assert.deepEqual(labels, [
 		"CC replica: on",
 		"Tool rows: auto",
+		"View mode: compact",
 		"Native footer: off",
 		"Statusline: on · badge on",
 		"Notices mode: compact",
@@ -39,15 +42,16 @@ test("rootMenuItems reflects current state in labels", () => {
 	assert.equal(new Set(labels).size, labels.length);
 	assert.deepEqual(
 		items.map((i) => i.action),
-		["toggle-replica", "pick-tool-rows", "toggle-footer", "pick-statusline", "pick-notice-mode", "reroll-verb"],
+		["toggle-replica", "pick-tool-rows", "pick-view-mode", "toggle-footer", "pick-statusline", "pick-notice-mode", "reroll-verb"],
 	);
 });
 
 test("rootMenuItems tracks flipped state", () => {
-	const items = rootMenuItems({ ...base, replicaOn: false, nativeFooter: true, noticeMode: "quiet" });
+	const items = rootMenuItems({ ...base, replicaOn: false, nativeFooter: true, noticeMode: "quiet", viewMode: "detailed" });
 	assert.equal(items[0]!.label, "CC replica: off");
-	assert.equal(items[2]!.label, "Native footer: on");
-	assert.equal(items[4]!.label, "Notices mode: quiet");
+	assert.equal(items[2]!.label, "View mode: detailed");
+	assert.equal(items[3]!.label, "Native footer: on");
+	assert.equal(items[5]!.label, "Notices mode: quiet");
 });
 
 test("toolRowsMenuItems marks the current value", () => {
@@ -80,6 +84,12 @@ test("noticeModeMenuItems covers all three modes and marks current", () => {
 	assert.equal(items[2]!.label, "off (current)");
 });
 
+test("viewModeMenuItems covers both modes and marks current", () => {
+	const items = viewModeMenuItems("compact");
+	assert.deepEqual(items.map((i) => i.arg), ["compact", "detailed"]);
+	assert.equal(items[0]!.label, "compact (current)");
+});
+
 test("settings flow: picks drive the host; Esc closes; toggle reports through the host", async () => {
 	const calls: string[] = [];
 	let enabled = true;
@@ -87,6 +97,7 @@ test("settings flow: picks drive the host; Esc closes; toggle reports through th
 		isEnabled: () => enabled,
 		footerMode: () => false,
 		noticeMode: () => "compact" as const,
+		viewMode: () => "compact" as const,
 		setFooterModeFromCommand: (args: string) => {
 			calls.push(`footer:${args}`);
 			return { native: true };
@@ -94,6 +105,10 @@ test("settings flow: picks drive the host; Esc closes; toggle reports through th
 		setToolRows: (args: string) => {
 			calls.push(`rows:${args}`);
 			return "rows ok";
+		},
+		setViewMode: (args: string) => {
+			calls.push(`view:${args}`);
+			return "view ok";
 		},
 		setStatusline: (args: string) => {
 			calls.push(`sl:${args}`);
@@ -120,4 +135,36 @@ test("settings flow: picks drive the host; Esc closes; toggle reports through th
 	assert.deepEqual(calls, ["footer:"]);
 	assert.deepEqual(notified, ["Native footer on — CC status widget hidden"]);
 	assert.equal(snapshotMenuState(host as never, join(tmpdir(), "no-such-prefs.json")).replicaOn, true);
+});
+
+test("settings flow: picking a view mode calls setViewMode and notifies", async () => {
+	const calls: string[] = [];
+	const host = {
+		isEnabled: () => true,
+		footerMode: () => false,
+		noticeMode: () => "compact" as const,
+		viewMode: () => "compact" as const,
+		setFooterModeFromCommand: () => ({ native: false }),
+		setToolRows: () => "",
+		setViewMode: (args: string) => {
+			calls.push(`view:${args}`);
+			return "view ok";
+		},
+		setStatusline: () => "",
+		setNoticeMode: () => {},
+		rerollVerb: () => "Baking",
+		toggleFromCommand: () => "toggled",
+	};
+	const notified: string[] = [];
+	const answers = ["View mode: compact", "detailed", undefined];
+	const ctx = {
+		ui: {
+			select: async () => answers.shift(),
+			input: async () => undefined,
+			notify: (m: string) => notified.push(m),
+		},
+	};
+	await openSettingsMenu(ctx as never, host as never, join(tmpdir(), "no-such-prefs.json"));
+	assert.deepEqual(calls, ["view:detailed"]);
+	assert.deepEqual(notified, ["view ok"]);
 });

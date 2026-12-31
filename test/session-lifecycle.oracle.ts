@@ -101,7 +101,10 @@ are judged on tools with unique names; a `/claude-tools` argument other than `au
 or none toggles the rows in a way no document describes, and is outside the grammar (no argument
 resets to auto while nothing is saved, else toggles: README's "No argument toggles"). The reader of
 the thinking preference answers a caller that only negates it, so `false` and `undefined` are
-one answer. A theme that paints accent without a `38;` sequence leaves the accent as it was;
+one answer. A theme that paints accent without a `38;` sequence leaves the accent as it was. The
+projection's cached theme is the same theme under a narrower answer: `ccTheme()` hands back the
+last theme with an `fg` (its `fg`/`bold` delegates), `null` without one, and `null` again after a
+release;
 whether it should return to the package's own is not decided. The stock editor (no
 `editorFactory` injected) is built by pi with its own TUI, so the cursor sequence derived from
 the accent and the editor module's own accent default are test/claude-tui-editor.test.ts's. The
@@ -335,6 +338,10 @@ interface View {
 	options: Record<string, unknown>;
 	accent: string | null;
 	patchFg: string;
+	/** What `ccTheme().fg("accent", "x")` paints, `none` without a cached theme. */
+	ccFg: string;
+	/** What `ccTheme().bold("b")` paints, `none` without a cached theme. */
+	ccBold: string;
 	header: HeaderView | null;
 	repaints: number;
 	schemas: Record<string, unknown>;
@@ -436,6 +443,8 @@ interface ModelState {
 	usage: { last: Usage; total: Usage };
 	label: string | null;
 	themeFg: "unset" | SlotsSpec["theme"];
+	/** The theme the accent cache last saw with an `fg`, or `null` (the projection's `ccTheme()` answer). */
+	ccTheme: SlotsSpec["theme"] | null;
 	accent: string;
 	accentBuilt: string | null;
 	effort: string | undefined;
@@ -487,6 +496,7 @@ const initial = (h: History): ModelState => ({
 	usage: { last: NOTHING, total: NOTHING },
 	label: null,
 	themeFg: "unset",
+	ccTheme: null,
 	accent: DEFAULT_ACCENT,
 	accentBuilt: null,
 	effort: "medium",
@@ -559,7 +569,7 @@ const release = (s: ModelState, ui: ResolvedSlots, out: string[], entered: strin
 	entered.push("released");
 	if (s.dock) entered.push("dock-dropped");
 	if (s.requeue) entered.push("requeue-cancelled");
-	return { ...s, enabled: false, requeue: false, requeueKilled: s.requeue || s.requeueKilled, dock: false, ui: false, headerFactory: ui.mode === "tui" ? false : s.headerFactory, released: s.released + (s.editor ? 1 : 0), editor: false, headerModel: "Default model", headerCwd: null, everReleased: true };
+	return { ...s, enabled: false, requeue: false, requeueKilled: s.requeue || s.requeueKilled, dock: false, ui: false, headerFactory: ui.mode === "tui" ? false : s.headerFactory, released: s.released + (s.editor ? 1 : 0), editor: false, headerModel: "Default model", headerCwd: null, ccTheme: null, everReleased: true };
 };
 
 /** pi's own loader row, thinking label, editor, footer and widgets, in place of the session's. */
@@ -599,6 +609,8 @@ const enableIn = (s0: ModelState, ui: ResolvedSlots, h: History, out: string[], 
 	s = { ...s, enabled: true, armed: null };
 	out.push("bus:activate");
 	if (ui.theme !== "no-fg" && ui.theme !== "none") s = { ...s, themeFg: ui.theme };
+	// cacheAccentAnsi keeps the theme around for the projection: one with an `fg`, else none.
+	s = { ...s, ccTheme: ui.theme === "no-fg" || ui.theme === "none" ? null : ui.theme };
 	const open = accentOpen(ui.theme);
 	if (open !== undefined) s = { ...s, accent: open };
 	else entered.push("accent-kept");
@@ -843,6 +855,8 @@ const step = (state: ModelState, op: Op, plan: Plan): StepResult => {
 		options: { "cc-status": null, "cc-footer": s.footerPlacement ? BELOW : null },
 		accent: s.accentBuilt,
 		patchFg: s.patchesApplied && s.themeFg !== "unset" ? paint(s.themeFg, "x") : "none",
+		ccFg: s.ccTheme === null ? "none" : paint(s.ccTheme, "x"),
+		ccBold: s.ccTheme === null ? "none" : "b",
 		header: s.headerEver ? { model: s.headerModel, effort: s.effort ?? "off", cwds: s.headerCwd === null ? [] : [s.headerCwd] } : null,
 		repaints,
 		schemas,
@@ -1094,6 +1108,17 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
 					patchFg = `throws: ${String((thrown as Error)?.message ?? thrown)}`;
 				}
 			}
+			let ccFg = "none";
+			let ccBold = "none";
+			const cct = h.session.ccTheme();
+			if (cct !== null) {
+				try {
+					ccFg = cct.fg("accent", "x") ?? "∅";
+					ccBold = cct.bold("b") ?? "∅";
+				} catch (thrown) {
+					ccFg = `throws: ${String((thrown as Error)?.message ?? thrown)}`;
+				}
+			}
 			const last = h.deps.statusline.requests.at(-1);
 			let json: Json | null = null;
 			if (last) {
@@ -1122,6 +1147,8 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
 				options: { "cc-status": h.rec.widgetOptions.get("cc-status") ?? null, "cc-footer": h.rec.widgetOptions.get("cc-footer") ?? null },
 				accent: h.rec.editorAccent,
 				patchFg,
+				ccFg,
+				ccBold,
 				header,
 				repaints: repaintDelta,
 				schemas,
@@ -1239,7 +1266,7 @@ const noticesStarting = (prefix: string) => (timeline: string[]): string[] => ti
 const footerOf: Projection = (v) => ({ slots: v.timeline.filter((e) => FOOTER_SLOTS.has(e)), widgets: v.widgets, footer: v.footer, options: v.options, native: v.native, nativeResult: v.nativeResult, blank: v.blank });
 const toolsOf: Projection = (v) => ({ rows: v.rows, prefs: v.prefs, message: v.message, schemas: v.schemas, yields: noticesStarting("CC tool rows auto-off")(v.timeline), scans: v.timeline.filter((e) => e.startsWith("obs:scan:")) });
 const thinkingOf: Projection = (v) => ({ label: v.label, tips: noticesStarting("Tip:")(v.timeline) });
-const accentOf: Projection = (v) => ({ accent: v.accent, patchFg: v.patchFg, header: v.header, editorReturned: v.editorReturned, released: v.released });
+const accentOf: Projection = (v) => ({ accent: v.accent, patchFg: v.patchFg, ccFg: v.ccFg, ccBold: v.ccBold, header: v.header, editorReturned: v.editorReturned, released: v.released });
 const resetOf: Projection = (v) => ({ timeline: v.timeline, error: v.error, diag: v.diag, repaints: v.repaints, requests: v.requests, json: v.json, header: v.header });
 
 const stepsOf = (obs: ReadonlyArray<Observation>): View[] => obs.filter((o) => o.checkpoint === "step").map((o) => o.value as View);
@@ -1395,6 +1422,7 @@ oracleProperty<History, Expected, Plan>({
 	reached: reachedIn(ACCENT_STATES),
 	owns: [
 		"extensions/lib/replica-session.ts#ReplicaSession.cacheAccentAnsi",
+		"extensions/lib/replica-session.ts#ReplicaSession.ccTheme",
 		"extensions/lib/replica-session.ts#ReplicaSession.setEditor",
 		"extensions/lib/replica-session.ts#ReplicaSession.applyHeader",
 	],

@@ -1,11 +1,14 @@
 import type { NoticeMode } from "./cc-notices.ts";
 import { loadPrefs, resolveStatusLinePrefs } from "./prefs.ts";
+import type { ViewMode } from "./cc-tool-group.ts";
 
 export interface CcTuiMenuState {
 
 	replicaOn: boolean;
 
 	toolRows: "on" | "off" | "auto";
+
+	viewMode: ViewMode;
 
 	nativeFooter: boolean;
 	statuslineOn: boolean;
@@ -18,6 +21,7 @@ export interface CcTuiMenuState {
 export type RootAction =
 	| "toggle-replica"
 	| "pick-tool-rows"
+	| "pick-view-mode"
 	| "toggle-footer"
 	| "pick-statusline"
 	| "pick-notice-mode"
@@ -33,6 +37,7 @@ export function rootMenuItems(s: CcTuiMenuState): MenuOption[] {
 	return [
 		{ label: `CC replica: ${s.replicaOn ? "on" : "off"}`, action: "toggle-replica" },
 		{ label: `Tool rows: ${s.toolRows}`, action: "pick-tool-rows" },
+		{ label: `View mode: ${s.viewMode}`, action: "pick-view-mode" },
 		{ label: `Native footer: ${s.nativeFooter ? "on" : "off"}`, action: "toggle-footer" },
 		{
 			label: `Statusline: ${s.statuslineOn ? "on" : "off"} · badge ${s.statuslineBadge ? "on" : "off"}`,
@@ -75,16 +80,22 @@ export function noticeModeMenuItems(now: NoticeMode): SubOption[] {
 	return (["compact", "quiet", "off"] as NoticeMode[]).map((v) => ({ label: current(v, now), arg: v }));
 }
 
+export function viewModeMenuItems(now: ViewMode): SubOption[] {
+	return (["compact", "detailed"] as ViewMode[]).map((v) => ({ label: current(v, now), arg: v }));
+}
+
 // The interactive settings panel's flow. The host is the ReplicaSession
 // (structurally), so the entry only forwards ctx.
 export interface SettingsMenuHost {
 	isEnabled(): boolean;
 	footerMode(): boolean;
 	noticeMode(): NoticeMode;
+	viewMode(): ViewMode;
 	setFooterModeFromCommand(args: string, ctx: unknown): { native: boolean };
 	setToolRows(args: string, ctx: unknown): string;
 	setStatusline(args: string, ctx: unknown): string | null;
 	setNoticeMode(mode: NoticeMode): void;
+	setViewMode(args: string, ctx: unknown): string;
 	rerollVerb(): string;
 	toggleFromCommand(ctx: unknown): string;
 }
@@ -103,6 +114,7 @@ export function snapshotMenuState(host: SettingsMenuHost, prefsPath: string): Cc
 	return {
 		replicaOn: host.isEnabled(),
 		toolRows: prefs.toolRows === true ? "on" : prefs.toolRows === false ? "off" : "auto",
+		viewMode: host.viewMode(),
 		nativeFooter: host.footerMode(),
 		statuslineOn: sl.enabled,
 		statuslineBadge: sl.badge,
@@ -128,6 +140,11 @@ export async function openSettingsMenu(ctx: SettingsMenuCtx, host: SettingsMenuH
 			const pick = await ctx.ui.select("Tool rows", sub.map((i) => i.label));
 			const arg = sub.find((i) => i.label === pick)?.arg;
 			if (arg) ctx.ui.notify(host.setToolRows(arg, ctx), "info");
+		} else if (action === "pick-view-mode") {
+			const sub = viewModeMenuItems(state().viewMode);
+			const pick = await ctx.ui.select("View mode", sub.map((i) => i.label));
+			const arg = sub.find((i) => i.label === pick)?.arg;
+			if (arg) ctx.ui.notify(host.setViewMode(arg, ctx), "info");
 		} else if (action === "pick-statusline") {
 			const sub = statuslineMenuItems(state());
 			const pick = await ctx.ui.select("Statusline", sub.map((i) => i.label));
