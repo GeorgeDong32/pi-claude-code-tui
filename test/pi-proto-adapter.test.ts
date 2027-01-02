@@ -12,6 +12,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { PrototypeMethodAdapter, type ThemeFg } from "../extensions/lib/pi-proto-adapter.ts";
+import { createSkillOrderPatch } from "../extensions/lib/cc-skill-order.ts";
+import { createChatCompactPatch } from "../extensions/lib/cc-chat-compact.ts";
 
 interface TestHost {
 	value: string;
@@ -341,4 +343,140 @@ test("adapter: no-arg originals stay equivalent under apply(this, []) (DEC-N4 ba
 	assert.equal(host.ran, "cc-wrap");
 	assert.equal(originalArgs.length, 0, "original saw zero args — apply(this,[]) ≡ call(this)");
 	adapter.restore();
+});
+
+test("adapter: restoring an inner stacked adapter never swallows calls to the original", () => {
+	const cls = makeClass();
+	const calls: string[] = [];
+	(cls.prototype as unknown as Record<string, unknown>).updateDisplay = function (
+		this: TestHost,
+		arg?: string,
+	): void {
+		calls.push(`native:${arg ?? ""}`);
+		this.ran = `native:${arg ?? ""}`;
+	};
+	const inner = new PrototypeMethodAdapter({
+		proto: cls.prototype,
+		method: "updateDisplay",
+		marker: "__ccInner",
+		hostMatches: () => true,
+		body: (host, _fg, original, args) => {
+			calls.push("inner");
+			original?.apply(host, [...args]);
+		},
+	});
+	const outer = new PrototypeMethodAdapter({
+		proto: cls.prototype,
+		method: "updateDisplay",
+		marker: "__ccOuter",
+		hostMatches: () => true,
+		body: (host, _fg, original, args) => {
+			calls.push("outer");
+			original?.apply(host, [...args]);
+		},
+	});
+
+	inner.apply(() => plain);
+	outer.apply(() => plain);
+
+	// Non-LIFO restore (the exact /reload bug between skillOrderPatch and chatCompactPatch):
+	// inner cannot unlink itself while outer sits on top, so it must pass through to native
+	// instead of clearing its saved original into a no-op black hole.
+	inner.restore();
+	outer.restore();
+
+	const host = new cls() as unknown as { updateDisplay(arg: string): void; ran: string };
+	host.updateDisplay("测试");
+	assert.equal(host.ran, "native:测试", "native method must still run after non-LIFO restore");
+	assert.deepEqual(calls, ["native:测试"], "restored inner body must not run after restore");
+});
+
+test("adapter: LIFO restore cleanly unlinks stacked patches across reload", () => {
+	const cls = makeClass();
+	const native = cls.prototype.updateDisplay;
+	const inner = new PrototypeMethodAdapter({
+		proto: cls.prototype,
+		method: "updateDisplay",
+		marker: "__ccInner",
+		hostMatches: () => true,
+		body: (host, _fg, original, args) => {
+			original?.apply(host, [...args]);
+		},
+	});
+	const outer = new PrototypeMethodAdapter({
+		proto: cls.prototype,
+		method: "updateDisplay",
+		marker: "__ccOuter",
+		hostMatches: () => true,
+		body: (host, _fg, original, args) => {
+			original?.apply(host, [...args]);
+		},
+	});
+
+	inner.apply(() => plain);
+	outer.apply(() => plain);
+	outer.restore();
+	inner.restore();
+
+	assert.equal(cls.prototype.updateDisplay, native);
+	assert.equal((cls.prototype as unknown as Record<string, unknown>).__ccInner, undefined);
+	assert.equal((cls.prototype as unknown as Record<string, unknown>).__ccOuter, undefined);
+});
+
+test("reload regression: skillOrderPatch + chatCompactPatch on addMessageToChat never swallow user messages", () => {
+	class FakeInteractiveMode {
+		chatContainer = {
+			children: [] as unknown[],
+			addChild(c: unknown) {
+				this.children.push(c);
+			},
+			render() {
+				return [];
+			},
+		};
+		addMessageToChat(msg: { role: string; text: string }) {
+			this.chatContainer.addChild(msg);
+		}
+		setHiddenThinkingLabel() {}
+		showLoadedResources() {}
+		setToolsExpanded() {}
+	}
+	const proto = FakeInteractiveMode.prototype;
+	const nativeAdd = proto.addMessageToChat;
+
+	const makePair = () => {
+		const skill = createSkillOrderPatch(proto);
+		const compact = createChatCompactPatch(proto, {
+			viewMode: () => "compact",
+			theme: () => null,
+			requestRender: () => {},
+			now: () => 0,
+		})!;
+		return { skill, compact };
+	};
+
+	// First session applies skillOrder then chatCompact, then /reload shuts down in LIFO order.
+	const first = makePair();
+	first.skill.apply();
+	first.compact.apply();
+	first.compact.restore();
+	first.skill.restore();
+	assert.equal(proto.addMessageToChat, nativeAdd, "LIFO restore must leave native addMessageToChat intact");
+
+	// Second session (after /reload) applies again; user messages must reach chatContainer.
+	const second = makePair();
+	second.skill.apply();
+	second.compact.apply();
+
+	const host = new FakeInteractiveMode();
+	host.addMessageToChat({ role: "user", text: "测试" });
+	assert.equal(host.chatContainer.children.length, 1);
+	assert.deepEqual(host.chatContainer.children[0], { role: "user", text: "测试" });
+
+	// Even a non-LIFO shutdown must still let native addMessageToChat deliver user messages.
+	second.skill.restore();
+	second.compact.restore();
+	host.addMessageToChat({ role: "user", text: "测试2" });
+	assert.equal(host.chatContainer.children.length, 2);
+	assert.deepEqual(host.chatContainer.children[1], { role: "user", text: "测试2" });
 });

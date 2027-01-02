@@ -125,13 +125,16 @@ export default function (pi: ExtensionAPI) {
 				chatCompactPatch?.apply();
 			},
 			restoreAll: () => {
-				restoreCompactionRow();
-				restoreSkillRow();
-				skillOrderPatch?.restore();
-				restoreApiErrorRow();
-				userBarAdapter.restore();
-				noticeTaps?.restore();
+				// Restore in strict LIFO order so stacked patches on the same
+				// prototype method (e.g. skillOrderPatch + chatCompactPatch on
+				// InteractiveMode.prototype.addMessageToChat) unlink cleanly.
 				chatCompactPatch?.restore();
+				noticeTaps?.restore();
+				userBarAdapter.restore();
+				restoreApiErrorRow();
+				skillOrderPatch?.restore();
+				restoreSkillRow();
+				restoreCompactionRow();
 			},
 		},
 		prefsPath,

@@ -24,6 +24,8 @@ export class PrototypeMethodAdapter {
 	private currentFg: (() => ThemeFg | null) | null = null;
 	private wrapper: ((this: never, ...args: unknown[]) => void) | undefined;
 	private original: ((...args: unknown[]) => unknown) | undefined;
+	private markerFn: ((next: () => ThemeFg | null) => void) | undefined;
+	private active = false;
 
 	constructor(options: PrototypeMethodAdapterOptions) {
 		this.options = options;
@@ -42,8 +44,13 @@ export class PrototypeMethodAdapter {
 			const original = proto[this.options.method];
 			this.original =
 				typeof original === "function" ? (original as (...args: unknown[]) => unknown) : undefined;
+			this.active = true;
 			const adapter = this;
 			const wrapper = function (this: unknown, ...args: unknown[]): void {
+				if (!adapter.active) {
+					adapter.original?.apply(this, args);
+					return;
+				}
 				const fg = (color: string, text: string): string => {
 					const paint = adapter.currentFg !== null ? adapter.currentFg() : null;
 					return paint !== null && paint !== undefined ? paint(color, text) : text;
@@ -56,30 +63,40 @@ export class PrototypeMethodAdapter {
 					adapter.original?.apply(this, args);
 				}
 			} as (this: never, ...args: unknown[]) => void;
-			this.wrapper = wrapper;
-			proto[this.options.method] = wrapper;
-			proto[this.options.marker] = (next: () => ThemeFg | null) => {
+			const markerFn = (next: () => ThemeFg | null) => {
 				adapter.currentFg = next;
+				adapter.active = true;
 			};
+			this.wrapper = wrapper;
+			this.markerFn = markerFn;
+			proto[this.options.method] = wrapper;
+			proto[this.options.marker] = markerFn;
 		} catch {
 
 		}
 	}
 
 	restore(): void {
+		this.active = false;
+		this.currentFg = null;
 		try {
 			const proto = this.options.proto as unknown as Record<string, unknown>;
 			if (this.wrapper !== undefined && proto[this.options.method] === this.wrapper) {
 				if (this.original !== undefined) proto[this.options.method] = this.original;
 				else delete proto[this.options.method];
-				delete proto[this.options.marker];
+				if (this.markerFn !== undefined && proto[this.options.marker] === this.markerFn) {
+					delete proto[this.options.marker];
+				}
+				this.wrapper = undefined;
+				this.original = undefined;
+				this.markerFn = undefined;
 			}
+			// When another wrapper sits on top of ours, keep `this.original` and the
+			// marker intact: the buried wrapper degrades to a pure pass-through instead
+			// of becoming a no-op black hole, and a later apply cannot clobber the
+			// outer owner.
 		} catch {
 
-		} finally {
-			this.wrapper = undefined;
-			this.original = undefined;
-			this.currentFg = null;
 		}
 	}
 }
