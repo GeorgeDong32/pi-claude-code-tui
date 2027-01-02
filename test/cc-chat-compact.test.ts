@@ -980,3 +980,455 @@ test("hint stabilizer: a fast tool switch inside 600ms keeps the previous hint",
 	w.setNow(1700);
 	assert.equal(linesOf(w).map(stripRow)[2], "  ⎿  Bash(make)");
 });
+
+// ── Layer 1 & Layer 2 cache invalidation & steady-state complexity ──────
+
+test("cache invalidation: ToolExecutionLike in-place mutations refresh output", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const tool = new FakeTool("read", "t1", { path: "a.ts" });
+	push(w.host.chatContainer, tool);
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "● Read a.ts");
+
+	tool.args = { path: "b.ts" };
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "● Read b.ts");
+
+	const content = [{ type: "text", text: "line1" }];
+	tool.result = { content, isError: false };
+	tool.isPartial = false;
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Read b.ts · 1 lines");
+
+	content.push({ type: "text", text: "line2\nline3" });
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Read b.ts · 3 lines");
+
+	tool.result.isError = true;
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Read b.ts · 3 lines · failed");
+
+	tool.hideComponent = true;
+	assert.deepEqual(linesOf(w).map(stripRow), []);
+
+	tool.hideComponent = false;
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Read b.ts · 3 lines · failed");
+});
+
+test("cache invalidation: AssistantLike hideThinkingBlock toggle via setHiddenThinkingLabel invalidates frozen prefix", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const t1 = read("a");
+	t1.settle();
+	const think = thinkingA();
+	think.lastMessage.stopReason = "toolUse";
+	const t2 = read("b");
+	t2.settle();
+	const done = textA("final answer");
+	done.lastMessage.stopReason = "stop";
+	push(w.host.chatContainer, t1, think, t2, done);
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"  Read 2 files (ctrl+o to expand)",
+		"",
+		"✻ Thinking…",
+		"final answer",
+		"stop: stop",
+	]);
+
+	think.hideThinkingBlock = false;
+	done.hideThinkingBlock = false;
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host, "shown");
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"⏺ Read a.ts · 1 lines",
+		"",
+		"thinking: hmm",
+		"stop: toolUse",
+		"",
+		"⏺ Read b.ts · 1 lines",
+		"",
+		"thinking: hmm",
+		"final answer",
+		"stop: stop",
+	]);
+});
+
+test("cache invalidation: clicking a historical assistant to toggle thinkingVisibilityOverrides invalidates frozen prefix", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const t1 = read("a");
+	t1.settle();
+	const visible = textA("middle");
+	visible.lastMessage.stopReason = "stop";
+	visible.handleMouse = () => {
+		visible.thinkingVisibilityOverrides.set(0, false);
+		return { handled: true };
+	};
+	const done = textA("end");
+	done.lastMessage.stopReason = "stop";
+	push(w.host.chatContainer, t1, visible, done);
+	const before = linesOf(w).map(stripRow);
+	assert.deepEqual(before, [
+		"",
+		"⏺ Read a.ts · 1 lines",
+		"",
+		"✻ Thinking…",
+		"middle",
+		"stop: stop",
+		"",
+		"✻ Thinking…",
+		"end",
+		"stop: stop",
+	]);
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.equal((handleMouse(mouseEvent(3, before.length)) as { handled: boolean }).handled, true);
+	const after = linesOf(w).map(stripRow);
+	assert.equal(after[3], "thinking: hmm");
+});
+
+test("cache invalidation: streaming text appended and mutated in place on AssistantLike", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const t1 = read("a");
+	t1.settle();
+	const stream = new FakeAssistant({ role: "assistant", content: [{ type: "thinking", thinking: "plan" }] });
+	push(w.host.chatContainer, t1, stream);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts · 1 lines", "", "✻ Thinking…"]);
+
+	stream.lastMessage.content.push({ type: "text", text: "Hel" });
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts · 1 lines", "", "✻ Thinking…", "Hel"]);
+
+	stream.lastMessage.content[1]!.text = "Hello world";
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts · 1 lines", "", "✻ Thinking…", "Hello world"]);
+});
+
+test("cache invalidation: mirror metadata updates (expanded, isPartial, isError)", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	let toolMeta = {
+		kind: "tool" as const,
+		toolCallId: "m1",
+		toolName: "read",
+		args: { path: "m.ts" },
+		isPartial: true,
+		isError: false,
+		result: undefined as { content: unknown; isError: boolean } | undefined,
+		hasImage: false,
+		expanded: false,
+	};
+	let thinkExpanded = false;
+	const t = metaTool("mirror-read", () => toolMeta);
+	const th = metaTool("mirror-think", () => ({ kind: "thinking", expanded: thinkExpanded }));
+	const t2 = metaTool("mirror-read-2", () => ({
+		kind: "tool",
+		toolCallId: "m2",
+		toolName: "read",
+		args: { path: "n.ts" },
+		isPartial: false,
+		isError: false,
+		result: { content: "ok", isError: false },
+		hasImage: false,
+		expanded: false,
+	}));
+	push(w.host.chatContainer, t, th, t2);
+	assert.ok(stripRow(linesOf(w)[1] ?? "").startsWith("● Reading 2 files…"));
+
+	toolMeta = { ...toolMeta, isPartial: false, result: { content: "ok", isError: false } };
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
+
+	thinkExpanded = true;
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"⏺ Read m.ts",
+		"",
+		"mirror-think",
+		"mirror-think",
+		"",
+		"⏺ Read n.ts",
+	]);
+
+	toolMeta = { ...toolMeta, isError: true };
+	assert.equal(stripRow(linesOf(w)[1] ?? ""), "⏺ Read m.ts · failed");
+
+	thinkExpanded = false;
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "  Read 2 files (ctrl+o to expand)"]);
+});
+
+test("cache invalidation: width, theme, ctrl+o, prefix group click, replacement and truncation", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	const t1 = read("a");
+	const t2 = read("b");
+	t1.settle();
+	t2.settle();
+	const done = textA("summary");
+	done.lastMessage.stopReason = "stop";
+	const tail = read("c");
+	tail.settle();
+	push(w.host.chatContainer, t1, t2, done, tail);
+	const wide = linesOf(w, 100).map(stripRow);
+	assert.equal(wide[1], "  Read 2 files (ctrl+o to expand)");
+
+	const narrow = linesOf(w, 18).map(stripRow);
+	assert.ok(narrow[1]!.includes("…"), JSON.stringify(narrow));
+
+	w.options.theme = { fg: (_c, s) => s, bold: (s) => `<b>${s}</b>` };
+	const themed = linesOf(w, 100);
+	assert.ok((themed[7] ?? "").includes("<b>Read</b>"), JSON.stringify(themed));
+
+	const handleMouse = (w.host.chatContainer as unknown as { handleMouse(e: unknown): unknown }).handleMouse.bind(w.host.chatContainer);
+	assert.equal((handleMouse(mouseEvent(1, themed.length)) as { handled: boolean }).handled, true);
+	assert.ok(linesOf(w, 100).map(stripRow).includes("▾ Read 2 files (click to collapse)"));
+
+	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, true);
+	assert.ok(!linesOf(w, 100).map(stripRow).some((l) => l.includes("click to collapse")));
+	(w.hostProto.setToolsExpanded as (expanded: boolean) => void).call(w.host, false);
+	assert.equal(linesOf(w, 100).map(stripRow)[1], "  Read 2 files (ctrl+o to expand)");
+
+	const replacement = [read("x"), done, tail];
+	(replacement[0] as FakeTool).settle();
+	w.children.splice(0, w.children.length, ...(replacement as never[]));
+	assert.equal(stripRow(linesOf(w, 100)[1] ?? ""), "⏺ <b>Read</b> x.ts · 1 lines");
+
+	const alt = [read("y"), done, tail];
+	(alt[0] as FakeTool).settle();
+	(w.host.chatContainer as { children: unknown[] }).children = alt;
+	assert.equal(stripRow(linesOf(w, 100)[1] ?? ""), "⏺ <b>Read</b> y.ts · 1 lines");
+
+	w.host.chatContainer.clear();
+	assert.deepEqual(linesOf(w, 100), []);
+});
+
+test("parity: cached projection matches uncached reference projection line-for-line across mutations", () => {
+	const cached = world();
+	const ref = world();
+	(cached.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(cached.host);
+	(ref.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(ref.host);
+
+	const check = (label: string, width = 100) => {
+		ref.setNow(clock);
+		ref.options.theme = cached.options.theme;
+		ref.host.toolOutputExpanded = cached.host.toolOutputExpanded;
+		(ref.host.chatContainer as { children: unknown[] }).children = [...cached.host.chatContainer.children];
+		(ref.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(ref.host);
+		assert.deepEqual(linesOf(cached, width), linesOf(ref, width), label);
+	};
+
+	const altTheme: CCTheme = { fg: (c, s) => `<${c}>${s}</>`, bold: (s) => `*${s}*` };
+	let seed = 42;
+	const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+
+	const activeTools: FakeTool[] = [];
+	const assistants: FakeAssistant[] = [];
+	for (let step = 0; step < 60; step++) {
+		const r = rnd();
+		if (r < 0.35) {
+			const kind = step % 4;
+			const tool =
+				kind === 0
+					? read(`r${step}`)
+					: kind === 1
+						? bash(`b${step}`, step % 8 === 0 ? "rg foo" : "pnpm test")
+						: kind === 2
+							? new FakeTool("mcp__slack__search", `m${step}`, { q: `q${step}` })
+							: new FakeTool("edit", `e${step}`, { path: `f${step}.ts` });
+			push(cached.host.chatContainer, tool);
+			activeTools.push(tool);
+		} else if (r < 0.5 && activeTools.length > 0) {
+			const tool = activeTools.shift()!;
+			if (tool.toolName === "edit") {
+				tool.isPartial = false;
+				tool.result = { content: [{ type: "text", text: "ok" }], details: { diff: "-a\n+b\n+c" }, isError: step % 5 === 0 };
+			} else {
+				tool.settle("line1\nline2", step % 7 === 0);
+			}
+		} else if (r < 0.65) {
+			const a = step % 2 === 0 ? thinkingA() : textA(`msg ${step}`);
+			a.lastMessage.stopReason = step % 2 === 0 ? "toolUse" : "stop";
+			assistants.push(a);
+			push(cached.host.chatContainer, a);
+		} else if (r < 0.75) {
+			push(cached.host.chatContainer, new Spacer(1));
+		} else if (r < 0.82) {
+			push(cached.host.chatContainer, packedEntry(`pack-${step}`, [{ tool: "bash", id: `obs_${step}`, avoidedTokens: 50 + step }], `pe-${step}`));
+		} else if (r < 0.88 && assistants.length > 0) {
+			const a = assistants[Math.floor(rnd() * assistants.length)]!;
+			a.hideThinkingBlock = !a.hideThinkingBlock;
+			(cached.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(cached.host, `t${step}`);
+		} else if (r < 0.94 && activeTools.length > 0) {
+			const t = activeTools[0]!;
+			t.args = t.toolName === "bash" ? { command: `cat file${step}.ts` } : { path: `updated${step}.ts` };
+		} else if (r < 0.97) {
+			cached.options.theme = cached.options.theme === theme ? altTheme : theme;
+		} else {
+			cached.setNow(clock + 600);
+		}
+		const width = step % 5 === 0 ? 48 : 100;
+		check(`step ${step}`, width);
+	}
+
+	(cached.hostProto.setToolsExpanded as (expanded: boolean) => void).call(cached.host, true);
+	check("ctrl+o true");
+	(cached.hostProto.setToolsExpanded as (expanded: boolean) => void).call(cached.host, false);
+	check("ctrl+o false");
+	cached.host.chatContainer.children.splice(0, 10);
+	check("truncate leading 10");
+});
+
+test("complexity: 2000 settled tools + 1 active streaming tool never recompute prefix children", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	let metricReads = 0;
+	let assistantReads = 0;
+	let prefixRenders = 0;
+	let prefixToolNameReads = 0;
+
+	const makeInstrumentedTool = (id: string): FakeTool => {
+		const tool = new FakeTool("read", id, { path: `${id}.ts` });
+		let name = "read";
+		const content = [{ type: "text", text: "line1\nline2" }];
+		const resultObj = { isError: false, durationMs: 5 } as { content?: unknown; isError?: boolean; durationMs?: number };
+		Object.defineProperty(resultObj, "content", {
+			enumerable: true,
+			get() {
+				metricReads++;
+				return content;
+			},
+		});
+		Object.defineProperty(tool, "toolName", {
+			enumerable: true,
+			get() {
+				prefixToolNameReads++;
+				return name;
+			},
+			set(v: string) {
+				name = v;
+			},
+		});
+		tool.result = resultObj;
+		tool.isPartial = false;
+		tool.render = () => {
+			prefixRenders++;
+			return ["", `⏺ read(${id})`];
+		};
+		return tool;
+	};
+
+	const makeInstrumentedAssistant = (text: string): FakeAssistant => {
+		const a = textA(text);
+		a.lastMessage.stopReason = "stop";
+		const blocks = a.lastMessage.content;
+		Object.defineProperty(a.lastMessage, "content", {
+			enumerable: true,
+			get() {
+				assistantReads++;
+				return blocks;
+			},
+		});
+		a.render = () => {
+			prefixRenders++;
+			return ["", text];
+		};
+		return a;
+	};
+
+	for (let i = 0; i < 2000; i++) {
+		push(w.host.chatContainer, makeInstrumentedTool(`p${i}`));
+		if (i % 10 === 9) push(w.host.chatContainer, makeInstrumentedAssistant(`turn-${i}`));
+	}
+	const streaming = bash("live", "pnpm test");
+	push(w.host.chatContainer, streaming);
+
+	void linesOf(w);
+	metricReads = 0;
+	assistantReads = 0;
+	prefixRenders = 0;
+	prefixToolNameReads = 0;
+
+	for (let tick = 1; tick <= 10; tick++) {
+		w.setNow(1200 + tick * 300);
+		streaming.args = { command: `pnpm test --shard=${tick}` };
+		void linesOf(w);
+	}
+
+	assert.equal(metricReads, 0, "settled prefix tool result.content must not be scanned during streaming");
+	assert.equal(assistantReads, 0, "settled prefix assistant content must not be scanned during streaming");
+	assert.equal(prefixRenders, 0, "settled prefix children must not re-render during streaming");
+	assert.equal(prefixToolNameReads, 0, "frozen prefix tools must not even be visited during streaming");
+});
+
+test("complexity: single group of 2000 settled tools + 1 active streaming tool never rescans settled metrics", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	let metricTextReads = 0;
+	let prefixRenders = 0;
+
+	for (let i = 0; i < 2000; i++) {
+		const tool = new FakeTool("read", `g${i}`, { path: `g${i}.ts` });
+		const block: { type: string; text?: string } = { type: "text" };
+		Object.defineProperty(block, "text", {
+			enumerable: true,
+			get() {
+				metricTextReads++;
+				return "alpha\nbeta";
+			},
+		});
+		tool.result = { content: [block], isError: false, durationMs: 1 };
+		tool.isPartial = false;
+		tool.render = () => {
+			prefixRenders++;
+			return [""];
+		};
+		push(w.host.chatContainer, tool);
+	}
+	const streaming = bash("live-single", "make");
+	push(w.host.chatContainer, streaming);
+
+	void linesOf(w);
+	assert.ok(metricTextReads >= 2000, "sanity check: initial pass scans settled tool metric text");
+	metricTextReads = 0;
+	prefixRenders = 0;
+
+	for (let tick = 1; tick <= 5; tick++) {
+		w.setNow(1200 + tick * 600);
+		streaming.args = { command: `make target-${tick}` };
+		void linesOf(w);
+	}
+
+	assert.equal(metricTextReads, 0, "settled tool metric text must not be re-scanned on cache hit");
+	assert.equal(prefixRenders, 0, "collapsed settled tools must not render");
+});
+
+test("cache invalidation: mirror thinking toggle without setHiddenThinkingLabel invalidates frozen prefix", () => {
+	const w = world();
+	(w.hostProto.setHiddenThinkingLabel as (label?: string) => void).call(w.host);
+	let thinkingExpanded = false;
+	const think = metaTool("mirror-think-body", () => ({ kind: "thinking", expanded: thinkingExpanded }));
+	const tool = metaTool("mirror-read", () => ({
+		kind: "tool",
+		toolCallId: "mt1",
+		toolName: "read",
+		args: { path: "a.ts" },
+		isPartial: false,
+		isError: false,
+		result: undefined,
+		hasImage: false,
+		expanded: false,
+	}));
+	const done = new FakeCustomEntry("turn-done");
+	push(w.host.chatContainer, think, tool, done);
+
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts", "", "turn-done"]);
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts", "", "turn-done"]);
+
+	thinkingExpanded = true;
+	assert.deepEqual(linesOf(w).map(stripRow), [
+		"",
+		"mirror-think-body",
+		"mirror-think-body",
+		"",
+		"⏺ Read a.ts",
+		"",
+		"turn-done",
+	]);
+
+	thinkingExpanded = false;
+	assert.deepEqual(linesOf(w).map(stripRow), ["", "⏺ Read a.ts", "", "turn-done"]);
+});
