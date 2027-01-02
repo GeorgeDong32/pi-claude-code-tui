@@ -24,8 +24,7 @@ export type RootAction =
 	| "pick-view-mode"
 	| "toggle-footer"
 	| "pick-statusline"
-	| "pick-notice-mode"
-	| "reroll-verb";
+	| "pick-notice-mode";
 
 export interface MenuOption {
 
@@ -44,7 +43,6 @@ export function rootMenuItems(s: CcTuiMenuState): MenuOption[] {
 			action: "pick-statusline",
 		},
 		{ label: `Notices mode: ${s.noticeMode}`, action: "pick-notice-mode" },
-		{ label: "Reroll spinner verb", action: "reroll-verb" },
 	];
 }
 
@@ -96,7 +94,6 @@ export interface SettingsMenuHost {
 	setStatusline(args: string, ctx: unknown): string | null;
 	setNoticeMode(mode: NoticeMode): void;
 	setViewMode(args: string, ctx: unknown): string;
-	rerollVerb(): string;
 	toggleFromCommand(ctx: unknown): string;
 }
 
@@ -163,8 +160,6 @@ export async function openSettingsMenu(ctx: SettingsMenuCtx, host: SettingsMenuH
 				host.setNoticeMode(mode);
 				ctx.ui.notify(`Notices mode: ${mode}`, "info");
 			}
-		} else if (action === "reroll-verb") {
-			ctx.ui.notify(`✻ ${host.rerollVerb()}…`, "info");
 		} else {
 			return; // unknown/cancel-safe
 		}

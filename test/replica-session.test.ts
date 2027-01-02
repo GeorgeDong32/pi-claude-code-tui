@@ -985,7 +985,7 @@ test("loop pill: the change check is by value — a fresh object with equal coun
 test("AC-01 viewMode: fresh prefs default to compact; setViewMode persists and redraws", () => {
 	const h = setupSession({ prefs: "{ not json" });
 	assert.equal(h.session.viewMode(), "compact");
-	assert.match(h.session.setViewMode("", h.slots), /usage/);
+	assert.match(h.session.setViewMode("", h.slots), /pick compact or detailed/);
 	assert.equal(h.session.viewMode(), "compact");
 	assert.equal(h.session.setViewMode("detailed", h.slots), "View mode: detailed");
 	assert.equal(h.session.viewMode(), "detailed");
@@ -1001,7 +1001,7 @@ test("AC-01 viewMode: detailed persists into the next session instance", () => {
 	assert.equal(h.session.viewMode(), "detailed");
 });
 
-test("F3 effectiveViewMode: /claude-tools off detaches compact projection without erasing the preference", () => {
+test("F3 effectiveViewMode: tool rows off detaches compact projection without erasing the preference", () => {
 	const h = setupSession({ prefs: JSON.stringify({ viewMode: "compact" }) });
 	try {
 		h.session.enable(h.slots);

@@ -256,44 +256,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.registerCommand("claude-tools", {
-		description: "CC tool rows: on | off | auto (auto yields to other TUI extensions)",
-		handler: async (args, ctx) => {
-			ctx.ui.notify(session.setToolRows(args, ctx), "info");
-		},
-	});
-
-	pi.registerCommand("claude-view", {
-		description: "Compact tool grouping: compact | detailed (no arg shows the current mode)",
-		getArgumentCompletions: (prefix) => {
-			const value = prefix.trim();
-			return ["compact", "detailed"]
-				.filter((t) => t.startsWith(value))
-				.map((t) => ({ value: t, label: t }));
-		},
-		handler: async (args, ctx) => {
-			ctx.ui.notify(session.setViewMode(args, ctx), "info");
-		},
-	});
-
-	pi.registerCommand("claude-verb", {
-		description: "Reroll the Claude Code spinner verb",
-		handler: async (_args, ctx) => {
-			ctx.ui.notify(`✻ ${session.rerollVerb()}…`, "info");
-		},
-	});
-
-	pi.registerCommand("claude-footer", {
-		description: "Toggle pi's native footer (on: keep MCP/other footers, hide CC status widget; off: CC-clean look)",
-		handler: async (args, ctx) => {
-			const { native } = session.setFooterModeFromCommand(args, ctx);
-			ctx.ui.notify(
-				`Native footer ${native ? "on — CC status widget hidden" : "off — CC status widget shown"}`,
-				"info",
-			);
-		},
-	});
-
 	pi.registerCommand("notice", {
 		description: "Notices log: view captured errors/warnings | clear | mode compact|quiet|off",
 		handler: async (args, ctx) => {

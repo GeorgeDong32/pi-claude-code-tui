@@ -431,16 +431,26 @@ test("E6: teardown cancels the pending footer requeue — no stale widget reinst
 	}
 });
 
-test("E6b: a requeue firing after /claude-footer on does not reinstall cc-status", async () => {
+test("command surface: exactly claude-statusline, claude-tui and notice are registered", async () => {
+	const h = setup();
+	try {
+		await h.pi.fire("session_start", h.ctx);
+		assert.deepEqual([...h.pi.commands.keys()].sort(), ["claude-statusline", "claude-tui", "notice"]);
+	} finally {
+		h.dispose();
+	}
+});
+
+test("E6b: a requeue firing after the panel turns the native footer on does not reinstall cc-status", async () => {
 	const h = setup();
 	try {
 		await h.pi.fire("session_start", h.ctx);
 		// Toggle native footer while the enable-time requeue macrotask is
 		// still pending: the callback's !showNativeFooter check must keep it
 		// silent when it eventually fires.
-		const footer = h.pi.commands.get("claude-footer");
-		assert.ok(footer, "claude-footer command registered");
-		await footer.handler("on", h.ctx);
+		const answers: Array<string | undefined> = ["Native footer: off", undefined];
+		(h.ctx as unknown as { ui: Record<string, unknown> }).ui.select = async () => answers.shift();
+		await h.pi.commands.get("claude-tui")!.handler("", h.ctx);
 		const widgetCalls = countCalls(h.rec, "setWidget", "cc-status");
 		await sleep(10); // requeue macrotask fires here
 		assert.equal(countCalls(h.rec, "setWidget", "cc-status"), widgetCalls, "stale requeue stayed silent");
@@ -565,7 +575,7 @@ test("C11c: bare /claude-tui opens the settings menu when a picker exists; menu 
 		const ctxUi = (h.ctx as unknown as { ui: Record<string, unknown> }).ui;
 		ctxUi.select = async (title: string, options: string[]) => {
 			titles.push(title);
-			assert.ok(options.includes("Reroll spinner verb"), "root menu shows all settings rows");
+			assert.ok(!options.includes("Reroll spinner verb"), "root menu no longer offers the verb reroll");
 			return answers.shift();
 		};
 		await tui.handler("", h.ctx);
@@ -573,12 +583,6 @@ test("C11c: bare /claude-tui opens the settings menu when a picker exists; menu 
 		assert.equal(g.__piCcTui, undefined, "menu pick toggled the replica off");
 		assert.equal(titles.length, 2, "menu re-rendered after the pick, then exited on Esc");
 		assert.ok(h.rec.notified.some((n) => n.msg.includes("disabled")), "toggle notify fired");
-
-		// Second run: reroll verb → notify, then Esc.
-		const answers2: Array<string | undefined> = ["Reroll spinner verb", undefined];
-		ctxUi.select = async () => answers2.shift();
-		await tui.handler("", h.ctx);
-		assert.ok(h.rec.notified.some((n) => n.msg.startsWith("✻ ")), "verb reroll notify fired");
 	} finally {
 		h.dispose();
 	}

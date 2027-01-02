@@ -255,10 +255,6 @@ export class ReplicaSession {
 		return this.showNativeFooter;
 	}
 
-	rerollVerb(): string {
-		return this.runState.rerollVerb();
-	}
-
 	lifecycleState(): SessionState {
 		return this.sessionState;
 	}
@@ -289,7 +285,7 @@ export class ReplicaSession {
 	setViewMode(args: string, _ctx: unknown): string {
 		const a = args.trim().toLowerCase();
 		if (a !== "compact" && a !== "detailed") {
-			return `View mode: ${this.viewModePref} — usage: /claude-view compact|detailed`;
+			return `View mode: ${this.viewModePref} — pick compact or detailed in /claude-tui`;
 		}
 		this.viewModePref = a;
 		savePrefs({ viewMode: a }, this.deps.prefsPath);
@@ -406,7 +402,7 @@ export class ReplicaSession {
 			this.suspiciousYieldNotified = true;
 			this.suspiciousYieldFlag = false;
 			ui.notify(
-				"CC tool rows skipped during session switch — reopen the session to re-render (/claude-tools on to prevent)",
+				"CC tool rows skipped during session switch — reopen the session to re-render (/claude-tui → Tool rows → on to prevent)",
 				"info",
 			);
 		}
@@ -594,16 +590,17 @@ export class ReplicaSession {
 	setToolRows(args: string, ctx: unknown): string {
 		void ctx;
 		const a = args.trim().toLowerCase();
-		if (a === "auto" || (a !== "on" && a !== "off" && this.toolRowsPref === undefined)) {
+		if (a === "auto") {
 			this.toolRowsPref = undefined;
 			savePrefs({ toolRows: undefined }, this.deps.prefsPath);
 			const owner = this.externalToolOwner();
 			this.toolRowsEnabled = !owner;
 			this.requestRender();
-			if (owner) return `CC tool rows auto-off — tools owned by ${owner} (run /claude-tools on to override)`;
+			if (owner) return `CC tool rows auto-off — tools owned by ${owner} (open /claude-tui → Tool rows → on to override)`;
 			return "CC tool rows auto-on — no other owner detected";
 		}
-		const next = a === "on" ? true : a === "off" ? false : !this.toolRowsEnabled;
+		if (a !== "on" && a !== "off") return "Tool rows: pick on, off or auto in /claude-tui";
+		const next = a === "on";
 		this.toolRowsPref = next;
 		this.toolRowsEnabled = next;
 		savePrefs({ toolRows: next }, this.deps.prefsPath);
@@ -1015,7 +1012,7 @@ export class ReplicaSession {
 			this.toolRowsEnabled = !owner;
 			if (owner && !this.autoYieldNotified) {
 				this.autoYieldNotified = true;
-				ui.notify(`CC tool rows auto-off — tools owned by ${owner} (run /claude-tools on to override)`, "info");
+				ui.notify(`CC tool rows auto-off — tools owned by ${owner} (open /claude-tui → Tool rows → on to override)`, "info");
 			}
 		}
 	}

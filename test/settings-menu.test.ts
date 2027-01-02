@@ -36,13 +36,12 @@ test("rootMenuItems reflects current state in labels", () => {
 		"Native footer: off",
 		"Statusline: on · badge on",
 		"Notices mode: compact",
-		"Reroll spinner verb",
 	]);
 	// Labels must stay unique — the entry maps the selected string back to an action.
 	assert.equal(new Set(labels).size, labels.length);
 	assert.deepEqual(
 		items.map((i) => i.action),
-		["toggle-replica", "pick-tool-rows", "pick-view-mode", "toggle-footer", "pick-statusline", "pick-notice-mode", "reroll-verb"],
+		["toggle-replica", "pick-tool-rows", "pick-view-mode", "toggle-footer", "pick-statusline", "pick-notice-mode"],
 	);
 });
 
@@ -115,7 +114,6 @@ test("settings flow: picks drive the host; Esc closes; toggle reports through th
 			return "sl ok";
 		},
 		setNoticeMode: (mode: string) => calls.push(`notice:${mode}`),
-		rerollVerb: () => "Baking",
 		toggleFromCommand: () => {
 			enabled = !enabled;
 			calls.push("toggle");
@@ -152,7 +150,6 @@ test("settings flow: picking a view mode calls setViewMode and notifies", async 
 		},
 		setStatusline: () => "",
 		setNoticeMode: () => {},
-		rerollVerb: () => "Baking",
 		toggleFromCommand: () => "toggled",
 	};
 	const notified: string[] = [];

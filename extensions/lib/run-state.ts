@@ -94,11 +94,6 @@ export class RunStateMachine {
 		this.running_ = false;
 	}
 
-	rerollVerb(): string {
-		this.verb_ = this.d.pickRunVerb();
-		return this.verb_;
-	}
-
 	private startTick(): void {
 		this.tickTimer = this.d.setTick(() => {
 			try {

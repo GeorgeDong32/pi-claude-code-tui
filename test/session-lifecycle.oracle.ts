@@ -34,7 +34,7 @@ statusline is asked for lines at setup only once a width is known, since the fir
 otherwise be at a width pi has not reported.
 
 The hook: a footer mode change while the replica is off does nothing to the TUI, and a requeue
-that fires after `/claude-footer on` writes nothing — the macrotask is the same in both cases,
+that fires after the panel turns the native footer on writes nothing — the macrotask is the same in both cases,
 what differs is whether the session still exists and still wants the widget. The two moving parts
 are the footer's registration (what the slots hold) and the session's generation (which
 macrotasks are still owed).
@@ -48,7 +48,7 @@ Laws:
 - tool-rows-decision: For every enable: rows are off when `CC_TUI_TOOL_ROWS=0` or the saved pref
   is off, on when the saved pref is on, else on unless one of the builtin seven is owned by a
   source that is neither `builtin` nor this package — then off, and the user is told once;
-  `/claude-tools auto|on|off` sets and saves the pref; the tool schemas are the current tools'
+  the settings panel's Tool rows pick (`auto|on|off`) sets and saves the pref; the tool schemas are the current tools'
   parameters, refreshed at session start when enabled and on MCP server changes while enabled.
 - thinking-look: For every enable: the hidden-thinking label is `✻ Thinking… (<toggle hint> to
   expand)`; the tip about the toggle is shown once, and only while settings.json has no boolean
@@ -65,7 +65,7 @@ Laws:
   TUI as before, whatever it threw. The setup takes the slots in a fixed order: the bus, the
   yield notices, the bridge, the patches, the title, the header, the editor, the footer, the
   loader row, the thinking label, the tip, the statusline.
-Authority: README › Commands (`/claude-tools auto|on|off`, `/claude-footer [on|off]`), ›
+Authority: README › Commands (`/claude-tui` panel: Tool rows `auto|on|off`, Native footer `on|off`), ›
 Recommended Pi settings (`hideThinkingBlock`, `Ctrl+T`), › A consistent conversation and editor
 (the header, the thinking label), › Compatibility (`CC_TUI_TOOL_ROWS=0`, "Print and RPC sessions
 keep their stock rendering"); docs/ARCHITECTURE.md §3 (the enable order), §4.1 (takeover), §5
@@ -77,7 +77,7 @@ notice …` tests named under each law; test/takeover-rules.test.ts, `BUILTIN_SE
 
 The histories interleave `enable` and `start` on one of three slot sets (the harness's own, and
 two whose model, cwd, branch, session id and theme vary), `disable`, `shutdown` and a footer
-change reaching the session from a TUI or a non-TUI process, `/claude-tools`, an MCP server
+change reaching the session from a TUI or a non-TUI process, the panel's Tool rows pick, an MCP server
 change, a new tool list, a rewritten settings.json, a model select, a host effort change, a
 frame rendered at a width, the passing of one macrotask, an editor remount, the suspicious-yield
 flag, and `arm`, which makes the next setup throw once at one collaboration point — the bus,
@@ -97,9 +97,8 @@ for, and a notification handed to it. The model is a transition table over the s
 Limits: the footer's requeue timer is `unref`'d, which a controlled clock cannot see. A footer
 change that reaches an enabled session from a non-TUI process is judged only on the slots it
 leaves alone (none of pi's processes mixes the two). The tool schemas and the tool-row decision
-are judged on tools with unique names; a `/claude-tools` argument other than `auto`, `on`, `off`
-or none toggles the rows in a way no document describes, and is outside the grammar (no argument
-resets to auto while nothing is saved, else toggles: README's "No argument toggles"). The reader of
+is judged on tools with unique names; a Tool rows pick other than `auto`, `on` or `off` (the
+panel never offers one) changes nothing and answers with the pick hint. The reader of
 the thinking preference answers a caller that only negates it, so `false` and `undefined` are
 one answer. A theme that paints accent without a `38;` sequence leaves the accent as it was. The
 projection's cached theme is the same theme under a narrower answer: `ccTheme()` hands back the
@@ -143,7 +142,7 @@ vi.mock("node:os", async (importOriginal) => {
 
 type Faults = "bus" | "patches" | "header" | "editor" | "statusline";
 type FootArg = "on" | "off" | "toggle";
-type ToolsArg = "auto" | "on" | "off" | "";
+type ToolsArg = "auto" | "on" | "off" | "other";
 type Settings = "missing" | "no-key" | "explicit-true" | "explicit-false" | "non-boolean" | "unreadable-json" | "unreadable-dir";
 type PrefSource = "dep-true" | "dep-false" | "file";
 type Saved = "auto" | "on" | "off";
@@ -232,7 +231,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 	fc.record<Op & { op: "disable" }>({ op: fc.constant("disable" as const), rpc: fc.boolean() }),
 	fc.record<Op & { op: "shutdown" }>({ op: fc.constant("shutdown" as const), rpc: fc.boolean() }),
 	fc.record<Op & { op: "footer" }>({ op: fc.constant("footer" as const), arg: fc.constantFrom<FootArg>("on", "off", "toggle"), rpc: fc.boolean() }),
-	fc.record<Op & { op: "tools" }>({ op: fc.constant("tools" as const), arg: fc.constantFrom<ToolsArg>("auto", "on", "off", "") }),
+	fc.record<Op & { op: "tools" }>({ op: fc.constant("tools" as const), arg: fc.oneof(fc.constantFrom<ToolsArg>("auto", "on", "off"), fc.constant<ToolsArg>("other")) }),
 	fc.record<Op & { op: "mcp" }>({ op: fc.constant("mcp" as const) }),
 	fc.record<Op & { op: "toolsList" }>({ op: fc.constant("toolsList" as const), tools: fc.array(toolArb, { maxLength: 4 }) }),
 	fc.record<Op & { op: "settings" }>({ op: fc.constant("settings" as const), variant: fc.constantFrom(...SETTINGS) }),
@@ -366,11 +365,12 @@ const C256_OPEN = "\x1b[38;5;99m";
 const CLOSE = "\x1b[39m";
 const LABEL = "✻ Thinking… (ctrl+t to expand)";
 const TIP = "Tip: ctrl+t toggles collapsed thinking blocks (saved to settings.json)";
-const SWITCH_NOTICE = "CC tool rows skipped during session switch — reopen the session to re-render (/claude-tools on to prevent)";
+const SWITCH_NOTICE = "CC tool rows skipped during session switch — reopen the session to re-render (/claude-tui → Tool rows → on to prevent)";
 const PROBE = "cc-tui probe";
 const BELOW = { placement: "belowEditor" };
 const ON_MESSAGE = "CC tool rows on — every new tool call renders as CC rows (other renderers yield; execute untouched)";
 const OFF_MESSAGE = "CC tool rows off — new tool calls render stock (another TUI extension, if any, takes over immediately)";
+const PICK_MESSAGE = "Tool rows: pick on, off or auto in /claude-tui";
 
 const STOCK_ROWS = ["setWorkingVisible:true", "setHiddenThinkingLabel", "setEditorComponent", "setFooter:stock", "setWidget:cc-status:off", "setWidget:cc-footer:off", "setWorkingIndicator", "setWorkingMessage"];
 const NATIVE_FOOTER = ["setFooter:stock", "setWidget:cc-status:off", "setWidget:cc-footer"];
@@ -631,7 +631,7 @@ const enableIn = (s0: ModelState, ui: ResolvedSlots, h: History, out: string[], 
 	} else entered.push("auto-keeps");
 	if (owner && !s.yieldNotified) {
 		s = { ...s, yieldNotified: true };
-		out.push(`notify:CC tool rows auto-off — tools owned by ${owner} (run /claude-tools on to override)`);
+		out.push(`notify:CC tool rows auto-off — tools owned by ${owner} (open /claude-tui → Tool rows → on to override)`);
 	}
 	if (s.flag) {
 		if (s.flagNotified) entered.push("switch-notice-once");
@@ -739,18 +739,15 @@ const step = (state: ModelState, op: Op, plan: Plan): StepResult => {
 			break;
 		}
 		case "tools": {
-			// Without an argument the command resets to auto while nothing is saved, and toggles otherwise.
-			if (op.arg === "auto" || (op.arg === "" && s.pref === undefined)) {
+			if (op.arg === "other") {
+				message = PICK_MESSAGE;
+				entered.push("tools-invalid");
+			} else if (op.arg === "auto") {
 				s = { ...s, pref: undefined };
 				const owner = ownerOf(s.tools, h);
 				s = { ...s, rows: !owner };
-				message = owner ? `CC tool rows auto-off — tools owned by ${owner} (run /claude-tools on to override)` : "CC tool rows auto-on — no other owner detected";
+				message = owner ? `CC tool rows auto-off — tools owned by ${owner} (open /claude-tui → Tool rows → on to override)` : "CC tool rows auto-on — no other owner detected";
 				entered.push(owner ? "tools-auto-yield" : "tools-auto");
-			} else if (op.arg === "") {
-				const next = !s.rows;
-				s = { ...s, pref: next, rows: next };
-				message = next ? ON_MESSAGE : OFF_MESSAGE;
-				entered.push(next ? "tools-on" : "tools-off");
 			} else {
 				s = { ...s, pref: op.arg === "on", rows: op.arg === "on" };
 				message = op.arg === "on" ? ON_MESSAGE : OFF_MESSAGE;
@@ -1031,7 +1028,7 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
 						nativeResult = h.session.setFooterModeFromCommand(FOOT_ARGS[op.arg], op.rpc ? h.rpc : h.slots).native;
 						break;
 					case "tools":
-						message = h.session.setToolRows(op.arg, h.slots);
+						message = h.session.setToolRows(op.arg === "other" ? "bogus" : op.arg, h.slots);
 						break;
 					case "mcp":
 						h.session.onMcpServersChange();
@@ -1199,8 +1196,8 @@ const toolsConstructed: Constructed = [
 	{ name: "auto keeps the rows for pi's, this package's and unnamed sources", enters: ["auto-keeps"], build: (g): History => build(g, [toolsList(tool("read", "none"), tool("grep", "self"), tool("mcp_x", "other"), tool("edit", "builtin")), enable()]) },
 	{ name: "auto yields to the first of the seven another extension owns", enters: ["auto-yield"], build: (g): History => build(g, [toolsList(tool("read", "none"), tool("bash", "other"), tool("edit", "other")), enable()]) },
 	{ name: "auto yields to another owner once", enters: ["auto-yield", "auto-yield-once", "tools-auto-yield", "re-enabled"], build: (g): History => build(g, [toolsList(tool("edit", "other")), enable(), disable(), enable(), tools("auto")]) },
-	{ name: "the commands on, off and auto save the choice", enters: ["tools-on", "tools-off", "tools-auto"], build: (g): History => build(g, [enable(), tools("on"), tools("off"), tools("auto")]) },
-	{ name: "the command without an argument resets, then toggles", enters: ["tools-auto", "tools-on", "tools-off"], build: (g): History => build(g, [enable(), tools(""), tools(""), tools("on"), tools(""), tools("")]) },
+	{ name: "the panel picks on, off and auto save the choice", enters: ["tools-on", "tools-off", "tools-auto"], build: (g): History => build(g, [enable(), tools("on"), tools("off"), tools("auto")]) },
+	{ name: "a pick the panel never offers changes nothing", enters: ["tools-on", "tools-invalid"], build: (g): History => build(g, [enable(), tools("on"), tools("other")]) },
 	{ name: "a self-owned mcp tool ahead of a foreign builtin", enters: ["auto-yield"], build: (g): History => build(g, [toolsList(tool("mcp_x", "self"), tool("read", "other")), enable()]) },
 	{ name: "the schemas follow the tools at session start and on MCP changes", enters: ["start-scanned", "schemas-refreshed", "schemas-frozen"], build: (g): History => build(g, [toolsList(tool("read", "builtin", "a"), tool("bash", "builtin"), tool("mcp_x", "other", "b")), start(), toolsList(tool("read", "builtin", "b"), null), mcp, disable(), toolsList(tool("grep", "builtin", "a")), mcp]) },
 	{ name: "a session start in a non-TUI process refreshes nothing", enters: ["rpc", "schemas-frozen"], build: (g): History => build(g, [mcp, start("rpc")]) },
@@ -1254,7 +1251,7 @@ const resetConstructed: Constructed = [
 // Check ----------------------------------------------------------------------------------------------
 
 const FOOTER_STATES = ["enabled", "released", "native-on", "compact", "requeue-fires", "requeue-ended-by-mode", "requeue-ended-by-release", "disabled-change", "rpc-change", "footer-peeked"];
-const TOOLS_STATES = ["enabled", "re-enabled", "env-off", "pref-off", "pref-on", "auto-yield", "auto-yield-once", "auto-keeps", "tools-on", "tools-off", "tools-auto", "tools-auto-yield", "start-scanned", "schemas-refreshed", "schemas-frozen", "rpc"];
+const TOOLS_STATES = ["enabled", "re-enabled", "env-off", "pref-off", "pref-on", "auto-yield", "auto-yield-once", "auto-keeps", "tools-on", "tools-off", "tools-auto", "tools-auto-yield", "tools-invalid", "start-scanned", "schemas-refreshed", "schemas-frozen", "rpc"];
 const THINKING_STATES = ["enabled", "re-enabled", "tip", "no-tip", "tip-once", "tip-later"];
 const ACCENT_STATES = ["enabled", "re-enabled", "stale-header", "accent-rgb", "accent-256", "accent-kept", "no-theme", "header-model", "header-no-id", "header-default-model", "header-other-cwd", "header-no-cwd", "model-selected", "host-effort", "effort-off", "remounted"];
 const RESET_STATES = ["enabled", "re-enabled", "header-model", "released", "rolled-back", "rolled-back-bus", "rolled-back-patches", "rolled-back-header", "rolled-back-editor", "rolled-back-statusline", "rolled-back-error", "rolled-back-string", "rolled-back-undefined", "stray-flag-dropped", "switch-notice", "switch-notice-once", "stale-header", "docked", "dock-dropped", "refresh-at-setup", "no-refresh-before-width", "usage-scanned", "start-scanned", "rpc"];
@@ -1300,7 +1297,7 @@ oracleProperty<History, Expected, Plan>({
 		statement:
 			"For every footer-mode change while the replica is enabled: with the native footer on, the package's status widget and its blank line are withdrawn and the footer keeps only the package's own line; with it off, the blank line, the package's line and the status widget are registered, and on the next macrotask the status widget is registered once more — unless the session was disabled or the mode changed meanwhile. While disabled, a change touches no slot. The package's line sits below the editor; the status widget is registered without a placement. The command answers the mode it set.",
 		authority:
-			"README › Commands: `/claude-footer [on|off]` — `on` restores Pi's native footer and hides the default CC status widget; `off` uses the compact layout. No argument toggles; docs/ARCHITECTURE.md §5 (`/claude-footer on` 时整个 CC 状态组件隐藏、pi 原生 footer 回归) and §3 (footer 模式 in the enable order); CHANGELOG 1.2.1 (Native footer toggle: `on` restores pi's built-in footer so other extensions' footers survive while the CC status widget above the prompt hides itself) and the Unreleased entry `Footer requeue macrotask is generation-guarded and cancelled at teardown; a firing after /claude-footer on or a session switch can no longer reinstall a dead widget`; the comment in `applyFooterMode` on pi's aboveEditor registration order; test/replica-session.test.ts: 'matrix: footer native ↔ blank — slot/widget sequences', 'N-T9 footer: native-footer mode keeps the chip (cc-footer stays mounted)', 'matrix: late footer-requeue after teardown writes nothing'.",
+			"README › Commands (`/claude-tui` panel › Native footer): `on` restores Pi's native footer and hides the default CC status widget; `off` uses the compact layout; the row toggles; docs/ARCHITECTURE.md §5 (`/claude-footer on` 时整个 CC 状态组件隐藏、pi 原生 footer 回归) and §3 (footer 模式 in the enable order); CHANGELOG 1.2.1 (Native footer toggle: `on` restores pi's built-in footer so other extensions' footers survive while the CC status widget above the prompt hides itself) and the Unreleased entry `Footer requeue macrotask is generation-guarded and cancelled at teardown; a firing after /claude-footer on or a session switch can no longer reinstall a dead widget`; the comment in `applyFooterMode` on pi's aboveEditor registration order; test/replica-session.test.ts: 'matrix: footer native ↔ blank — slot/widget sequences', 'N-T9 footer: native-footer mode keeps the chip (cc-footer stays mounted)', 'matrix: late footer-requeue after teardown writes nothing'.",
 		limits:
 			"The requeue timer's `unref` is invisible on a controlled clock. A footer change that reaches an enabled session from a non-TUI process is judged on the slots alone: no pi process mixes the two. What the package's line says is the status-frame oracle's; here it is judged blank or not. The requeue is judged on one macrotask after the change; later ones are the same.",
 	},
@@ -1335,11 +1332,11 @@ oracleProperty<History, Expected, Plan>({
 	id: "tool-rows-decision",
 	law: {
 		statement:
-			"For every enable: rows are off when `CC_TUI_TOOL_ROWS=0` or the saved pref is off, on when the saved pref is on, else on unless one of the builtin seven (read, bash, grep, find, ls, write, edit) is owned by a source that is neither `builtin` nor this package — then off, and the user is told once per session, naming the owner; a tool outside the seven, a tool of pi's, of this package's or without a source is no owner. `/claude-tools on` and `off` set the rows and save the choice to `claude-tui.json`; `auto` saves nothing and returns to the detection; each answers what it did. The tool schemas are the current tools' parameters — a tool without parameters has none — refreshed at session start when the enable succeeded and on MCP server changes while enabled; a list pi cannot hand over leaves them as they were. A session start also hands the observation adapter the session's branch and retries the core bus; a non-TUI process does none of it.",
+			"For every enable: rows are off when `CC_TUI_TOOL_ROWS=0` or the saved pref is off, on when the saved pref is on, else on unless one of the builtin seven (read, bash, grep, find, ls, write, edit) is owned by a source that is neither `builtin` nor this package — then off, and the user is told once per session, naming the owner; a tool outside the seven, a tool of pi's, of this package's or without a source is no owner. The settings panel's Tool rows pick `on` and `off` sets the rows and saves the choice to `claude-tui.json`; `auto` saves nothing and returns to the detection; each answers what it did. The tool schemas are the current tools' parameters — a tool without parameters has none — refreshed at session start when the enable succeeded and on MCP server changes while enabled; a list pi cannot hand over leaves them as they were. A session start also hands the observation adapter the session's branch and retries the core bus; a non-TUI process does none of it.",
 		authority:
-			"README › Commands (`/claude-tools auto` — Use automatic tool-row ownership detection; yield when another extension owns the built-in rows. Default; `on` — Force Claude Code-style call/result rendering; `off` — Disable this package's tool-row overrides) and › Compatibility (In the default `auto` mode, this package checks tool ownership at session start and yields to detected overrides of the built-in tools; Set `CC_TUI_TOOL_ROWS=0` before launching Pi to disable tool rows through the environment; Print and RPC sessions keep their stock rendering); docs/ARCHITECTURE.md §4.1 (工具所有权探测在 `session_start` 用 `pi.getAllTools()` 的源元数据), §6 (`undefined` 值删除键（`/claude-tools auto` 回到自动模式用）; `CC_TUI_TOOL_ROWS=0` 是环境级强制关), §3 (重试点：core-bus 的 attach / retry 在 session_start); CHANGELOG (Tool rows auto-yield to other TUI suites … one-time notice; Tool-rows choice persists); AGENTS.md › 会让 pi 崩溃或行为回退的约束 › 9; test/replica-session.test.ts: 'matrix: tool rows auto with an external owner — yields once with one notification', 'oracle: externalToolOwner identification — our own renderer source never counts as an external owner', 'matrix: rpc enable — zero UiSlots writes, no presence, no patches'; test/takeover-rules.test.ts: 'BUILTIN_SEVEN: exactly the seven migrated names'.",
+			"README › Commands (`/claude-tui` panel › Tool rows: `auto` — Use automatic tool-row ownership detection; yield when another extension owns the built-in rows. Default; `on` — Force Claude Code-style call/result rendering; `off` — Disable this package's tool-row overrides) and › Compatibility (In the default `auto` mode, this package checks tool ownership at session start and yields to detected overrides of the built-in tools; Set `CC_TUI_TOOL_ROWS=0` before launching Pi to disable tool rows through the environment; Print and RPC sessions keep their stock rendering); docs/ARCHITECTURE.md §4.1 (工具所有权探测在 `session_start` 用 `pi.getAllTools()` 的源元数据), §6 (`undefined` 值删除键（面板 Tool rows 选 `auto` 回到自动模式用）; `CC_TUI_TOOL_ROWS=0` 是环境级强制关), §3 (重试点：core-bus 的 attach / retry 在 session_start); CHANGELOG (Tool rows auto-yield to other TUI suites … one-time notice; Tool-rows choice persists); AGENTS.md › 会让 pi 崩溃或行为回退的约束 › 9; test/replica-session.test.ts: 'matrix: tool rows auto with an external owner — yields once with one notification', 'oracle: externalToolOwner identification — our own renderer source never counts as an external owner', 'matrix: rpc enable — zero UiSlots writes, no presence, no patches'; test/takeover-rules.test.ts: 'BUILTIN_SEVEN: exactly the seven migrated names'.",
 		limits:
-			"A `/claude-tools` argument other than `auto`, `on` or `off` (case, spacing, another word) toggles the rows in a way no document describes, and is outside the grammar. Tools are judged on unique names and on parameters present or absent; their content is opaque here. The rows this decision lets render are the rows oracle's.",
+			"A Tool rows pick other than `auto`, `on` or `off` changes nothing and answers the pick hint (`bogus` stands in for every such pick).ffers the three). Tools are judged on unique names and on parameters present or absent; their content is opaque here. The rows this decision lets render are the rows oracle's.",
 	},
 	...shared,
 	histories: { arbitrary: historyArb, runs: 20, fixedSeeds: [11, 12], constructed: toolsConstructed, states: TOOLS_STATES },
