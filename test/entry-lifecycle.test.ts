@@ -165,11 +165,14 @@ const useFakeBus = () => {
 
 const patchedMarkers = (): string[] => {
 	const found: string[] = [];
-	const check = (proto: object, marker: string, label: string) => {
-		if ((proto as Record<string, unknown>)[marker] !== undefined) found.push(label);
+	const collect = (proto: object, prefix: string) => {
+		for (const key of Object.keys(proto)) {
+			if (key.startsWith("__cc")) found.push(`${prefix}.${key}`);
+		}
 	};
-	check((CompactionSummaryMessageComponent as { prototype: object }).prototype, "__ccRowsPatched", "compaction");
-	check(UserMessageComponent.prototype, "__ccCompact", "user-bar");
+	collect((CompactionSummaryMessageComponent as { prototype: object }).prototype, "Compaction");
+	collect(UserMessageComponent.prototype, "UserMessage");
+	collect(InteractiveMode.prototype, "InteractiveMode");
 	// (skill-row patches pi's SkillMessageComponent, which pi does not export
 	// at top level — its marker is covered by cc-skill-row.test.ts instead)
 	return found;
@@ -322,6 +325,69 @@ test("E2b: bridge stop is observable — after shutdown a READY event no longer 
 	} finally {
 		h.dispose();
 	}
+});
+
+test("E2c: real /reload (two factories) restores every patched prototype method to native and never swallows addMessageToChat", async () => {
+	const interactiveProto = InteractiveMode.prototype as unknown as Record<string, unknown>;
+	const userProto = UserMessageComponent.prototype as unknown as Record<string, unknown>;
+	const compactionProto = (CompactionSummaryMessageComponent as { prototype: object }).prototype as Record<string, unknown>;
+
+	const tracked: Array<{ label: string; proto: Record<string, unknown>; method: string; native: unknown }> = [
+		{ label: "InteractiveMode.addMessageToChat", proto: interactiveProto, method: "addMessageToChat", native: interactiveProto.addMessageToChat },
+		{ label: "InteractiveMode.setHiddenThinkingLabel", proto: interactiveProto, method: "setHiddenThinkingLabel", native: interactiveProto.setHiddenThinkingLabel },
+		{ label: "InteractiveMode.showLoadedResources", proto: interactiveProto, method: "showLoadedResources", native: interactiveProto.showLoadedResources },
+		{ label: "InteractiveMode.setToolsExpanded", proto: interactiveProto, method: "setToolsExpanded", native: interactiveProto.setToolsExpanded },
+		{ label: "InteractiveMode.showError", proto: interactiveProto, method: "showError", native: interactiveProto.showError },
+		{ label: "InteractiveMode.showWarning", proto: interactiveProto, method: "showWarning", native: interactiveProto.showWarning },
+		{ label: "UserMessage.rebuild", proto: userProto, method: "rebuild", native: userProto.rebuild },
+		{ label: "Compaction.updateDisplay", proto: compactionProto, method: "updateDisplay", native: compactionProto.updateDisplay },
+	];
+
+	const assertAllNative = (stage: string) => {
+		assert.deepEqual(patchedMarkers(), [], `${stage}: zero __cc* prototype markers may remain`);
+		for (const item of tracked) {
+			assert.equal(item.proto[item.method], item.native, `${stage}: ${item.label} must equal native`);
+		}
+	};
+
+	const h1 = setup();
+	try {
+		await h1.pi.fire("session_start", h1.ctx);
+		await sleep(5);
+		assert.notDeepEqual(patchedMarkers(), [], "session 1 installed prototype patches");
+		await h1.pi.fire("session_shutdown", h1.ctx);
+		assertAllNative("after first shutdown");
+	} finally {
+		h1.dispose();
+	}
+
+	// Simulate /reload: fresh extension factory on the same process prototypes.
+	// Spy on addMessageToChat by temporarily substituting a recorder as "native".
+	const origAdd = interactiveProto.addMessageToChat;
+	const seen: unknown[] = [];
+	const spyAdd = function (this: { chatContainer: { children: unknown[] } }, msg: unknown) {
+		seen.push(msg);
+		this.chatContainer.children.push(msg);
+	};
+	interactiveProto.addMessageToChat = spyAdd;
+	const h2 = setup();
+	try {
+		await h2.pi.fire("session_start", h2.ctx);
+		await sleep(5);
+		const fakeHost = {
+			chatContainer: { children: [] as unknown[], addChild() {}, render: () => [] },
+		};
+		(interactiveProto.addMessageToChat as (this: unknown, msg: unknown) => void).call(fakeHost, { role: "user", text: "测试" });
+		assert.equal(seen.length, 1, "addMessageToChat after /reload must reach the underlying method");
+		assert.deepEqual(seen[0], { role: "user", text: "测试" });
+		await h2.pi.fire("session_shutdown", h2.ctx);
+		assert.equal(interactiveProto.addMessageToChat, spyAdd, "second shutdown must restore addMessageToChat to spyAdd");
+		assert.deepEqual(patchedMarkers(), [], "second shutdown must leave zero __cc* prototype markers");
+	} finally {
+		h2.dispose();
+		interactiveProto.addMessageToChat = origAdd;
+	}
+	assertAllNative("after full /reload test");
 });
 
 // ---------------------------------------------------------------------------
