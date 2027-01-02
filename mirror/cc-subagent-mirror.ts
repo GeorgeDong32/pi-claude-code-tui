@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assistantWhiteText, userMessageBar } from "../extensions/lib/cc-markdown.ts";
-import { ccCall, ccResult, callArgsFor, displayToolName, imageBlockOf, type CCTheme } from "../extensions/lib/cc-rows.ts";
+import { ccCall, ccResult, callArgsFor, createWidthCache, displayToolName, imageBlockOf, type CCTheme } from "../extensions/lib/cc-rows.ts";
 import { attachMirrorMeta, MIRROR_ITEM_META, type MirrorItemMeta } from "../extensions/lib/cc-mirror-meta.ts";
 import { createSessionTail } from "../extensions/lib/cc-mirror-tail.ts";
 import { markdownThemeFrom, mirrorFooterRow, mirrorNoteRow, mirrorQueuedRow, mirrorStatusRow, mirrorThinkingRows, type MirrorModelInfo } from "../extensions/lib/cc-mirror-rows.ts";
-import type { MirrorEvent } from "../extensions/lib/cc-mirror-transcript.ts";
+import type { MirrorEvent, MirrorToolState, MirrorToolStatus } from "../extensions/lib/cc-mirror-transcript.ts";
 import { createMirrorSession, parseMirrorStatus, type MirrorControls, type MirrorStatus } from "../extensions/lib/cc-mirror-session.ts";
 import { gray } from "../extensions/lib/cc-style.ts";
 import { clearExternalDock, publishExternalDock } from "../extensions/lib/external-dock.ts";
@@ -47,18 +47,25 @@ const guarded = (component: Component): Component => {
 	return wrapped;
 };
 
-const renderTool = (state: MirrorState, theme: Theme, toolCallId: string, width: number): string[] => {
-	const tool = state.session?.transcript.tools.get(toolCallId);
-	if (!tool) return [];
+// cc-mirror-transcript.ts settles a known call by writing status and result into the same object and replaces the object otherwise, so all three are the key: pi re-renders the row on every frame, and ccCall/ccResult lay out once per width only while the same instances survive.
+interface ToolRows {
+	tool: MirrorToolState;
+	status: MirrorToolStatus;
+	result: MirrorToolState["result"];
+	expanded: boolean;
+	call: ReturnType<typeof ccCall>;
+	rows: ReturnType<typeof ccResult> | undefined;
+}
+
+const buildToolRows = (theme: Theme, tool: MirrorToolState, expanded: boolean): ToolRows => {
 	const name = displayToolName(tool.name);
-	const rows = ccCall(theme, name, callArgsFor(name, tool.args, undefined), tool.status).render(width);
-	if (!tool.result) return rows;
-	const result = ccResult(theme, name, { content: tool.result.content, isError: tool.result.isError }, { expanded: state.expanded }, tool.result.isError, undefined, null).render(width);
-	return [...rows, ...result];
+	const call = ccCall(theme, name, callArgsFor(name, tool.args, undefined), tool.status);
+	const rows = tool.result ? ccResult(theme, name, { content: tool.result.content, isError: tool.result.isError }, { expanded }, tool.result.isError, undefined, null) : undefined;
+	return { tool, status: tool.status, result: tool.result, expanded, call, rows };
 };
 
 // pi re-renders every entry on a frame that follows a change, so each row reads the session state at render time.
-const renderMirror = (state: MirrorState, event: MirrorEvent, theme: Theme): Component => {
+export const renderMirror = (state: MirrorState, event: MirrorEvent, theme: Theme): Component => {
 	switch (event.kind) {
 		case "prompt":
 		case "steer": {
@@ -82,11 +89,33 @@ const renderMirror = (state: MirrorState, event: MirrorEvent, theme: Theme): Com
 			return { invalidate: () => markdown.invalidate(), render: (width: number) => markdown.render(width) };
 		}
 		case "thinking": {
-			const component: Component = { invalidate() {}, render: (width: number) => state.session ? mirrorThinkingRows(theme, event.text, state.session.thinkingExpanded, width) : [] };
+			const byExpanded = [createWidthCache(), createWidthCache()];
+			const component: Component = {
+				invalidate: () => {
+					for (const cache of byExpanded) cache.clear();
+				},
+				render: (width: number): string[] => {
+					if (!state.session) return [];
+					const expanded = state.session.thinkingExpanded;
+					return byExpanded[expanded ? 1 : 0].serve(width, (w) => mirrorThinkingRows(theme, event.text, expanded, w));
+				},
+			};
 			return attachMirrorMeta(component, (): MirrorItemMeta => ({ kind: "thinking", expanded: state.session?.thinkingExpanded === true }));
 		}
 		case "tool": {
-			const component: Component = { invalidate() {}, render: (width: number) => renderTool(state, theme, event.toolCallId, width) };
+			let built: ToolRows | undefined;
+			const component: Component = {
+				invalidate: () => {
+					built = undefined;
+				},
+				render: (width: number): string[] => {
+					const tool = state.session?.transcript.tools.get(event.toolCallId);
+					if (!tool) return [];
+					if (!built || built.tool !== tool || built.status !== tool.status || built.result !== tool.result || built.expanded !== state.expanded) built = buildToolRows(theme, tool, state.expanded);
+					const rows = built.call.render(width);
+					return built.rows ? [...rows, ...built.rows.render(width)] : rows;
+				},
+			};
 			return attachMirrorMeta(component, (): MirrorItemMeta | undefined => {
 				const tool = state.session?.transcript.tools.get(event.toolCallId);
 				if (!tool) return undefined;

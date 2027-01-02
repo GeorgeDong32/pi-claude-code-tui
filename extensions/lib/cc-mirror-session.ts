@@ -112,6 +112,8 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 	const now = input.now ?? ((): number => Date.now());
 	const pickRunVerb = input.pickRunVerb ?? ((): string => "Working");
 	const transcript = createMirrorTranscript(input);
+	// pi re-renders every docked row on a frame and the spinner tick requests a frame while the child is on a turn, so the rows never touch the disk: status.json is read when the session mounts and on every pump(), the mirror's 400ms poll. A change pi-subagents writes between two polls shows at the next one, 400ms later at most.
+	let cachedStatus = input.readStatus();
 	let thinkingExpanded = false;
 	const mountedAt = now();
 	let lastTurnLine: string | undefined;
@@ -121,6 +123,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 
 	/** New session lines become mirror entries; a tool result re-renders the row it belongs to instead of adding one. */
 	const pump = (): { appended: number; settledTools: string[] } => {
+		cachedStatus = input.readStatus();
 		const read = input.tail.read();
 		if (read.missing) return { appended: 0, settledTools: [] };
 		let appended = 0;
@@ -129,7 +132,6 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 			input.host.appendEntry({ kind: "note", text: "session file rewritten; showing what follows" });
 			appended++;
 		}
-		const status = input.readStatus();
 		for (const entry of read.entries) {
 			for (const event of reduceSessionEntry(entry, transcript, input)) {
 				if (event.kind === "tool-settled") {
@@ -137,7 +139,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 					continue;
 				}
 				if (event.kind === "usage") {
-					input.host.appendUsage({ kind: "subagent", provider: event.provider, model: event.model, usage: event.usage, note: status?.title ?? "" });
+					input.host.appendUsage({ kind: "subagent", provider: event.provider, model: event.model, usage: event.usage, note: cachedStatus?.title ?? "" });
 					continue;
 				}
 				if (event.kind === "turn-done") lastTurnLine = event.line;
@@ -192,7 +194,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 
 	/** What the two docked rows draw, at `at` (the clock now, or the one a test fixed). */
 	const dock = (at: number = now()): MirrorDockView => {
-		const status = input.readStatus();
+		const status = cachedStatus;
 		const live = status !== undefined && !status.terminal && input.controls !== undefined;
 		const phase: MirrorPhase = status === undefined ? "unavailable" : status.terminal ? "terminal" : status.state === "queued" ? "queued" : transcript.turn !== undefined ? "running" : "idle";
 		let elapsedMs: number | undefined;
@@ -232,7 +234,7 @@ export const createMirrorSession = (input: MirrorSessionInput) => {
 		guardSubmit,
 		dock,
 		// The running dot blinks only while frames keep coming.
-		animating: (): boolean => transcript.turn !== undefined || input.readStatus()?.state === "queued",
+		animating: (): boolean => transcript.turn !== undefined || cachedStatus?.state === "queued",
 		get thinkingExpanded(): boolean {
 			return thinkingExpanded;
 		},

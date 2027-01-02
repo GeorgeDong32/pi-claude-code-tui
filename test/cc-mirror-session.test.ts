@@ -23,7 +23,9 @@ function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?
 		{ agent: "worker", label: "a", status: "complete", sessionFile: "/s/a.jsonl" },
 		{ agent: "scout", label: "look", status: options.state ?? "running", sessionFile: "/s/look.jsonl" },
 	];
-	const statusJson = JSON.stringify(options.status ?? { runId: "r1", mode: "workflow", state: options.state ?? "running", startedAt: 1_000, steps, ...(options.pending === undefined ? {} : { steering: { pending: options.pending } }) });
+	const statusDoc = (options.status ?? { runId: "r1", mode: "workflow", state: options.state ?? "running", startedAt: 1_000, steps, ...(options.pending === undefined ? {} : { steering: { pending: options.pending } }) }) as Record<string, unknown>;
+	let statusJson = JSON.stringify(statusDoc);
+	let reads = 0;
 	let clock = options.now ?? 70_000;
 	const session = createMirrorSession({
 		asyncDir: "/runs/r1",
@@ -32,7 +34,10 @@ function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?
 		allowStop: options.allowStop ?? true,
 		host,
 		tail,
-		readStatus: () => parseMirrorStatus(statusJson, 1),
+		readStatus: () => {
+			reads++;
+			return parseMirrorStatus(statusJson, 1);
+		},
 		controls: options.controls === false ? undefined : {
 			steer: (_dir, payload) => { steers.push(payload); return "receipt"; },
 			stop: (_dir, payload) => { stops.push(payload); return "receipt"; },
@@ -41,7 +46,7 @@ function harness(options: { allowSteer?: boolean; allowStop?: boolean; controls?
 		pickRunVerb: () => "Cooking",
 		pickCompletionVerb: () => "Cogitated",
 	});
-	return { session, appended, usage, notices, steers, stops, feed: (read: TailRead) => { next = read; }, tick: (ms: number) => { clock += ms; } };
+	return { session, appended, usage, notices, steers, stops, feed: (read: TailRead) => { next = read; }, tick: (ms: number) => { clock += ms; }, reads: () => reads, rewrite: (patch: Record<string, unknown>) => { statusJson = JSON.stringify({ ...statusDoc, ...patch }); } };
 }
 
 const user = (text: string, at: number): unknown => ({ type: "message", timestamp: new Date(at).toISOString(), message: { role: "user", content: [{ type: "text", text }], timestamp: new Date(at).toISOString() } });
@@ -181,4 +186,26 @@ test("dock: the row offers what the run allows right now and counts the steers t
 	assert.deepEqual({ canSteer: quiet.canSteer, canStop: quiet.canStop }, { canSteer: false, canStop: false });
 	const done = harness({ allowStop: true, status: finishedStatus }).session.dock();
 	assert.deepEqual({ canSteer: done.canSteer, canStop: done.canStop }, { canSteer: false, canStop: false }, "a finished run offers neither");
+});
+
+test("dock and animating draw off the status the last pump() read: the rows never touch the reader, a poll refreshes it, a change between polls shows at the next one", () => {
+	const h = harness({ pending: 1 });
+	assert.equal(h.reads(), 1, "one read when the session mounts");
+	const mounted = h.reads();
+	for (let frame = 0; frame < 3; frame++) {
+		assert.equal(h.session.dock().steerPending, 1);
+		assert.equal(h.session.animating(), false);
+	}
+	assert.equal(h.reads(), mounted, "the rows read what pump() left");
+
+	h.rewrite({ state: "complete", endedAt: 61_000, steering: { pending: 0 } });
+	assert.equal(h.session.dock().phase, "idle", "a change between polls is not seen yet");
+	assert.equal(h.reads(), mounted);
+	assert.deepEqual(h.session.pump(), { appended: 0, settledTools: [] });
+	assert.equal(h.reads(), mounted + 1, "the poll reads it once");
+	assert.equal(h.session.dock().phase, "terminal", "and the rows show it from then on");
+	assert.equal(h.session.dock().steerPending, 0);
+	assert.equal(h.session.animating(), false);
+	for (let frame = 0; frame < 3; frame++) h.session.dock();
+	assert.equal(h.reads(), mounted + 1);
 });
