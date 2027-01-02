@@ -45,7 +45,7 @@ Tool calls use Claude Code-style `⏺ Tool(args)` rows, with results under a mut
 
 ### Compact tool grouping (default)
 
-Long exploration and editing runs — reads, greps, finds, `ls`, edits, writes, notebook edits, observation packs, recall/memory calls, MCP queries, plain `bash` — collapse into **one summary line** per run of consecutive calls. A settled multi-tool summary uses Claude Code's two-space indent, without a dot: `  Searched 2 patterns, read 4 files, edited 1 file, wrote 1 file, ran 2 commands (ctrl+o to expand)`. A single call keeps its target and a short metric (`⏺ Read src/a.ts · 120 lines`, `⏺ Edit src/a.ts · +4/-2`, `⏺ Write src/a.ts · 38 lines`, image reads as `· image`, `⏺ Bash(pnpm test) · 1.8s`) instead of a count. While the group is active, a live `⎿` hint names the current action under the summary (a `bash` running past two seconds shows its elapsed time, and the hint never flickers faster than 600 ms). Failed CC-owned calls fold too: an active group containing one breathes with a red dot, a lone failed call renders as a red `⏺ … · failed` row, and expanding the group or row reveals the full native error card. `ask_user_question`, subagent cards and tools owned by other extensions **always stay fully visible**; hidden `✻ Thinking…` placeholders between calls are absorbed into the group and reappear with `Ctrl+T` or `Ctrl+O`. In fullscreen, clicking a summary expands just that group (a `▾ … (click to collapse)` header folds it back); `Ctrl+O` expands or collapses everything. The subagent mirror pane shares the same grouping. Switch with `/claude-view compact|detailed` (`detailed` is the classic per-call view) or the `/claude-tui` panel; persisted in `claude-tui.json`.
+Long exploration and editing runs — reads, greps, finds, `ls`, edits, writes, notebook edits, observation packs, recall/memory calls, MCP queries, plain `bash` — collapse into **one summary line** per run of consecutive calls. A settled multi-tool summary uses Claude Code's two-space indent, without a dot: `  Searched 2 patterns, read 4 files, edited 1 file, wrote 1 file, ran 2 commands (ctrl+o to expand)`. A single call keeps its target and a short metric (`⏺ Read src/a.ts · 120 lines`, `⏺ Edit src/a.ts · +4/-2`, `⏺ Write src/a.ts · 38 lines`, image reads as `· image`, `⏺ Bash(pnpm test) · 1.8s`) instead of a count. While the group is active, a live `⎿` hint names the current action under the summary (a `bash` running past two seconds shows its elapsed time, and the hint never flickers faster than 600 ms). Failed CC-owned calls fold too: an active group containing one breathes with a red dot, a lone failed call renders as a red `⏺ … · failed` row, and expanding the group or row reveals the full native error card. `ask_user_question`, subagent cards and tools owned by other extensions **always stay fully visible**; hidden `✻ Thinking…` placeholders between calls are absorbed into the group and reappear with `Ctrl+T` or `Ctrl+O`. In fullscreen, clicking a summary expands just that group (a `▾ … (click to collapse)` header folds it back); `Ctrl+O` expands or collapses everything. The subagent mirror pane shares the same grouping. Switch with **View mode** in `/claude-tui` (`compact|detailed`; `detailed` is the classic per-call view) or the `/claude-tui` panel; persisted in `claude-tui.json`.
 
 ### A consistent conversation and editor
 
@@ -57,7 +57,7 @@ Long exploration and editing runs — reads, greps, finds, `ls`, edits, writes, 
 
 ### Working indicators and session information
 
-Each run gets one of 187 playful spinner verbs, such as `Pondering…` or `Vibing…`, with an animated shimmer. The verb stays fixed for the run; `/claude-verb` rerolls it. Completed runs show elapsed time and a finish timestamp.
+Each run gets one of 187 playful spinner verbs, such as `Pondering…` or `Vibing…`, with an animated shimmer. The verb stays fixed for the run. Completed runs show elapsed time and a finish timestamp.
 
 The default status display shows the model, thinking effort, context usage, and session cost. You can keep Pi's native footer or enable a script-based statusline below the editor. Keyboard hints collapse while you type.
 
@@ -75,13 +75,7 @@ Run these inside Pi:
 
 | Command | What it does |
 | --- | --- |
-| `/claude-tui` | Open the settings panel (replica / tool rows / view mode / footer / statusline / notices / spinner verb — current value shown per row, Esc to close). `/claude-tui on\|off\|toggle` switches the replica directly; off also restores stock tool rows. |
-| `/claude-tools auto` | Use automatic tool-row ownership detection; yield when another extension owns the built-in rows. **Default.** |
-| `/claude-tools on` | Force Claude Code-style call/result rendering, including tools with custom renderers, with the live-result exceptions below. |
-| `/claude-tools off` | Disable this package's tool-row overrides. |
-| `/claude-view compact\|detailed` | Tool-call grouping: `compact` collapses consecutive read/search/list/bash calls into one summary line (**default**), `detailed` renders every call on its own rows. No argument shows the current mode. Persisted in `claude-tui.json`. |
-| `/claude-footer [on\|off]` | `on` restores Pi's native footer and hides the default CC status widget; `off` uses the compact layout. No argument toggles. |
-| `/claude-verb` | Reroll the working verb. |
+| `/claude-tui` | Open the settings panel (replica / tool rows / view mode / native footer / statusline / notices — current value shown per row, Esc to close). `/claude-tui on\|off\|toggle` switches the replica directly; off also restores stock tool rows. Every row persists in `claude-tui.json`: **Tool rows** `auto\|on\|off` — `auto` uses automatic tool-row ownership detection and yields when another extension owns the built-in rows (**default**); `on` forces Claude Code-style call/result rendering, including tools with custom renderers, with the live-result exceptions below; `off` disables this package's tool-row overrides. **View mode** `compact\|detailed` — `compact` collapses consecutive read/search/list/bash calls into one summary line (**default**), `detailed` renders every call on its own rows. **Native footer** `on\|off` — `on` restores Pi's native footer and hides the default CC status widget; `off` uses the compact layout; the row toggles. |
 | `/notice` | Append a notices snapshot entry to the transcript (ctrl+o or click to expand every captured error/warning in full). |
 | `/notice clear` | Drop the captured notices buffer. |
 | `/notice mode compact\|quiet\|off` | How native Error/Warning notices render: `compact` one-liners (**default**), `quiet` footer chip only, `off` fully native. Persisted in `claude-tui.json`. |
@@ -193,9 +187,9 @@ Refreshes happen asynchronously on session events, model changes, compaction, te
 
 Pi's tool-renderer, header, editor, and footer slots can have competing owners. In the default `auto` mode, this package checks tool ownership at session start and yields to detected overrides of the built-in tools.
 
-- Use `/claude-tools on` to give this package control of tool rendering, or `/claude-tools off` to let another extension handle it. Switches apply to newly appearing tool rows immediately (already-rendered rows keep their renderers).
+- In `/claude-tui`, pick **Tool rows → on** to give this package control of tool rendering, or **Tool rows → off** to let another extension handle it. Switches apply to newly appearing tool rows immediately (already-rendered rows keep their renderers).
 - Put this package **after other TUI packages** in your settings' `packages` list if you want its header and editor to win.
-- Use `/claude-footer on` when you want Pi's native footer, including status information from other extensions.
+- Toggle **Native footer** in `/claude-tui` when you want Pi's native footer, including status information from other extensions.
 - Set `CC_TUI_TOOL_ROWS=0` before launching Pi to disable tool rows through the environment.
 
 Tool-row overrides replace presentation only; the owning tool's execution and parameters stay intact. Print and RPC sessions keep their stock rendering.
@@ -219,16 +213,16 @@ With a Rex inspector plugin that knows this package (`GeorgeDong32/pi-rex-inspec
 
 The line above the editor is the main session's status row drawn for the child: its spinner while the child is on a turn (`✻ Cooking… (1m 20s)`, or `(… · 1 steer pending)` while a steer waits to be read), the last turn's completion line while the child waits, the run's outcome once it ended (`✻ Run complete · 3m 12s · read-only`), with the child's model, thinking level, context and cost on the right. The line below the editor names the keys that work here — `enter steer · opt+enter queue · /stop · ctrl+t thinking · ctrl+o tools · ctrl+d quit` — shortened to `read-only · …` when the run's policy allows nothing. `Enter` steers the child, `option+enter` queues the message for the next turn boundary, `/stop` stops it, `ctrl+t` expands thinking, `ctrl+o` expands tool output and `ctrl+d` leaves (an empty editor; `ctrl+c` only clears it). Steering and stopping follow the authority policy the parent computed for the run and are refused once the run is complete; a child inside a long tool call reads a steer only when the tool returns. The pane never writes the child's session and starts no statusline script; other extensions can take over these two rows the same way through the package's external dock (`extensions/lib/external-dock.ts`).
 
-For SoL-Pi, `/claude-tools on` can unify rows even when its tools register after startup detection. `obs_recall` gets a short call summary and its recall detail renders in the unified CC result slot (⎿ gutter with collapse/expand). Fused `write`/`edit` calls retain a visible `then_run` badge. These integrations do not alter Action Fusion or Observation Pack execution.
+For SoL-Pi, **Tool rows → on** in `/claude-tui` can unify rows even when its tools register after startup detection. `obs_recall` gets a short call summary and its recall detail renders in the unified CC result slot (⎿ gutter with collapse/expand). Fused `write`/`edit` calls retain a visible `then_run` badge. These integrations do not alter Action Fusion or Observation Pack execution.
 
 ## Troubleshooting
 
 | Symptom | What to try |
 | --- | --- |
 | Header or editor is missing | Move this package after other TUI extensions in `packages`, then `/reload` or restart. Check the other extension's own header/editor settings. |
-| Tool rows use another style | `auto` may have yielded to another owner. Run `/claude-tools on` to override it. |
-| Tool rows conflict with another extension | Run `/claude-tools off` — new tool calls render stock immediately; no `/reload` needed. |
-| Another extension's footer information is missing | Run `/claude-footer on`. |
+| Tool rows use another style | `auto` may have yielded to another owner. Pick **Tool rows → on** in `/claude-tui` to override it. |
+| Tool rows conflict with another extension | Pick **Tool rows → off** in `/claude-tui` — new tool calls render stock immediately; no `/reload` needed. |
+| Another extension's footer information is missing | Toggle **Native footer** in `/claude-tui`. |
 | Statusline says `jq required` | Install jq, or choose a custom command with its own dependencies. |
 | Custom statusline fails or stays empty | Check that the command accepts JSON on stdin, writes display text to stdout, and finishes within two seconds. |
 | An update does not appear | Update the installed package, then restart Pi. |

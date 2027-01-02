@@ -58,7 +58,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 | `lib/subagent-presentation.ts` | 与 pi-subagents 的注册握手 `SubagentPresentationBridge`（probe → ready → register / withdraw，协议主版本 1）及 fleet / async 两帧的数据模型。 |
 | `lib/cc-subagent-rows.ts` | 子代理行：`drawCcFleetFrame`（花名册：agent · 模型 · thinking · label）与 `drawCcAsyncFrame`（单个异步任务），身份色由 agent 名散列。 |
 | `lib/run-state.ts` | 运行指示状态机 `RunStateMachine`：idle / running 往返、compaction 标志、tick 定时器，运行满一秒才留完成行；依赖注入、脱离 pi 可测。 |
-| `lib/spinner-verbs.ts` | spinner 动词表（与 CC 的 spinnerVerbs.ts 字节对齐）与完成行动词；`/claude-verb` 重掷。 |
+| `lib/spinner-verbs.ts` | spinner 动词表（与 CC 的 spinnerVerbs.ts 字节对齐）与完成行动词；每个 run 固定一个。 |
 | `lib/spinner-shimmer.ts` | spinner 的闪光常量（`SHIMMER_*`、`SPINNER_TICK_MS`）与 `shimmerSegments` / `glimmerIndexAt`：按经过时间算闪光位置，按宽度把文字切成普通段与闪光段。 |
 | `lib/prefs.ts` | `~/.pi/agent/claude-tui.json` 的 read-modify-write：本进程独有的临时文件再 `rename`，坏输入与 BOM 都容忍，写入失败静默放弃。 |
 | `lib/settings-menu.ts` | `/claude-tui` 设置面板的菜单结构（replica / tool rows / footer / statusline / notices / verb）；宿主是 `ReplicaSession`，入口只转发 ctx。 |
@@ -75,7 +75,7 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 - **加载期**只做与 pi 类绑定、必须先于任何 session 存在的事（见入口行）。其余全部在 `session_start` 的 enable 里做：`ctx` / `ctx.ui.theme` 会随 session 替换或 `/reload` 失效，不能在加载期捕获后长期使用。
 - **enable 顺序**由 `ReplicaSession` 的 setup 决定：core-bus 在场声明 → 模型信息 → 工具行判定 → bridge → 补丁 → header → editor → footer 模式 → working → thinking tip → statusline。release / disable / shutdown 对称卸载（disable 卸全部槽，shutdown 只卸会随 ctx 失效的槽）。
 - **重试点**：core-bus 的 attach / retry 在 session_start、cc-status render、cc-footer render；pi-subagents 的展示 seam 在 session_start probe。
-- **命令**：`/claude-tui`（头图 / 编辑器 / 动画 / 状态行；工具行独立）、`/claude-tools`、`/claude-footer`、`/claude-statusline`，各自持久化。
+- **命令**：顶层只注册 `/claude-tui`（统一设置面板：replica / 工具行 / 视图模式 / 原生 footer / statusline / notices，各自持久化）、`/claude-statusline`、`/notice` 三个；原 `/claude-tools`、`/claude-view`、`/claude-footer`、`/claude-verb` 已收口进面板，不再单独注册。
 
 ## 4. 渲染接管
 
@@ -83,14 +83,14 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 
 走官方 `pi.registerToolRenderer`（pi ≥ 1.0.1）：pi 每次构造 `ToolExecutionComponent` 时调用 resolver，resolver 按 `takeover-rules` 的决策逐槽合并——接管的槽换成 CC 渲染器，让路的槽原样返回 `next()` 的值；只换渲染器，执行与参数从不触碰。resolver 每次调用对应一个组件构造（pi 不缓存），所以 memo 按组件建在闭包里。折叠上限是 3 个物理行。结果文本只从 `textOfResult` 取：所有 text 块拼接后把 CRLF 一次性归一为 LF——Windows 程序（Python、PowerShell、cmd）的输出以 CRLF 结行，行尾一个 `\r` 就会让终端从第 0 列覆盖整行；行数统计、截断、折叠与 obs_recall 视图都读同一份归一后的文本。
 
-边界：`BUILTIN_SEVEN` 不含 powershell（pi 内置渲染器表的第 8 键，保持 stock）。工具所有权探测在 `session_start` 用 `pi.getAllTools()` 的源元数据，因为 resolver 的 `next()` 分不清内置渲染器与他人注册的渲染器——像 SoL-Pi 这种更晚才注册工具的扩展探测不到，同用时需手动 `/claude-tools on`。pi < 1.0.1 时扩展照常加载、工具行走 stock 并 `console.warn`（git 安装不强制 peerDependency）。开关只影响新出现的工具行，已渲染行不回改。
+边界：`BUILTIN_SEVEN` 不含 powershell（pi 内置渲染器表的第 8 键，保持 stock）。工具所有权探测在 `session_start` 用 `pi.getAllTools()` 的源元数据，因为 resolver 的 `next()` 分不清内置渲染器与他人注册的渲染器——像 SoL-Pi 这种更晚才注册工具的扩展探测不到，同用时需在 `/claude-tui` 面板手动把 Tool rows 选成 `on`。pi < 1.0.1 时扩展照常加载、工具行走 stock 并 `console.warn`（git 安装不强制 peerDependency）。开关只影响新出现的工具行，已渲染行不回改。
 
 ### 4.2 其他渲染层补丁
 
 - **压缩行**：`CompactionSummaryMessageComponent.prototype.updateDisplay` 补丁成 `⏺ Context compacted from N tokens` 一行，摘要走 `⎿` 槽展开；同时剥掉 Box 背景/内边距，让行贴平转录区。
 - **原生压缩指示器静音**：类未导出，所以在 TUI 组件树上搜 `CompactionStatusIndicator` 实例并覆盖其 `render` 为零行（实例级覆盖，pi 自己会在压缩结束时清理）。
 - **用户消息条**：`UserMessageComponent.prototype.rebuild` 补丁把子组件 `paddingY` 清零；markdown transformer 把 user 消息渲染成 `❯ ` 前缀 + rgb(55,55,55) 全宽背景条（NBSP 补宽），assistant 纯文本行强制白色、markdown 结构行保留主题色。
-- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（提问、subagent、第三方工具、正文等）按原序拼接输出；多工具汇总收口后是 CC 的两格缩进无圆点行，单行成功仍保留绿色 `⏺`，单行失败保留红色 `⏺ … · failed` 并可展开原生错误卡。折叠组按 `(width, 部分态位图, 错误位图, blink 相位桶, hint)` 签名缓存行；活跃组随 600 ms blink 相位呼吸，任一成员失败时圆点用 error 色，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-view`、`/claude-tui` 面板、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
+- **简洁模式投影（默认 `compact`）**：不改 `chatContainer.children`，改在实例上挂 `render`/`handleMouse`——pi-tui 的 `isPlainContainer` 以 `child.render === containerRender` 识别「纯容器」，实例自有 `render` 让外层 `documentContainer` 走逐组件路径，投影的分组行（折叠组）与透传行（提问、subagent、第三方工具、正文等）按原序拼接输出；多工具汇总收口后是 CC 的两格缩进无圆点行，单行成功仍保留绿色 `⏺`，单行失败保留红色 `⏺ … · failed` 并可展开原生错误卡。折叠组按 `(width, 部分态位图, 错误位图, blink 相位桶, hint)` 签名缓存行；活跃组随 600 ms blink 相位呼吸，任一成员失败时圆点用 error 色，空闲帧零额外开销、零定时器。`viewMode` 存 `claude-tui.json`（`/claude-tui` 面板 View mode 行、`resolveViewMode` 缺省/损坏回退 `compact`），`detailed` 与 `/claude-tui off` 完全回到既有渲染路径。
 
 ## 5. Statusline 子进程协议
 
@@ -100,11 +100,11 @@ themes/claude-code.json         ← 主题（pi theme 系统）
 
 runner 的调度纪律保证渲染路径绝不 spawn：事件驱动（`message_end` / 切模型 / compaction / 宽度变化 / 配置变更），debounce 合并突发，in-flight 合并，超时与输出上限，连续失败降级为一行灰色提示、下次成功自愈；脚本提前退出关掉管道时，写 stdin 的异步 `EPIPE` / `ERR_STREAM_DESTROYED` 被静默收口（退出事件照常 settle），其他 stdin 错误进 `diag.warn`；子进程 env 里注入 `OVERRIDE_TERM_WIDTH`，脚本按宽度从右往左丢段。数值以 `statusline.ts` 与其测试为准。默认命令零 fork：`statusline-inprocess.ts` 用与 bash 脚本字节对齐的 JS 渲染器。
 
-`/claude-footer on` 时整个 CC 状态组件隐藏、pi 原生 footer 回归（保留 MCP 适配器等扩展的 footer）。
+面板 Native footer 为 `on` 时整个 CC 状态组件隐藏、pi 原生 footer 回归（保留 MCP 适配器等扩展的 footer）。
 
 ## 6. 配置持久化
 
-所有开关存 `~/.pi/agent/claude-tui.json`（路径尊重 `PI_CODING_AGENT_DIR`），写入只走 `savePrefs`：读盘 → 展开 → 合并 → 写 tmp → rename；`undefined` 值删除键（`/claude-tools auto` 回到自动模式用）。`CC_TUI_TOOL_ROWS=0` 是环境级强制关（无视 prefs）。
+所有开关存 `~/.pi/agent/claude-tui.json`（路径尊重 `PI_CODING_AGENT_DIR`），写入只走 `savePrefs`：读盘 → 展开 → 合并 → 写 tmp → rename；`undefined` 值删除键（面板 Tool rows 选 `auto` 回到自动模式用）。`CC_TUI_TOOL_ROWS=0` 是环境级强制关（无视 prefs）。
 
 rename 只保证读者永远看到完整文档，不保证合并：多个 pi 进程同时保存时，后写者会以没见过对方键的基线覆盖。所以 `savePrefs` 全程持有同目录的 `claude-tui.json.lock`（`wx` 原子创建，Windows 与 POSIX 一致），等待者以 5–25 ms 退避，2 s 内拿不到就照常写（只失去合并安全）；持有者崩溃留下的锁按年龄（> 10 s）认领——先 rename 到唯一名字再删，同一文件只有一个等待者能 rename，回收本身不会竞态；锁在 `finally` 释放。没有定时器，没有 daemon。
 

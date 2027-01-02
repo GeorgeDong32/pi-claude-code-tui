@@ -101,9 +101,9 @@ script renders `~dir │ ◆branch dirty │ model │ Ctx p% (u/w) │ $cost`.
 - [ ] Failure path: `set false-cmd` three times in a row → dim
       `<statusline> cmd failed (…) — /claude-statusline off`; a subsequent
       successful refresh restores output.
-- [ ] Prefs: toggle `/claude-tools` and `/claude-statusline` in one session,
+- [ ] Prefs: toggle **Tool rows** (via `/claude-tui`) and `/claude-statusline` in one session,
       restart — both survive in claude-tui.json, neither key wiped.
-- [ ] Force-mode obs_recall row (`/claude-tools on`, then trigger an
+- [ ] Force-mode obs_recall row (**Tool rows → on** in `/claude-tui`, then trigger an
       obs_recall): the call row reads `⏺ obs_recall(obs_xxxx · +N.NKB)` —
       the summary format from the callArgsFor table. Broken looks like the
       raw `@bytes` offset format returning.
